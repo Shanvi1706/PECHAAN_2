@@ -1,0 +1,67 @@
+# Python
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Environment variables
+.env
+.env.*
+backend/.env
+
+# Models (large binary files - downloaded on first run)
+models/
+backend/models/
+*.onnx
+
+# Database
+instance/
+*.db
+*.sqlite3
+
+# Storage (user uploads & snapshots)
+storage/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/build/
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+.claude/
+*.swp
+*.swo
+
+# Backup files
+*.bak
+
+# Compiled JavaScript (Bytenode)
+*.jsc
+

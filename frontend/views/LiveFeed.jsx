@@ -1,0 +1,2060 @@
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
+import LoadingSplash from '../components/LoadingSplash.jsx'
+import { CardRaised, SunkenTray, Button3D, BtnTxt, PulseDot, Text3D, NeuBadge } from '../components/Neumorph.jsx'
+import SuspectAlertModal from '../components/SuspectAlertModal.jsx'
+
+// Relative (same-origin) so it works wherever the app is served — directly by
+// the backend (port 8000) or via the Vite dev proxy. A hardcoded absolute URL
+// breaks when the page is opened as localhost vs 127.0.0.1 (different origins),
+// which silently blocks the cross-origin MJPEG <img>.
+const API = ''
+
+/* ── helpers ──────────────────────────────────────────────────────────────── */
+function relativeTime(iso) {
+  if (!iso) return ''
+  const dtStr = iso.endsWith('Z') ? iso : iso + 'Z'
+  const diff = Math.floor((Date.now() - new Date(dtStr).getTime()) / 1000)
+  if (diff < 5)    return 'just now'
+  if (diff < 60)   return `${diff}s ago`
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`
+  return `${Math.floor(diff / 3600)}h ago`
+}
+
+function statusColor(s) {
+  if (s === 'known')     return 'var(--accent)'
+  if (s === 'uncertain') return '#f59e0b'
+  return '#ef4444'
+}
+
+/* ── Snapshot modal (dark analysis overlay) ──────────────────────────────── */
+function SnapshotModal({ data, onClose }) {
+  const canvasRef = useRef(null)
+
+  useEffect(() => {
+    if (!canvasRef.current || !data?.faces?.length) return
+    const img = new Image()
+    img.onload = () => {
+      const cv  = canvasRef.current
+      cv.width  = img.naturalWidth
+      cv.height = img.naturalHeight
+      const ctx = cv.getContext('2d')
+      ctx.drawImage(img, 0, 0)
+      data.faces.forEach(face => {
+        const [x1, y1, x2, y2] = face.bbox
+        const color = face.unknown ? '#ef4444' : 'var(--accent)'
+        ctx.strokeStyle = color; ctx.lineWidth = 2
+        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1)
+        const label = face.unknown ? (face.unknown_seq ? `Unknown #${face.unknown_seq}` : 'UNKNOWN') : `${face.name} (${Math.round((face.similarity || 0) * 100)}%)`
+        ctx.font = 'bold 13px Inter,sans-serif'
+        const tw = ctx.measureText(label).width
+        const ly = y1 > 24 ? y1 - 22 : y2 + 2
+        ctx.fillStyle = color
+        ctx.fillRect(x1, ly, tw + 12, 20)
+        ctx.fillStyle = '#fff'
+        ctx.fillText(label, x1 + 6, ly + 14)
+      })
+    }
+    img.src = data.url
+  }, [data])
+
+  useEffect(() => {
+    const h = e => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', h)
+    return () => window.removeEventListener('keydown', h)
+  }, [onClose])
+
+  return (
+    <>
+      <style>{`
+        @keyframes modal-backdrop-in {
+          from { opacity: 0; }
+          to { opacity: 1; }
+        }
+
+        @keyframes modal-content-in {
+          from {
+            opacity: 0;
+            transform: translateY(20px) scale(0.95);
+            filter: blur(4px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+            filter: blur(0);
+          }
+        }
+
+        @keyframes face-item-in {
+          from {
+            opacity: 0;
+            transform: translateX(-8px);
+          }
+          to {
+            opacity: 1;
+            transform: translateX(0);
+          }
+        }
+      `}</style>
+      <div onClick={e => e.target === e.currentTarget && onClose()} style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 200,
+        background: 'rgba(0, 0, 0, 0.75)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '16px',
+        animation: 'modal-backdrop-in 0.3s ease both',
+        backdropFilter: 'blur(3px)',
+        willChange: 'opacity'
+      }}>
+        <div style={{
+          background: 'linear-gradient(135deg, var(--surface) 0%, var(--surface-2) 100%)',
+          border: '1.5px solid var(--border)',
+          borderRadius: '14px',
+          maxWidth: '800px',
+          width: '100%',
+          maxHeight: '90vh',
+          overflow: 'auto',
+          animation: 'modal-content-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) both',
+          boxShadow: '0 25px 50px rgba(0, 0, 0, 0.3), inset 0 0 1px rgba(255, 255, 255, 0.5)',
+          willChange: 'transform, opacity'
+        }}>
+          {/* Header */}
+          <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            padding: '18px 22px',
+            borderBottom: '1.5px solid var(--border)',
+            background: 'linear-gradient(135deg, var(--surface) 0%, var(--surface-2) 100%)',
+            animation: 'face-item-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both',
+            willChange: 'transform'
+          }}>
+            <span style={{
+              color: 'var(--text)',
+              fontWeight: 800,
+              fontSize: '1rem',
+              letterSpacing: '0.3px'
+            }}>
+              Snapshot Analysis
+            </span>
+            <button onClick={onClose} style={{
+              background: 'none',
+              border: 'none',
+              color: 'var(--text-subtle)',
+              cursor: 'pointer',
+              fontSize: '1.3rem',
+              transition: 'color 0.2s ease',
+              fontFamily: 'inherit',
+              padding: '2px 6px'
+            }}
+            onMouseOver={e => e.currentTarget.style.color = 'var(--text-muted)'}
+            onMouseOut={e => e.currentTarget.style.color = 'var(--text-subtle)'}
+            >
+              ✕
+            </button>
+          </div>
+
+          {/* Canvas */}
+          <div style={{
+            padding: '20px',
+            textAlign: 'center',
+            borderBottom: '1.5px solid var(--surface-3)',
+            background: 'var(--surface-2)',
+            animation: 'face-item-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) 0.15s both',
+            willChange: 'opacity'
+          }}>
+            <canvas ref={canvasRef} style={{
+              maxWidth: '100%',
+              borderRadius: '10px',
+              border: '1.5px solid var(--border)',
+              boxShadow: '0 4px 16px rgba(0, 0, 0, 0.08)',
+              maxHeight: '400px'
+            }} />
+          </div>
+
+          {/* Face list */}
+          <div style={{
+            padding: '20px 22px',
+            animation: 'face-item-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both',
+            willChange: 'opacity'
+          }}>
+            {(!data?.faces?.length) ? (
+              <p style={{
+                color: 'var(--text-subtle)',
+                fontSize: '0.9rem',
+                margin: 0,
+                textAlign: 'center',
+                fontWeight: 500
+              }}>
+                No faces detected in this snapshot.
+              </p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {data.faces.map((face, i) => (
+                  <div key={i} style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    background: face.unknown
+                      ? 'linear-gradient(135deg, #fee2e2 0%, #fecaca 100%)'
+                      : 'linear-gradient(135deg, var(--accent-soft) 0%, var(--surface-2) 100%)',
+                    borderRadius: '10px',
+                    padding: '12px 16px',
+                    border: `1.5px solid ${face.unknown ? '#fca5a5' : 'var(--accent)'}`,
+                    animation: `face-item-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) ${0.25 + i * 0.08}s both`,
+                    willChange: 'opacity, transform',
+                    transition: 'all 0.3s ease',
+                    cursor: 'default'
+                  }}
+                  onMouseOver={e => {
+                    e.currentTarget.style.boxShadow = face.unknown
+                      ? '0 4px 16px rgba(239, 68, 68, 0.15)'
+                      : '0 4px 16px rgba(61, 122, 46, 0.15)'
+                    e.currentTarget.style.transform = 'translateY(-2px)'
+                  }}
+                  onMouseOut={e => {
+                    e.currentTarget.style.boxShadow = 'none'
+                    e.currentTarget.style.transform = 'translateY(0)'
+                  }}
+                  >
+                    <div style={{ flex: 1 }}>
+                      <div style={{
+                        color: face.unknown ? '#dc2626' : 'var(--accent-strong)',
+                        fontWeight: 800,
+                        fontSize: '0.9rem',
+                        letterSpacing: '0.3px',
+                        marginBottom: '2px'
+                      }}>
+                        {face.unknown ? (face.unknown_seq ? `Unknown #${face.unknown_seq}` : 'UNKNOWN FACE') : `${face.name}`}
+                      </div>
+                      {!face.unknown && (
+                        <div style={{
+                          color: face.unknown ? '#92400e' : 'var(--text-muted)',
+                          fontSize: '0.8rem',
+                          fontWeight: 600
+                        }}>
+                          Detected in frame
+                        </div>
+                      )}
+                    </div>
+                    {!face.unknown && (
+                      <div style={{
+                        background: 'var(--surface)',
+                        border: face.unknown ? '1px solid #fca5a5' : '1px solid var(--accent)',
+                        padding: '6px 12px',
+                        borderRadius: '8px',
+                        fontSize: '0.85rem',
+                        fontWeight: 800,
+                        color: face.unknown ? '#dc2626' : 'var(--accent-strong)',
+                        whiteSpace: 'nowrap',
+                        boxShadow: `0 2px 8px ${face.unknown ? 'rgba(239, 68, 68, 0.1)' : 'rgba(61, 122, 46, 0.1)'}`
+                      }}>
+                        {Math.round((face.similarity || 0) * 100)}%
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}
+
+/* ── Quick-register modal ─────────────────────────────────────────────────── */
+const QUICK_NUMBER_FIELD = {
+  military: 'regimental_number', civilian: 'personal_number',
+  vip: 'vip_number', suspect: 'suspect_number',
+}
+const QUICK_DETAIL_FIELD = { vip: 'vip_notes', suspect: 'suspect_reason' }
+
+function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
+  const [name,       setName]       = useState('')
+  const [personType, setPersonType] = useState('military')
+  const [number,     setNumber]     = useState('')
+  const [detail,     setDetail]     = useState('')   // VIP notes / Suspect reason (optional)
+  const [busy,       setBusy]       = useState(false)
+  const [error,      setError]      = useState('')
+  const [done,       setDone]       = useState(null)
+
+  useEffect(() => {
+    const h = e => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', h)
+    return () => window.removeEventListener('keydown', h)
+  }, [onClose])
+
+  const submit = async () => {
+    setBusy(true); setError('')
+    try {
+      // Register the specific face the user clicked: a detection row (Recent
+      // Events) or a live face box (Live Now). Route through that face's camera.
+      const camId = target?.cameraId ?? cameraId
+      const numKey = QUICK_NUMBER_FIELD[personType]
+      const detailKey = QUICK_DETAIL_FIELD[personType]
+      const r = await fetch(`/cameras/${camId}/quick-register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: name.trim(),
+          person_type: personType,
+          [numKey]: number.trim() || undefined,
+          detection_id: target?.detectionId,
+          box: target?.box,
+          ...(detailKey && detail.trim() ? { [detailKey]: detail.trim() } : {}),
+        }),
+      })
+      const data = await r.json()
+      if (!r.ok) {
+        setError(data.detail || 'Registration failed')
+      } else {
+        setDone(data)
+        setTimeout(() => { onSuccess(data); onClose() }, 2800)
+      }
+    } catch {
+      setError('Network error — check if backend is running')
+    }
+    setBusy(false)
+  }
+
+  const INPUT_STYLE = {
+    width: '100%', padding: '9px 12px', borderRadius: '8px',
+    border: '1.5px solid var(--border)', background: 'var(--surface)',
+    color: 'var(--text)', fontSize: '0.88rem', fontWeight: 600,
+    fontFamily: 'inherit', outline: 'none', transition: 'border-color 0.2s ease',
+  }
+  const TYPE_OPTS = [
+    { id: 'military', label: 'Military', color: '#16a34a', icon: '🎖️' },
+    { id: 'civilian', label: 'Civilian', color: '#7eb85a', icon: '👔' },
+    { id: 'vip',      label: 'VIP',      color: '#9333ea', icon: '👑' },
+    { id: 'suspect',  label: 'Suspect',  color: '#dc2626', icon: '⚠️' },
+  ]
+  const numberLabel = {
+    military: 'Regimental Number', civilian: 'Personal Number',
+    vip: 'VIP Reference Number', suspect: 'Suspect / Case Number',
+  }[personType]
+  const detailLabel = personType === 'vip' ? 'VIP notes (optional)'
+    : personType === 'suspect' ? 'Reason (optional)' : null
+
+  return (
+    <div onClick={e => e.target === e.currentTarget && onClose()} style={{
+      position: 'fixed', inset: 0, zIndex: 300,
+      background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(4px)',
+      display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px',
+    }}>
+      <div style={{
+        background: 'linear-gradient(135deg, var(--surface) 0%, var(--surface-2) 100%)',
+        border: '1.5px solid var(--border)', borderRadius: '16px',
+        width: '100%', maxWidth: '420px',
+        boxShadow: '0 25px 50px rgba(0,0,0,0.35)',
+        animation: 'modal-content-in 0.35s cubic-bezier(0.16,1,0.3,1) both',
+      }}>
+        {/* Header */}
+        <div style={{
+          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+          padding: '18px 20px', borderBottom: '1.5px solid var(--border)',
+        }}>
+          <div>
+            <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text)', letterSpacing: '0.2px' }}>
+              Register from Live Feed
+            </div>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: '3px', fontWeight: 600 }}>
+              Enter the person number — if already registered, this links the face to that record
+            </div>
+          </div>
+          <button onClick={onClose} style={{
+            background: 'none', border: 'none', color: 'var(--text-subtle)',
+            cursor: 'pointer', fontSize: '1.2rem', padding: '2px 6px', fontFamily: 'inherit',
+          }}>✕</button>
+        </div>
+
+        {/* Body */}
+        <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          {done ? (
+            <div style={{
+              textAlign: 'center', padding: '20px 10px',
+              display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px',
+            }}>
+              <div style={{
+                width: '52px', height: '52px', borderRadius: '50%',
+                background: 'linear-gradient(135deg, #22c55e, #16a34a)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontSize: '1.5rem', boxShadow: '0 4px 16px rgba(34,197,94,0.35)',
+              }}>✓</div>
+              <div style={{ fontWeight: 800, color: '#22c55e', fontSize: '1rem' }}>
+                {done.registration_status === 'pending_details' ? 'Face Captured' : 'Linked & Registered'}
+              </div>
+              <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem', fontWeight: 600 }}>
+                <strong>{done.name}</strong> · {done.embedding_count} face sample{done.embedding_count !== 1 ? 's' : ''}
+              </div>
+              {done.pehchaan_id && (
+                <div style={{ fontFamily: 'monospace', fontSize: '0.78rem', fontWeight: 700, color: 'var(--accent-strong)' }}>
+                  {done.pehchaan_id}
+                </div>
+              )}
+              {done.registration_status === 'pending_details' && (
+                <div style={{ fontSize: '0.74rem', color: '#d97706', fontWeight: 600 }}>
+                  Add this person's details in the Personnel directory (Complete).
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Name */}
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-subtle)',
+                  textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: '6px' }}>
+                  Full Name (optional)
+                </label>
+                <input
+                  autoFocus
+                  value={name}
+                  onChange={e => setName(e.target.value)}
+                  onKeyDown={e => e.key === 'Enter' && submit()}
+                  placeholder="Leave blank to auto-name"
+                  style={INPUT_STYLE}
+                  onFocus={e => { e.target.style.borderColor = 'var(--accent)'; e.target.style.boxShadow = '0 0 0 3px var(--accent-ring)' }}
+                  onBlur={e => { e.target.style.borderColor = 'var(--border)'; e.target.style.boxShadow = 'none' }}
+                />
+              </div>
+
+              {/* Personnel Type */}
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-subtle)',
+                  textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: '6px' }}>
+                  Personnel Type
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                  {TYPE_OPTS.map(t => {
+                    const sel = personType === t.id
+                    return (
+                      <button key={t.id} onClick={() => { setPersonType(t.id); setDetail('') }} style={{
+                        padding: '9px 4px', borderRadius: '8px', cursor: 'pointer',
+                        fontWeight: 700, fontSize: '0.78rem', fontFamily: 'inherit', letterSpacing: '0.3px',
+                        border: `1.5px solid ${sel ? t.color : 'var(--border)'}`,
+                        background: sel ? `${t.color}18` : 'var(--surface-3)',
+                        color: sel ? t.color : 'var(--text-subtle)', transition: 'all 0.2s ease',
+                      }}>
+                        {t.icon} {t.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {/* Person number (links to an existing record if it matches) */}
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-subtle)',
+                  textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: '6px' }}>
+                  {numberLabel}
+                </label>
+                <input
+                  value={number}
+                  onChange={e => setNumber(e.target.value)}
+                  onKeyDown={e => e.key === 'Enter' && submit()}
+                  placeholder={personType === 'civilian' ? 'e.g. C-204517' : personType === 'vip' ? 'e.g. VIP-2026-014'
+                    : personType === 'suspect' ? 'e.g. SUS-2026-009' : 'e.g. 14827634L'}
+                  style={INPUT_STYLE}
+                  onFocus={e => { e.target.style.borderColor = 'var(--accent)'; e.target.style.boxShadow = '0 0 0 3px var(--accent-ring)' }}
+                  onBlur={e => { e.target.style.borderColor = 'var(--border)'; e.target.style.boxShadow = 'none' }}
+                />
+                <div style={{ fontSize: '0.68rem', color: 'var(--text-subtle)', marginTop: '5px' }}>
+                  If this number is already registered, the captured face is linked to that record.
+                </div>
+              </div>
+
+              {detailLabel && (
+                <div>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-subtle)',
+                    textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: '6px' }}>
+                    {detailLabel}
+                  </label>
+                  <input
+                    value={detail}
+                    onChange={e => setDetail(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && submit()}
+                    placeholder={personType === 'vip' ? 'e.g. requires escort' : 'Why this person is flagged'}
+                    style={INPUT_STYLE}
+                  />
+                </div>
+              )}
+
+              {error && (
+                <div style={{
+                  background: '#fee2e2', border: '1.5px solid #fca5a5', borderRadius: '8px',
+                  padding: '10px 14px', color: '#dc2626', fontSize: '0.82rem', fontWeight: 600,
+                }}>
+                  {error}
+                </div>
+              )}
+
+              <button
+                onClick={submit}
+                disabled={busy}
+                style={{
+                  width: '100%', padding: '11px', borderRadius: '9px', cursor: 'pointer',
+                  fontWeight: 800, fontSize: '0.88rem', fontFamily: 'inherit',
+                  letterSpacing: '0.4px', textTransform: 'uppercase',
+                  background: busy
+                    ? 'var(--border)'
+                    : 'linear-gradient(135deg, #3d7a2e 0%, #5a9a3e 100%)',
+                  color: busy ? 'var(--text-subtle)' : '#fff',
+                  border: 'none',
+                  boxShadow: busy ? 'none' : '0 4px 12px rgba(61,122,46,0.3)',
+                  transition: 'all 0.2s ease',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+                }}
+              >
+                {busy ? (
+                  <>
+                    <div style={{
+                      width: '14px', height: '14px',
+                      border: '2px solid rgba(255,255,255,0.3)', borderTopColor: '#fff',
+                      borderRadius: '50%', animation: 'spin 0.7s linear infinite',
+                    }} />
+                    Registering…
+                  </>
+                ) : 'Register Person'}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ── Single tile in the multi-camera grid ─────────────────────────────────── */
+function GridTile({ cam, onFullscreen }) {
+  const [loaded, setLoaded] = useState(false)
+  const [error,  setError]  = useState(false)
+  const [retry,  setRetry]  = useState(0)
+  const stopped = cam.state === 'stopped' || cam.active === false
+
+  return (
+    <div style={{
+      position: 'relative', borderRadius: '12px', overflow: 'hidden',
+      border: '1.5px solid var(--border)', background: 'var(--surface-2)',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+    }}>
+      {!stopped && !error && (
+        <img
+          key={`g-${cam.id}-${retry}`}
+          src={`${API}/stream/${cam.id}`}
+          alt={cam.label}
+          onLoad={() => setLoaded(true)}
+          onError={() => { setError(true); setLoaded(false); setTimeout(() => { setError(false); setRetry(n => n + 1) }, 4000) }}
+          style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: loaded ? 1 : 0, transition: 'opacity 0.4s ease' }}
+        />
+      )}
+      {(stopped || error) && (
+        <div style={{ color: 'var(--text-subtle)', fontSize: '0.8rem', fontWeight: 700 }}>
+          {stopped ? '■ Stopped' : 'Reconnecting…'}
+        </div>
+      )}
+      {!loaded && !stopped && !error && (
+        <div style={{ position: 'absolute', color: 'var(--text-subtle)', fontSize: '0.78rem', fontWeight: 600 }}>Connecting…</div>
+      )}
+
+      {/* Label */}
+      <div style={{
+        position: 'absolute', top: '8px', left: '8px', display: 'flex', alignItems: 'center', gap: '6px',
+        background: 'rgba(0,0,0,0.6)', color: '#fff', padding: '4px 10px', borderRadius: '999px',
+        fontSize: '0.7rem', fontWeight: 700, backdropFilter: 'blur(6px)', maxWidth: 'calc(100% - 60px)',
+      }}>
+        <span style={{ width: '7px', height: '7px', borderRadius: '50%', flexShrink: 0,
+          background: stopped ? '#ef4444' : '#22c55e' }} />
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cam.label || `Camera ${cam.id}`}</span>
+      </div>
+
+      {/* Fullscreen */}
+      <button onClick={onFullscreen} title="View fullscreen" style={{
+        position: 'absolute', top: '8px', right: '8px', background: 'rgba(0,0,0,0.6)', color: '#fff',
+        border: '1px solid rgba(255,255,255,0.18)', borderRadius: '8px', padding: '5px 9px',
+        cursor: 'pointer', fontSize: '0.85rem', lineHeight: 1, backdropFilter: 'blur(6px)', fontFamily: 'inherit',
+      }}>⤢</button>
+    </div>
+  )
+}
+
+/* ── 2×2 multi-camera grid with paging (4 feeds per page) ─────────────────── */
+function CameraGrid({ cameras, page, setPage, onFullscreen }) {
+  const PER   = 4
+  const pages = Math.max(1, Math.ceil(cameras.length / PER))
+  const safe  = Math.min(page, pages - 1)
+  const shown = cameras.slice(safe * PER, safe * PER + PER)
+  const touchX = useRef(null)
+
+  const BTN = (enabled) => ({
+    background: enabled ? 'linear-gradient(135deg, var(--surface-3) 0%, var(--border) 100%)' : 'var(--surface-2)',
+    border: '1.5px solid var(--border)', color: enabled ? 'var(--text-muted)' : 'var(--text-subtle)',
+    borderRadius: '8px', padding: '7px 16px', cursor: enabled ? 'pointer' : 'not-allowed',
+    fontSize: '0.8rem', fontWeight: 700, fontFamily: 'inherit', opacity: enabled ? 1 : 0.5,
+  })
+
+  return (
+    <div
+      style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: '10px' }}
+      onTouchStart={e => { touchX.current = e.touches[0].clientX }}
+      onTouchEnd={e => {
+        if (touchX.current == null) return
+        const dx = e.changedTouches[0].clientX - touchX.current
+        if (dx < -50 && safe < pages - 1) setPage(safe + 1)
+        if (dx >  50 && safe > 0)         setPage(safe - 1)
+        touchX.current = null
+      }}
+    >
+      <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '1fr 1fr', gridTemplateRows: '1fr 1fr', gap: '10px' }}>
+        {shown.map(cam => (
+          <GridTile key={cam.id} cam={cam} onFullscreen={() => onFullscreen(cam)} />
+        ))}
+        {Array.from({ length: PER - shown.length }).map((_, i) => (
+          <div key={`empty-${i}`} style={{
+            borderRadius: '12px', border: '1.5px dashed var(--border)', background: 'var(--surface-2)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            color: 'var(--text-subtle)', fontSize: '0.78rem', fontWeight: 600,
+          }}>No camera</div>
+        ))}
+      </div>
+
+      {pages > 1 && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '14px', flexShrink: 0, paddingTop: '2px' }}>
+          <button style={BTN(safe > 0)} disabled={safe === 0} onClick={() => setPage(safe - 1)}>‹ Prev</button>
+          <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', letterSpacing: '0.04em' }}>
+            Page {safe + 1} / {pages}
+          </span>
+          <button style={BTN(safe < pages - 1)} disabled={safe === pages - 1} onClick={() => setPage(safe + 1)}>Next ›</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ── Fullscreen single-camera portal ──────────────────────────────────────── */
+function FullscreenCamera({ cam, cameras, onNavigate, onClose }) {
+  const [loaded, setLoaded] = useState(false)
+  const [retry,  setRetry]  = useState(0)
+  const containerRef = useRef(null)
+  const keyHandlerRef = useRef(null)
+
+  const camIdx = (cameras || []).findIndex(c => c.id === cam?.id)
+
+  // Keep a mutable ref so the global listener never has stale closures
+  keyHandlerRef.current = (e) => {
+    if (e.key === 'Escape' || e.key === 'f' || e.key === 'F') { e.preventDefault(); onClose(); return }
+    const list = cameras || []
+    if (e.key === 'ArrowLeft'  && camIdx > 0)               { e.preventDefault(); onNavigate(list[camIdx - 1]) }
+    if (e.key === 'ArrowRight' && camIdx < list.length - 1) { e.preventDefault(); onNavigate(list[camIdx + 1]) }
+  }
+
+  // Stable global listener — reads the latest handler via ref
+  useEffect(() => {
+    const h = (e) => keyHandlerRef.current(e)
+    window.addEventListener('keydown', h)
+    return () => window.removeEventListener('keydown', h)
+  }, [])
+
+  const handleKeyDown = (e) => keyHandlerRef.current(e)
+
+  const hasPrev = camIdx > 0
+  const hasNext = camIdx < (cameras || []).length - 1
+
+  const NAV_BTN = {
+    position: 'absolute', top: '50%', transform: 'translateY(-50%)',
+    background: 'rgba(0,0,0,0.55)', border: '1px solid rgba(255,255,255,0.22)', color: '#fff',
+    borderRadius: '12px', padding: '16px 14px', cursor: 'pointer', fontSize: '1.6rem', lineHeight: 1,
+    backdropFilter: 'blur(8px)', fontFamily: 'inherit', zIndex: 10, userSelect: 'none',
+    transition: 'background 0.15s',
+  }
+
+  return createPortal(
+    <div
+      ref={containerRef}
+      tabIndex={-1}
+      onKeyDown={handleKeyDown}
+      style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#000', display: 'flex', flexDirection: 'column', outline: 'none' }}
+    >
+      {/* Header bar */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', background: 'rgba(0,0,0,0.65)', flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <span style={{ color: '#fff', fontWeight: 700, letterSpacing: '0.04em', fontSize: '0.9rem' }}>
+            {cam?.label || `Camera ${cam?.id}`}
+          </span>
+          {(cameras || []).length > 1 && (
+            <span style={{ color: 'rgba(255,255,255,0.38)', fontSize: '0.72rem', fontWeight: 600 }}>
+              {camIdx + 1} / {cameras.length}
+            </span>
+          )}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <span style={{ color: 'rgba(255,255,255,0.35)', fontSize: '0.7rem' }}>
+            {(cameras || []).length > 1 ? '← → navigate  ·  ' : ''}F or ESC to exit
+          </span>
+          <button onClick={onClose} style={{
+            background: 'rgba(255,255,255,0.12)', border: '1px solid rgba(255,255,255,0.2)', color: '#fff',
+            borderRadius: '8px', padding: '6px 14px', cursor: 'pointer', fontWeight: 700,
+            fontFamily: 'inherit', fontSize: '0.8rem',
+          }}>✕ Exit</button>
+        </div>
+      </div>
+
+      {/* Feed area */}
+      <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
+        <img
+          key={`fs-${cam?.id}-${retry}`}
+          src={`${API}/stream/${cam?.id}`}
+          alt={cam?.label}
+          onLoad={() => setLoaded(true)}
+          onError={() => { setLoaded(false); setTimeout(() => setRetry(n => n + 1), 3000) }}
+          style={{ width: '100%', height: '100%', objectFit: 'contain', opacity: loaded ? 1 : 0, transition: 'opacity 0.4s ease' }}
+        />
+        {!loaded && (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.7)', fontSize: '0.9rem' }}>
+            Connecting…
+          </div>
+        )}
+
+        {/* ← prev camera */}
+        {hasPrev && (
+          <button
+            onClick={() => onNavigate(cameras[camIdx - 1])}
+            title={cameras[camIdx - 1]?.label || `Camera ${cameras[camIdx - 1]?.id}`}
+            style={{ ...NAV_BTN, left: '16px' }}
+            onMouseOver={e => e.currentTarget.style.background = 'rgba(0,0,0,0.82)'}
+            onMouseOut={e  => e.currentTarget.style.background = 'rgba(0,0,0,0.55)'}
+          >‹</button>
+        )}
+
+        {/* → next camera */}
+        {hasNext && (
+          <button
+            onClick={() => onNavigate(cameras[camIdx + 1])}
+            title={cameras[camIdx + 1]?.label || `Camera ${cameras[camIdx + 1]?.id}`}
+            style={{ ...NAV_BTN, right: '16px' }}
+            onMouseOver={e => e.currentTarget.style.background = 'rgba(0,0,0,0.82)'}
+            onMouseOut={e  => e.currentTarget.style.background = 'rgba(0,0,0,0.55)'}
+          >›</button>
+        )}
+
+        {/* Camera name chip (bottom-centre) when navigating multi-camera */}
+        {(cameras || []).length > 1 && (
+          <div style={{
+            position: 'absolute', bottom: '16px', left: '50%', transform: 'translateX(-50%)',
+            background: 'rgba(0,0,0,0.52)', color: 'rgba(255,255,255,0.85)', borderRadius: '20px',
+            padding: '4px 16px', fontSize: '0.75rem', fontWeight: 600,
+            backdropFilter: 'blur(6px)', whiteSpace: 'nowrap', letterSpacing: '0.04em',
+            border: '1px solid rgba(255,255,255,0.12)',
+          }}>
+            {cam?.label || `Camera ${cam?.id}`}
+          </div>
+        )}
+      </div>
+    </div>,
+    document.body
+  )
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   LiveFeed
+   ══════════════════════════════════════════════════════════════════════════ */
+export default function LiveFeed({ role = 'public' }) {
+  const [cameras,      setCameras]      = useState([{ id: 0, label: 'Webcam', active: true }])
+  const [selectedCam,  setSelectedCam]  = useState(0)
+  const [streamLoaded, setStreamLoaded] = useState(false)
+  const [streamError,  setStreamError]  = useState(false)
+  const [retryCount,   setRetryCount]   = useState(0)
+  const [status,       setStatus]       = useState(null)
+  const [detections,   setDetections]   = useState([])
+  const [modal,        setModal]        = useState(null)
+  const [snapLoading,  setSnapLoading]  = useState(false)
+  const [objectFit,    setObjectFit]    = useState('contain')
+  const [quickRegOpen, setQuickRegOpen] = useState(false)
+  const [quickRegTarget, setQuickRegTarget] = useState(null)
+  const [suspectAlert, setSuspectAlert] = useState(null)
+  const [viewMode,     setViewMode]     = useState('grid')   // 'single' | 'grid'
+  const [gridPage,     setGridPage]     = useState(0)
+  const [fullscreenCam, setFullscreenCam] = useState(null)
+  const [purgeWarn,    setPurgeWarn]    = useState(null)   // advance auto-purge warning
+  const [rightPanelOpen, setRightPanelOpen] = useState(true)
+
+  const showCamCtrl = role === 'superadmin'
+  const imgKey      = `${selectedCam}-${retryCount}`
+
+  /* ── Derived state (above all useEffect blocks) ─────────────────────────── */
+  const selectedCamObj = cameras.find(c => c.id === selectedCam) || cameras[0]
+  const isStopped = selectedCamObj?.state === 'stopped'
+
+  const selectedCamRef = useRef(selectedCam)
+  selectedCamRef.current = selectedCam
+  const camerasRef = useRef(cameras)
+  camerasRef.current = cameras
+
+  /* ── Auto-retry stream on error (handles camera warm-up on first load) ─── */
+  useEffect(() => {
+    if (!streamError || isStopped) return
+    const t = setTimeout(() => {
+      setStreamError(false)
+      setRetryCount(n => n + 1)
+    }, 5000)
+    return () => clearTimeout(t)
+  }, [streamError, isStopped])
+
+  /* ── Advance warning before the scheduled auto-purge (≤ 3 days away) ────── */
+  useEffect(() => {
+    fetch(`${API}/retention/settings`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (d && d.days_until_purge != null && d.days_until_purge <= 3) {
+          if (localStorage.getItem('purgeWarnAck') !== d.next_purge) setPurgeWarn(d)
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  const dismissPurgeWarn = () => {
+    if (purgeWarn?.next_purge) localStorage.setItem('purgeWarnAck', purgeWarn.next_purge)
+    setPurgeWarn(null)
+  }
+
+  const fetchCameras = useCallback(() => {
+    fetch(`${API}/cameras`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => d && setCameras(d))
+      .catch(() => {})
+  }, [])
+
+  /* ── Fetch camera list (and re-poll so added cameras appear) ───────────── */
+  useEffect(() => {
+    fetchCameras()
+    const t = setInterval(fetchCameras, 5000)
+    return () => clearInterval(t)
+  }, [fetchCameras])
+
+  /* ── Poll stream status ────────────────────────────────────────────────── */
+  useEffect(() => {
+    const tick = async () => {
+      try {
+        const r = await fetch(`${API}/stream/status`, { signal: AbortSignal.timeout(1500) })
+        if (r.ok) {
+          const j = await r.json()
+          setStatus(j)
+          // MJPEG <img> onLoad is unreliable, so reveal the feed as soon as the
+          // backend reports a running camera — frames are already flowing.
+          if (j && (j.fps > 0 || j.active_sources > 0)) setStreamLoaded(true)
+        }
+      } catch {}
+    }
+    tick()
+    const t = setInterval(tick, 1000)
+    return () => clearInterval(t)
+  }, [])
+
+  /* ── Poll recent detections ────────────────────────────────────────────── */
+  useEffect(() => {
+    const tick = async () => {
+      try {
+        const r = await fetch(`${API}/detections/recent?limit=12`, { signal: AbortSignal.timeout(2000) })
+        if (r.ok) setDetections(await r.json())
+      } catch {}
+    }
+    tick()
+    const t = setInterval(tick, 2000)
+    return () => clearInterval(t)
+  }, [])
+
+  /* ── SSE camera events ─────────────────────────────────────────────────── */
+  useEffect(() => {
+    const es = new EventSource(`${API}/cameras/events`)
+    es.addEventListener('camera_removed', e => {
+      try {
+        const data = JSON.parse(e.data)
+        fetchCameras()
+        if (data.camera_id === selectedCamRef.current) {
+          const fallback = camerasRef.current.find(c => c.id !== data.camera_id)
+          setSelectedCam(fallback?.id ?? 0)
+          setStreamLoaded(false)
+          setStreamError(false)
+        }
+      } catch {}
+    })
+    es.addEventListener('camera_discovered', () => {
+      fetchCameras()
+    })
+    es.addEventListener('suspect_detected', e => {
+      try { setSuspectAlert(JSON.parse(e.data)) } catch {}
+    })
+    return () => es.close()
+  }, [fetchCameras])
+
+  /* ── Camera switch ─────────────────────────────────────────────────────── */
+  const handleCamSwitch = id => {
+    if (id === selectedCam) return
+    setSelectedCam(id)
+    setStreamLoaded(false)
+    setStreamError(false)
+  }
+
+  /* ── Reveal fallback ───────────────────────────────────────────────────────
+     The multipart MJPEG <img> does not fire onLoad reliably across browsers.
+     If no error has fired shortly after (re)mounting the stream, reveal it so
+     frames that ARE arriving become visible instead of staying behind the
+     "Connecting…" overlay forever. */
+  useEffect(() => {
+    if (isStopped || streamError) return
+    const t = setTimeout(() => setStreamLoaded(true), 1800)
+    return () => clearTimeout(t)
+  }, [selectedCam, imgKey, isStopped, streamError])
+
+  /* ── Stop / start ──────────────────────────────────────────────────────── */
+  const toggleCamera = async () => {
+    const action = isStopped ? 'start' : 'stop'
+    try {
+      const r = await fetch(`${API}/cameras/${selectedCam}/${action}`, { method: 'POST' })
+      if (!r.ok) return
+      if (isStopped) {
+        setStreamLoaded(false)
+        setStreamError(false)
+        setRetryCount(n => n + 1)
+      } else {
+        setStreamLoaded(false)
+      }
+      fetchCameras()
+    } catch {}
+  }
+
+  /* ── Snapshot ──────────────────────────────────────────────────────────── */
+  const handleSnapshot = useCallback(async () => {
+    setSnapLoading(true)
+    try {
+      const snapR = await fetch(`${API}/snapshot?camera_id=${selectedCam}`)
+      if (!snapR.ok) return
+      const blob = await snapR.blob()
+      const url  = URL.createObjectURL(blob)
+      const fd   = new FormData()
+      fd.append('file', blob, 'snapshot.jpg')
+      const recR   = await fetch(`${API}/recognize`, { method: 'POST', body: fd })
+      const result = recR.ok ? await recR.json() : { faces: [] }
+      setModal({ url, faces: result.faces || [] })
+    } catch {}
+    finally { setSnapLoading(false) }
+  }, [selectedCam])
+
+  return (
+    <>
+      <style>{`
+        @keyframes live-pulse {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.3; }
+        }
+
+        @keyframes detection-slide-in {
+          from {
+            opacity: 0;
+            transform: translateY(-8px);
+            filter: blur(2px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+            filter: blur(0);
+          }
+        }
+
+        @keyframes alert-flash {
+          0%, 100% {
+            box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4);
+          }
+          50% {
+            box-shadow: 0 0 0 8px rgba(239, 68, 68, 0);
+          }
+        }
+
+        @keyframes spin {
+          to { transform: rotate(360deg); }
+        }
+
+        @keyframes camera-switch-in {
+          from {
+            opacity: 0;
+            transform: scale(0.96);
+            filter: blur(2px);
+          }
+          to {
+            opacity: 1;
+            transform: scale(1);
+            filter: blur(0);
+          }
+        }
+
+        @keyframes panel-slide-in {
+          from {
+            opacity: 0;
+            transform: translateX(20px);
+            filter: blur(4px);
+          }
+          to {
+            opacity: 1;
+            transform: translateX(0);
+            filter: blur(0);
+          }
+        }
+
+        @keyframes header-fade-in {
+          from {
+            opacity: 0;
+            transform: translateY(-8px);
+            filter: blur(2px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+            filter: blur(0);
+          }
+        }
+
+        .cam-pill {
+          transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+          will-change: transform, box-shadow, background;
+        }
+
+        .cam-pill:hover {
+          transform: translateY(-2px);
+          box-shadow: 0 4px 12px rgba(61, 122, 46, 0.2);
+        }
+
+        .cam-pill:active {
+          transform: translateY(-1px);
+        }
+
+        .det-item {
+          transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+          will-change: background, transform;
+        }
+
+        .det-item:hover {
+          background: linear-gradient(90deg, rgba(61, 122, 46, 0.08) 0%, transparent 100%) !important;
+          transform: translateX(2px);
+        }
+
+        .snap-btn {
+          transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+          will-change: background, color, border-color, box-shadow, transform;
+        }
+
+        .snap-btn:hover:not(:disabled) {
+          background: linear-gradient(135deg, #3d7a2e 0%, #5a9a3e 100%) !important;
+          color: #fff !important;
+          border-color: #3d7a2e !important;
+          box-shadow: 0 4px 12px rgba(61, 122, 46, 0.3) !important;
+          transform: translateY(-2px) !important;
+        }
+
+        .snap-btn:active:not(:disabled) {
+          transform: translateY(-1px) !important;
+        }
+
+        .ph-btn:active:not(:disabled) {
+          transform: scale(0.97);
+        }
+      `}</style>
+
+      {/* ── Full-viewport container ───────────────────────────────────────── */}
+      <div className="recording-tray" style={{
+        display: 'flex', height: '100%', overflow: 'hidden', borderRadius: 0,
+        animation: 'header-fade-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) both',
+      }}>
+
+        {/* ════ LEFT — video area ══════════════════════════════════════════ */}
+        <div style={{
+          flex: 1,
+          minWidth: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          padding: '14px 14px 14px 18px',
+          gap: '10px',
+          overflow: 'hidden',
+          animation: 'header-fade-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) 0.05s both',
+          willChange: 'opacity'
+        }}>
+
+          {/* ── Advance auto-purge warning (red, bilingual) ──────────────── */}
+          {purgeWarn && (
+            <div style={{
+              flexShrink: 0,
+              padding: '12px 16px',
+              borderRadius: '10px',
+              background: 'rgba(239,68,68,0.12)',
+              border: '1.5px solid #ef4444',
+              color: '#ef4444',
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '12px',
+              fontSize: '0.82rem',
+              lineHeight: 1.55,
+              fontWeight: 600,
+            }}>
+              <span style={{ fontSize: '1.1rem', lineHeight: 1 }}>⚠</span>
+              <div style={{ flex: 1 }}>
+                <div>
+                  On <strong>{new Date(purgeWarn.next_purge).toLocaleDateString()}</strong> all detection logs &amp;
+                  face snapshots will be archived to <strong>{purgeWarn.export_path}</strong> and permanently
+                  deleted from the system. Registered persons&apos; face data is not affected.
+                </div>
+                <div style={{ marginTop: '6px', color: '#dc2626' }}>
+                  <strong>{new Date(purgeWarn.next_purge).toLocaleDateString()}</strong> को आपके सभी डिटेक्शन लॉग और
+                  चेहरे के स्नैपशॉट <strong>{purgeWarn.export_path}</strong> में सहेजे जाएँगे और सिस्टम से स्थायी रूप
+                  से हटा दिए जाएँगे। पंजीकृत व्यक्तियों के फेस डेटा पर कोई असर नहीं पड़ेगा।
+                </div>
+              </div>
+              <button
+                onClick={dismissPurgeWarn}
+                style={{
+                  flexShrink: 0,
+                  background: '#ef4444', color: '#fff', border: 'none',
+                  borderRadius: '7px', padding: '6px 16px', cursor: 'pointer',
+                  fontSize: '0.8rem', fontWeight: 700,
+                }}
+              >
+                OK
+              </button>
+            </div>
+          )}
+
+          {/* ── Header row 1: title + snapshot ───────────────────────────── */}
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '12px',
+            flexShrink: 0,
+            animation: 'header-fade-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both',
+            willChange: 'opacity'
+          }}>
+            <CardRaised style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, padding: '10px 14px' }}>
+              <div style={{
+                width: '32px', height: '32px', borderRadius: '8px',
+                background: 'linear-gradient(135deg, #3d7a2e 0%, #7eb85a 100%)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                flexShrink: 0,
+              }}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M15 10l4.553-2.069A1 1 0 0 1 21 8.868V15.13a1 1 0 0 1-1.447.937L15 14" />
+                  <rect x="2" y="7" width="13" height="10" rx="2" ry="2" fill="rgba(255,255,255,0.15)" stroke="#fff" />
+                </svg>
+              </div>
+              <div>
+                <Text3D as="h2" style={{ fontSize: '0.9rem', letterSpacing: '0.08em', margin: 0, lineHeight: 1 }}>
+                  Live Camera Feed
+                </Text3D>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: '3px', fontWeight: 600 }}>
+                  {selectedCamObj?.label} · {status ? `${status.fps} fps` : 'connecting…'}
+                </div>
+              </div>
+            </CardRaised>
+
+            <Button3D onClick={() => setViewMode(m => m === 'single' ? 'grid' : 'single')}
+              title={viewMode === 'single' ? 'Show multi-camera grid' : 'Show single camera'}>
+              <BtnTxt>{viewMode === 'single' ? '▦ Grid' : '▢ Single'}</BtnTxt>
+            </Button3D>
+
+            {showCamCtrl && (
+              <Button3D onClick={toggleCamera}
+                title={isStopped ? 'Start selected camera' : 'Stop selected camera'}
+                style={{
+                  border: `1.5px solid ${isStopped ? '#86efac' : '#fca5a5'}`,
+                  background: isStopped ? '#f0fdf4' : '#fee2e2',
+                }}>
+                <BtnTxt color={isStopped ? '#22c55e' : '#ef4444'}>
+                  {isStopped ? '▶ Start' : '■ Stop'}
+                </BtnTxt>
+              </Button3D>
+            )}
+
+              <Button3D onClick={handleSnapshot}
+              disabled={!streamLoaded || snapLoading || isStopped || viewMode === 'grid'}>
+                {snapLoading ? (
+                  <>
+                    <span style={{ width: '11px', height: '11px', border: '2px solid var(--border)', borderTopColor: 'var(--accent)', borderRadius: '50%', animation: 'spin 0.7s linear infinite', display: 'inline-block' }} />
+                    <BtnTxt>Analyzing…</BtnTxt>
+                  </>
+                ) : (
+                  <BtnTxt>Snapshot</BtnTxt>
+                )}
+            </Button3D>
+          </div>
+
+          {/* ── Header row 2: camera selector + stop/start ───────────────── */}
+          <div style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+            flexShrink: 0,
+            animation: 'header-fade-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) 0.15s both',
+            willChange: 'opacity'
+          }}>
+            <CardRaised style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 14px' }}>
+              <span style={{
+                fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-subtle)',
+                textTransform: 'uppercase', letterSpacing: '0.08em', flexShrink: 0,
+              }}>
+                Select
+              </span>
+              <div style={{ display: 'flex', gap: '6px', flex: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+                {cameras.map((c, idx) => {
+                  const isSelected = selectedCam === c.id
+                  const isLive     = c.active && !(isStopped && isSelected)
+                  return (
+                    <Button3D key={c.id} onClick={() => handleCamSwitch(c.id)}
+                      style={{
+                        padding: '6px 13px', fontSize: '0.79rem', borderRadius: '7px',
+                        background: isSelected ? 'linear-gradient(135deg, #3d7a2e, #5a9a3e)' : undefined,
+                        color: isSelected ? '#fff' : undefined,
+                        border: isSelected ? '1px solid #3d7a2e' : undefined,
+                        animation: `camera-switch-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) ${idx * 0.04}s both`,
+                      }}>
+                      <span style={{
+                        width: '6px', height: '6px', borderRadius: '50%', display: 'inline-block', flexShrink: 0,
+                        background: isLive ? (isSelected ? 'rgba(255,255,255,0.9)' : '#22c55e') : 'var(--border-strong)',
+                        boxShadow: isLive && !isSelected ? '0 0 6px rgba(34,197,94,0.6)' : 'none',
+                        animation: isLive ? 'live-pulse 1.4s ease-in-out infinite' : 'none',
+                      }} />
+                      {c.label}
+                      {isSelected && isStopped && <span style={{ fontSize: '0.65rem', opacity: 0.7, fontWeight: 600 }}>· stopped</span>}
+                    </Button3D>
+                  )
+                })}
+              </div>
+            </CardRaised>
+          </div>
+
+          {/* ── Multi-camera grid view ───────────────────────────────────── */}
+          {viewMode === 'grid' && (
+            <CameraGrid
+              cameras={cameras}
+              page={gridPage}
+              setPage={setGridPage}
+              onFullscreen={setFullscreenCam}
+            />
+          )}
+
+          {/* ── Stream container (single view) ───────────────────────────── */}
+          {viewMode === 'single' && (
+          <div className="card-raised" style={{
+            flex: 1, minHeight: 0, position: 'relative',
+            overflow: 'hidden', padding: 0,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            animation: 'camera-switch-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both',
+          }}>
+
+            {/* Fullscreen current camera */}
+            {streamLoaded && !isStopped && (
+              <button
+                onClick={() => setFullscreenCam(selectedCamObj)}
+                title="View fullscreen"
+                style={{
+                  position: 'absolute', bottom: '12px', left: '12px', zIndex: 20,
+                  background: 'rgba(0, 0, 0, 0.65)', backdropFilter: 'blur(8px)', color: '#fff',
+                  border: '1px solid rgba(255, 255, 255, 0.15)', padding: '6px 11px',
+                  borderRadius: '7px', fontSize: '0.78rem', cursor: 'pointer', lineHeight: 1, fontFamily: 'inherit',
+                }}
+              >⤢ Fullscreen</button>
+            )}
+
+            {/* Camera stopped state */}
+            {isStopped && (
+              <div style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '14px',
+                animation: 'detection-slide-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) both',
+                willChange: 'opacity'
+              }}>
+                <div style={{
+                  width: '56px',
+                  height: '56px',
+                  borderRadius: '12px',
+                  background: 'linear-gradient(135deg, var(--danger-soft) 0%, var(--surface-2) 100%)',
+                  border: '2px solid #fca5a5',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '1.4rem',
+                  color: '#ef4444',
+                  boxShadow: '0 4px 12px rgba(239, 68, 68, 0.15)'
+                }}>
+                  ■
+                </div>
+                <div style={{ textAlign: 'center' }}>
+                  <p style={{
+                    color: '#ef4444',
+                    fontWeight: 800,
+                    fontSize: '0.95rem',
+                    margin: '0 0 6px',
+                    letterSpacing: '0.3px'
+                  }}>
+                    Camera Stopped
+                  </p>
+                  <p style={{
+                    color: 'var(--text-subtle)',
+                    fontSize: '0.8rem',
+                    margin: 0,
+                    maxWidth: '300px',
+                    lineHeight: '1.5',
+                    fontWeight: 500
+                  }}>
+                    {showCamCtrl ? 'Press Start to resume.' : 'Log in as admin to control the camera.'}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* MJPEG stream */}
+            {!isStopped && !streamError && (
+              <img
+                key={imgKey}
+                src={`${API}/stream/${selectedCam}`}
+                alt="Live camera feed"
+                onLoad={() => setStreamLoaded(true)}
+                onError={() => {
+                  setStreamError(true)
+                  setStreamLoaded(false)
+                }}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: objectFit,
+                  display: 'block',
+                  opacity: streamLoaded ? 1 : 0,
+                  transition: 'opacity 0.5s cubic-bezier(0.16, 1, 0.3, 1)',
+                  willChange: 'opacity'
+                }}
+              />
+            )}
+
+            {/* Connecting spinner */}
+            {!isStopped && !streamLoaded && !streamError && (
+              <div style={{
+                position: 'absolute',
+                inset: 0,
+                background: 'var(--surface-2)',
+                zIndex: 10,
+                animation: 'detection-slide-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) both',
+                willChange: 'opacity'
+              }}>
+                <LoadingSplash text={`Connecting to ${selectedCamObj?.label}…`} />
+              </div>
+            )}
+
+            {/* Stream error */}
+            {!isStopped && streamError && (
+              <div style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '14px',
+                animation: 'detection-slide-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) both',
+                willChange: 'opacity'
+              }}>
+                <div style={{
+                  width: '56px',
+                  height: '56px',
+                  borderRadius: '12px',
+                  background: 'linear-gradient(135deg, var(--danger-soft) 0%, var(--surface-2) 100%)',
+                  border: '2px solid #fca5a5',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '1.6rem',
+                  color: '#ef4444',
+                  boxShadow: '0 4px 12px rgba(239, 68, 68, 0.15)',
+                  animation: 'alert-flash 2s ease-in-out infinite',
+                  willChange: 'box-shadow'
+                }}>
+                  
+                </div>
+                <div style={{ textAlign: 'center' }}>
+                  <p style={{
+                    color: '#ef4444',
+                    fontWeight: 800,
+                    fontSize: '0.95rem',
+                    margin: '0 0 6px',
+                    letterSpacing: '0.3px'
+                  }}>
+                    Stream Unavailable
+                  </p>
+                  <p style={{
+                    color: 'var(--text-subtle)',
+                    fontSize: '0.8rem',
+                    margin: '0 0 14px',
+                    maxWidth: '300px',
+                    lineHeight: '1.5',
+                    fontWeight: 500
+                  }}>
+                    Backend offline or camera not accessible.
+                  </p>
+                  <button
+                    onClick={() => {
+                      setStreamError(false)
+                      setRetryCount(n => n + 1)
+                    }}
+                    className="ph-btn"
+                    style={{
+                      background: 'linear-gradient(135deg, var(--surface-3) 0%, var(--border) 100%)',
+                      border: '1.5px solid var(--border)',
+                      color: 'var(--text-muted)',
+                      padding: '8px 18px',
+                      borderRadius: '8px',
+                      cursor: 'pointer',
+                      fontSize: '0.83rem',
+                      fontWeight: 700,
+                      transition: 'all 0.3s ease',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.4px',
+                      fontFamily: 'inherit',
+                      boxShadow: '0 2px 8px rgba(0, 0, 0, 0.04)',
+                      willChange: 'background, box-shadow, transform'
+                    }}
+                    onMouseOver={e => {
+                      e.currentTarget.style.background = 'linear-gradient(135deg, var(--surface-3) 0%, var(--border-strong) 100%)'
+                      e.currentTarget.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.08)'
+                      e.currentTarget.style.transform = 'translateY(-2px)'
+                    }}
+                    onMouseOut={e => {
+                      e.currentTarget.style.background = 'linear-gradient(135deg, var(--surface-3) 0%, var(--border) 100%)'
+                      e.currentTarget.style.boxShadow = '0 2px 8px rgba(0, 0, 0, 0.04)'
+                      e.currentTarget.style.transform = 'translateY(0)'
+                    }}
+                  >
+                    ↻ Retry
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* LIVE badge */}
+            {streamLoaded && !isStopped && (
+              <div style={{
+                position: 'absolute',
+                top: '12px',
+                left: '12px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                background: 'rgba(0, 0, 0, 0.65)',
+                backdropFilter: 'blur(8px)',
+                padding: '6px 12px',
+                borderRadius: '999px',
+                border: '1px solid rgba(255, 255, 255, 0.15)',
+                animation: 'detection-slide-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) both',
+                zIndex: 20,
+                willChange: 'opacity'
+              }}>
+                <span style={{
+                  width: '8px',
+                  height: '8px',
+                  borderRadius: '50%',
+                  background: '#ef4444',
+                  display: 'inline-block',
+                  animation: 'live-pulse 1.4s ease-in-out infinite',
+                  boxShadow: '0 0 8px rgba(239, 68, 68, 0.8)',
+                  willChange: 'opacity'
+                }} />
+                <span style={{
+                  color: '#fff',
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  letterSpacing: '0.12em',
+                  textTransform: 'uppercase'
+                }}>
+                  Live
+                </span>
+                <span style={{
+                  color: 'rgba(255, 255, 255, 0.65)',
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                  letterSpacing: '0.2px'
+                }}>
+                  {selectedCamObj?.label}
+                </span>
+              </div>
+            )}
+
+            {/* Faces badge */}
+            {streamLoaded && !isStopped && status?.faces_detected > 0 && (
+              <div style={{
+                position: 'absolute',
+                top: '12px',
+                right: '12px',
+                background: 'rgba(61, 122, 46, 0.9)',
+                backdropFilter: 'blur(8px)',
+                padding: '6px 12px',
+                borderRadius: '999px',
+                fontSize: '0.7rem',
+                fontWeight: 800,
+                color: '#fff',
+                letterSpacing: '0.08em',
+                textTransform: 'uppercase',
+                border: '1px solid rgba(255, 255, 255, 0.15)',
+                animation: 'detection-slide-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) both',
+                zIndex: 20,
+                boxShadow: '0 4px 12px rgba(61, 122, 46, 0.25)',
+                willChange: 'opacity'
+              }}>
+                {status.faces_detected} {status.faces_detected === 1 ? 'Face' : 'Faces'}
+              </div>
+            )}
+
+            {/* Aspect Ratio Toggle */}
+            {streamLoaded && !isStopped && (
+              <button
+                onClick={() => setObjectFit(prev => prev === 'contain' ? 'cover' : prev === 'cover' ? 'fill' : 'contain')}
+                style={{
+                  position: 'absolute',
+                  bottom: '12px',
+                  right: '12px',
+                  background: 'rgba(0, 0, 0, 0.65)',
+                  backdropFilter: 'blur(8px)',
+                  color: '#fff',
+                  border: '1px solid rgba(255, 255, 255, 0.15)',
+                  padding: '6px 12px',
+                  borderRadius: '7px',
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  zIndex: 20,
+                  transition: 'all 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.4px',
+                  fontFamily: 'inherit',
+                  willChange: 'background, transform, box-shadow'
+                }}
+                onMouseOver={e => {
+                  e.currentTarget.style.background = 'rgba(0, 0, 0, 0.8)'
+                  e.currentTarget.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.3)'
+                  e.currentTarget.style.transform = 'translateY(-2px)'
+                }}
+                onMouseOut={e => {
+                  e.currentTarget.style.background = 'rgba(0, 0, 0, 0.65)'
+                  e.currentTarget.style.boxShadow = 'none'
+                  e.currentTarget.style.transform = 'translateY(0)'
+                }}
+              >
+                {objectFit === 'contain' ? 'Fit' : objectFit === 'cover' ? 'Crop' : '↔ Stretch'}
+              </button>
+            )}
+          </div>
+          )}
+        </div>
+
+        {/* ════ RIGHT — detections panel ═══════════════════════════════════ */}
+        <div style={{
+          display: 'flex', flexShrink: 0,
+          animation: 'panel-slide-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both',
+        }}>
+          {/* Collapse toggle strip */}
+          <div style={{
+            width: '30px', flexShrink: 0,
+            display: 'flex', flexDirection: 'column', alignItems: 'center',
+            paddingTop: '14px',
+            background: 'var(--surface)',
+            borderLeft: '1px solid var(--border)',
+            cursor: 'pointer',
+            transition: 'background 0.15s ease',
+          }}
+            onClick={() => setRightPanelOpen(v => !v)}
+            onMouseOver={e => e.currentTarget.style.background = 'var(--surface-3)'}
+            onMouseOut={e => e.currentTarget.style.background = 'var(--surface)'}
+            title={rightPanelOpen ? 'Collapse panel' : 'Expand panel'}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: 'var(--text-muted)', transition: 'transform 0.24s ease' }}>
+              <polyline points={rightPanelOpen ? "9 18 15 12 9 6" : "15 18 9 12 15 6"} />
+            </svg>
+          </div>
+
+          {/* Content */}
+          <div className="card-raised" style={{
+            width: rightPanelOpen ? '220px' : '0px',
+            flexShrink: 0, borderRadius: 0,
+            display: 'flex', flexDirection: 'column', overflow: 'hidden',
+            transition: 'width 0.24s cubic-bezier(0.16,1,0.3,1)',
+          }}>
+
+          {/* Suspect / Scammer alert banner */}
+          {(() => {
+            const alerts = (status?.live_faces || []).filter(f => f.person_type === 'suspect' || f.person_type === 'scammer')
+            if (!alerts.length) return null
+            return (
+              <div style={{
+                padding: '10px 14px',
+                flexShrink: 0,
+                background: 'linear-gradient(135deg, var(--danger-soft) 0%, var(--surface-2) 100%)',
+                borderBottom: '2px solid var(--danger)',
+                animation: 'alert-flash 1.5s ease-in-out infinite',
+                willChange: 'box-shadow'
+              }}>
+                <div style={{
+                  fontSize: '0.62rem',
+                  fontWeight: 800,
+                  color: 'var(--danger)',
+                  letterSpacing: '0.12em',
+                  textTransform: 'uppercase',
+                  marginBottom: '7px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px'
+                }}>
+                  <span style={{
+                    width: '7px',
+                    height: '7px',
+                    borderRadius: '50%',
+                    background: 'var(--danger)',
+                    display: 'inline-block',
+                    animation: 'live-pulse 0.8s ease-in-out infinite',
+                    willChange: 'opacity'
+                  }} />
+                  {alerts.some(a => a.person_type === 'scammer') ? 'SCAMMER' : 'SUSPECT'}
+                </div>
+                {alerts.map((f, i) => (
+                  <div key={i} style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    marginBottom: i < alerts.length - 1 ? '5px' : 0,
+                    animation: `detection-slide-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) ${i * 0.06}s both`,
+                    willChange: 'opacity, transform'
+                  }}>
+                    <span style={{ fontSize: '0.95rem', flexShrink: 0 }}>
+                      {f.person_type === 'scammer' ? '' : ''}
+                    </span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{
+                        fontSize: '0.8rem',
+                        fontWeight: 800,
+                        color: 'var(--danger)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap'
+                      }}>
+                        {f.name}
+                      </div>
+                    </div>
+                    <span style={{
+                      fontSize: '0.65rem',
+                      fontWeight: 800,
+                      padding: '2px 7px',
+                      borderRadius: '5px',
+                      background: 'var(--danger-soft)',
+                      color: 'var(--danger)',
+                      flexShrink: 0,
+                      textTransform: 'uppercase'
+                    }}>
+                      {Math.round(f.sim * 100)}%
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )
+          })()}
+
+          {/* Live Now strip */}
+          {status?.live_faces?.length > 0 && (
+            <div style={{
+              padding: '10px 14px',
+              flexShrink: 0,
+              background: 'linear-gradient(135deg, var(--success-soft) 0%, var(--surface-2) 100%)',
+              borderBottom: '1.5px solid var(--success)'
+            }}>
+              <div style={{
+                fontSize: '0.6rem',
+                fontWeight: 800,
+                color: 'var(--success)',
+                letterSpacing: '0.1em',
+                textTransform: 'uppercase',
+                marginBottom: '8px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px'
+              }}>
+                <span style={{
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '50%',
+                  background: 'var(--success)',
+                  display: 'inline-block',
+                  animation: 'live-pulse 1.4s ease-in-out infinite',
+                  willChange: 'opacity'
+                }} />
+                Live Now
+              </div>
+              {status.live_faces.map((f, i, arr) => (
+                <div key={i} style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginBottom: i < arr.length - 1 ? '6px' : 0,
+                  animation: `detection-slide-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) ${i * 0.05}s both`,
+                  willChange: 'opacity, transform'
+                }}>
+                  <span style={{
+                    fontSize: '0.78rem',
+                    fontWeight: 800,
+                    color: f.status === 'known'
+                      ? (f.person_type === 'suspect' ? '#f59e0b' : f.person_type === 'scammer' ? '#ef4444' : 'var(--accent)')
+                      : f.status === 'uncertain' ? '#f59e0b'
+                      : '#ef4444',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    maxWidth: f.status === 'unknown' ? '90px' : '140px',
+                    letterSpacing: '0.2px'
+                  }}>
+                    {f.status === 'unknown'
+                      ? (f.unknown_seq ? `Unknown #${f.unknown_seq}` : 'UNKNOWN')
+                      : f.status === 'uncertain'
+                      ? `? ${f.name}`
+                      : f.name}
+                  </span>
+                  {f.status === 'unknown' ? (
+                    <button
+                      onClick={() => { setQuickRegTarget({ box: f.box, cameraId: f.camera_id ?? selectedCam }); setQuickRegOpen(true) }}
+                      title="Register this unknown person"
+                      style={{
+                        flexShrink: 0,
+                        padding: '3px 8px',
+                        borderRadius: '6px',
+                        border: '1.5px solid var(--success)',
+                        background: 'var(--success-soft)',
+                        color: 'var(--success)',
+                        fontSize: '0.65rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        fontFamily: 'inherit',
+                        letterSpacing: '0.3px',
+                        textTransform: 'uppercase',
+                        transition: 'all 0.2s ease',
+                        whiteSpace: 'nowrap',
+                      }}
+                      onMouseOver={e => { e.currentTarget.style.boxShadow = '0 2px 8px rgba(34,197,94,0.3)'; e.currentTarget.style.transform = 'translateY(-1px)' }}
+                      onMouseOut={e => { e.currentTarget.style.boxShadow = 'none'; e.currentTarget.style.transform = 'translateY(0)' }}
+                    >
+                      + Register
+                    </button>
+                  ) : (
+                    <span style={{
+                      fontSize: '0.68rem',
+                      fontWeight: 800,
+                      color: f.sim >= 0.7 ? 'var(--success)' : 'var(--warning)',
+                      background: 'var(--surface)',
+                      borderRadius: '5px',
+                      padding: '2px 7px',
+                      flexShrink: 0,
+                      boxShadow: '0 1px 3px rgba(0, 0, 0, 0.08)',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.3px'
+                    }}>
+                      {Math.round(f.sim * 100)}%
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Panel header */}
+          <div style={{
+            padding: '12px 16px',
+            borderBottom: '1.5px solid var(--surface-3)',
+            flexShrink: 0,
+            background: 'linear-gradient(135deg, var(--surface) 0%, var(--surface-2) 100%)',
+            animation: 'header-fade-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both',
+            willChange: 'opacity'
+          }}>
+            <div style={{
+              fontSize: '0.65rem',
+              fontWeight: 800,
+              color: 'var(--text-subtle)',
+              letterSpacing: '0.1em',
+              textTransform: 'uppercase',
+              marginBottom: '4px'
+            }}>
+              Recent Events
+            </div>
+            {detections.length > 0 && (
+              <div style={{
+                fontSize: '0.7rem',
+                color: 'var(--border-strong)',
+                fontWeight: 600,
+                letterSpacing: '0.2px'
+              }}>
+                {detections.length} events
+              </div>
+            )}
+          </div>
+
+          {/* Detection list */}
+          <div style={{
+            flex: 1,
+            overflowY: 'auto',
+            padding: '10px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+            animation: 'panel-slide-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) 0.25s both',
+            willChange: 'opacity'
+          }}>
+            {detections.length === 0 ? (
+              <div style={{
+                flex: 1,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '28px 16px',
+                gap: '10px',
+                animation: 'detection-slide-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) both',
+                willChange: 'opacity'
+              }}>
+                <div style={{
+                  width: '40px',
+                  height: '40px',
+                  borderRadius: '10px',
+                  background: 'linear-gradient(135deg, var(--accent-soft) 0%, var(--surface-2) 100%)',
+                  border: '1.5px solid var(--border)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '1.1rem',
+                  boxShadow: '0 2px 8px rgba(0,0,0,0.06)'
+                }}>
+                  
+                </div>
+                <span style={{
+                  fontSize: '0.78rem',
+                  color: 'var(--text-subtle)',
+                  textAlign: 'center',
+                  fontWeight: 600,
+                  lineHeight: '1.4'
+                }}>
+                  Waiting for detections…
+                </span>
+              </div>
+            ) : (
+              detections.map((d, i) => {
+                const isSuspect = d.person_type === 'suspect'
+                const isScammer = d.person_type === 'scammer'
+                const alertBg   = isScammer ? 'linear-gradient(135deg, var(--danger-soft) 0%, var(--surface-2) 100%)' : isSuspect ? 'linear-gradient(135deg, var(--warning-soft) 0%, var(--surface-2) 100%)' : 'linear-gradient(135deg, var(--accent-soft) 0%, var(--surface-2) 100%)'
+                const alertBorder = isScammer ? '#fca5a5' : isSuspect ? '#fcd34d' : 'var(--border)'
+                return (
+                  <div key={d.id ?? i} className="det-item" style={{
+                    background: alertBg,
+                    border: `1.5px solid ${alertBorder}`,
+                    borderRadius: '9px',
+                    padding: '10px 12px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'flex-start',
+                    animation: i === 0 ? 'detection-slide-in 0.28s ease-out both' : 'none',
+                    cursor: 'default',
+                    transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
+                    willChange: 'background, transform, box-shadow'
+                  }}
+                  onMouseOver={e => {
+                    e.currentTarget.style.boxShadow = isScammer
+                      ? '0 4px 12px rgba(239, 68, 68, 0.15)'
+                      : isSuspect
+                      ? '0 4px 12px rgba(245, 158, 11, 0.15)'
+                      : '0 4px 12px rgba(61, 122, 46, 0.15)'
+                    e.currentTarget.style.transform = 'translateX(2px)'
+                  }}
+                  onMouseOut={e => {
+                    e.currentTarget.style.boxShadow = 'none'
+                    e.currentTarget.style.transform = 'translateX(0)'
+                  }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        marginBottom: '4px',
+                        flexWrap: 'wrap'
+                      }}>
+                        <span style={{
+                          color: statusColor(d.status),
+                          fontWeight: 800,
+                          fontSize: '0.8rem',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          maxWidth: '120px',
+                          letterSpacing: '0.2px'
+                        }}>
+                          {d.status === 'uncertain' ? `? ${d.person_name}` : (d.person_name || 'UNKNOWN')}
+                        </span>
+                        {(isSuspect || isScammer) && (
+                          <span style={{
+                            fontSize: '0.58rem',
+                            fontWeight: 800,
+                            flexShrink: 0,
+                            padding: '2px 6px',
+                            borderRadius: '4px',
+                            background: isScammer ? '#fecaca' : '#fef3c7',
+                            color: isScammer ? '#dc2626' : '#92400e',
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.3px'
+                          }}>
+                            {isScammer ? '' : ''} {d.person_type}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{
+                        color: 'var(--text-subtle)',
+                        fontSize: '0.7rem',
+                        fontWeight: 600,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        letterSpacing: '0.2px'
+                      }}>
+                        {d.camera_source} · {relativeTime(d.detected_at)}
+                      </div>
+                    </div>
+                    {d.status === 'unknown' ? (
+                      <button
+                        onClick={() => { setQuickRegTarget({ detectionId: d.id }); setQuickRegOpen(true) }}
+                        title="Register this unknown person"
+                        style={{
+                          flexShrink: 0,
+                          padding: '4px 10px',
+                          borderRadius: '6px',
+                          border: '1.5px solid var(--success)',
+                          background: 'var(--success-soft)',
+                          color: 'var(--success)',
+                          fontSize: '0.62rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          fontFamily: 'inherit',
+                          letterSpacing: '0.3px',
+                          textTransform: 'uppercase',
+                          marginLeft: '7px',
+                          transition: 'all 0.2s ease',
+                          whiteSpace: 'nowrap',
+                        }}
+                        onMouseOver={e => { e.currentTarget.style.boxShadow = '0 2px 8px rgba(34,197,94,0.3)'; e.currentTarget.style.transform = 'translateY(-1px)' }}
+                        onMouseOut={e => { e.currentTarget.style.boxShadow = 'none'; e.currentTarget.style.transform = 'translateY(0)' }}
+                      >
+                        + Register
+                      </button>
+                    ) : d.similarity_score != null && (
+                      <span style={{
+                        color: d.similarity_score >= 0.7 ? '#22c55e' : '#f59e0b',
+                        fontSize: '0.7rem',
+                        fontWeight: 800,
+                        background: 'var(--surface)',
+                        border: `1.5px solid ${d.similarity_score >= 0.7 ? '#86efac' : '#fcd34d'}`,
+                        padding: '3px 7px',
+                        borderRadius: '5px',
+                        flexShrink: 0,
+                        marginLeft: '7px',
+                        boxShadow: `0 2px 6px ${d.similarity_score >= 0.7 ? 'rgba(34, 197, 94, 0.1)' : 'rgba(245, 158, 11, 0.1)'}`,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.3px'
+                      }}
+                        title='Match similarity'
+                      >
+                        {`${Math.round(d.similarity_score * 100)}%`}
+                      </span>
+                    )}
+                  </div>
+                )
+              })
+            )}
+          </div>
+        </div>
+        </div>
+      </div>
+
+      {modal && <SnapshotModal data={modal} onClose={() => setModal(null)} />}
+
+      {suspectAlert && <SuspectAlertModal alert={suspectAlert} onClose={() => setSuspectAlert(null)} />}
+
+      {quickRegOpen && (
+        <QuickRegisterModal
+          cameraId={selectedCam}
+          target={quickRegTarget}
+          onClose={() => { setQuickRegOpen(false); setQuickRegTarget(null) }}
+          onSuccess={() => { setQuickRegOpen(false); setQuickRegTarget(null) }}
+        />
+      )}
+
+      {fullscreenCam && (
+        <FullscreenCamera
+          cam={fullscreenCam}
+          cameras={cameras}
+          onNavigate={setFullscreenCam}
+          onClose={() => setFullscreenCam(null)}
+        />
+      )}
+    </>
+  )
+}
+
+/* ── Sub-components ───────────────────────────────────────────────────────── */
+
+function StatusChip({ label, value }) {
+  return (
+    <CardRaised style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '7px 12px', cursor: 'default' }}>
+      <span style={{ color: 'var(--text-subtle)', fontSize: '0.65rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+        {label}
+      </span>
+      <span style={{ color: 'var(--accent)', fontSize: '0.85rem', fontWeight: 800, letterSpacing: '0.3px' }}>
+        {value}
+      </span>
+    </CardRaised>
+  )
+}
+
+function InfoRow({ label, value, ok }) {
+  return (
+    <div style={{
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      padding: '8px 0',
+      borderBottom: '1px solid var(--surface-3)',
+      transition: 'all 0.2s ease',
+      willChange: 'background'
+    }}
+    onMouseOver={e => e.currentTarget.style.background = 'var(--surface-2)'}
+    onMouseOut={e => e.currentTarget.style.background = 'transparent'}
+    >
+      <span style={{
+        color: 'var(--text-subtle)',
+        fontSize: '0.78rem',
+        fontWeight: 600,
+        letterSpacing: '0.2px'
+      }}>
+        {label}
+      </span>
+      <span style={{
+        fontSize: '0.8rem',
+        fontWeight: 800,
+        color: ok === true
+          ? '#22c55e'
+          : ok === false
+          ? '#ef4444'
+          : 'var(--text-muted)',
+        letterSpacing: '0.3px',
+        textTransform: 'uppercase'
+      }}>
+        {value}
+      </span>
+    </div>
+  )
+}

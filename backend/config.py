@@ -1,0 +1,113 @@
+import os
+import logging
+from pathlib import Path
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+# Mirrors the packaged build's config.py (windows-exe/overrides/backend/config.py
+# etc.), which points RESOURCE_DIR at the frozen bundle's read-only assets. In
+# dev everything lives under the repo root, so this is just an alias for BASE_DIR —
+# but it lets shared code (e.g. export_service's logo lookup) use one name that
+# resolves correctly in both dev and frozen builds.
+RESOURCE_DIR = BASE_DIR
+
+env_path = BASE_DIR / '.env'
+if env_path.exists():
+    load_dotenv(dotenv_path=env_path)
+
+# Use all available CPU cores for ONNX Runtime, OpenCV, NumPy, and OpenMP
+CPU_COUNT = os.cpu_count() or 1
+for _var in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS',
+             'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS'):
+    os.environ.setdefault(_var, str(CPU_COUNT))
+
+# ── Recognition ───────────────────────────────────────────────────────────────
+# InsightFace model pack used by the shared face engine.
+#   'buffalo_sc' = lightweight SCRFD det_500m + ArcFace w600k_mbf — ~10x faster.
+#   'buffalo_l'  = heavier det_10g + w600k_r50 — more accurate, slower.
+FACE_MODEL_PACK       = os.getenv('FACE_MODEL_PACK', 'buffalo_sc').lower()
+RECOGNITION_MODEL     = FACE_MODEL_PACK  # kept for status/back-compat display
+# Detection input size — the frame is scaled so its long side fits this before
+# detection. Bigger = small/distant faces keep enough pixels to be found
+# (longer recognition range); smaller = faster. 960 is a good balance: detection
+# runs in a background thread (AsyncDetector) so raising it does NOT lower the
+# streamed FPS, only how often fresh detections arrive. Drop to 640 on weak CPUs.
+_det = os.getenv('DET_SIZE', '960')
+try:
+    _d = int(_det)
+    DET_SIZE = (_d, _d)
+except ValueError:
+    DET_SIZE = (960, 960)
+# Resolution requested from USB webcams. Higher res = more pixels on a face at a
+# given distance = it can be recognised from further away. Ignored by network /
+# RTSP sources (their resolution is fixed by the stream). Set 0 to keep the
+# driver default.
+try:
+    CAMERA_CAPTURE_WIDTH  = int(os.getenv('CAMERA_CAPTURE_WIDTH',  '1280'))
+    CAMERA_CAPTURE_HEIGHT = int(os.getenv('CAMERA_CAPTURE_HEIGHT', '720'))
+except ValueError:
+    CAMERA_CAPTURE_WIDTH, CAMERA_CAPTURE_HEIGHT = 1280, 720
+# Cosine-similarity threshold tuned for buffalo_sc / ArcFace embeddings (0..1).
+# buffalo_sc clusters lower than AdaFace, so the default is ~0.42, not 0.68.
+SIMILARITY_THRESHOLD  = float(os.getenv('SIMILARITY_THRESHOLD', '0.42'))
+RECOGNITION_INTERVAL  = int(os.getenv('RECOGNITION_INTERVAL', '10'))
+# Network cameras (phone webcam, RTSP) already carry network latency — run
+# full recognition less often so inference doesn't compound the delay.
+NETWORK_CAM_RECOGNITION_INTERVAL = int(os.getenv('NETWORK_CAM_RECOGNITION_INTERVAL', '5'))
+# Box position smoothing (EMA factor toward each fresh detection, 0..1).
+# Higher = the on-screen rectangle snaps to the face faster (less trailing);
+# lower = smoother but laggier. Pure arithmetic, so tuning this does NOT affect
+# stream FPS. Optical flow glides the box between detections regardless.
+BOX_SMOOTHING = max(0.1, min(0.95, float(os.getenv('BOX_SMOOTHING', '0.6'))))
+
+# ── Camera ────────────────────────────────────────────────────────────────────
+CAMERA_INDEX  = int(os.getenv('CAMERA_INDEX', '0'))
+_rtsp_raw     = os.getenv('CCTV_RTSP_URLS', '')
+CCTV_RTSP_URLS = [u.strip() for u in _rtsp_raw.split(',') if u.strip()] if _rtsp_raw else []
+
+# ── System ────────────────────────────────────────────────────────────────────
+USE_CUDA     = os.getenv('USE_CUDA', '0') == '1'
+MODEL_DIR    = BASE_DIR / 'models'
+STORAGE_DIR  = BASE_DIR / 'storage'
+INSTANCE_DIR = BASE_DIR / 'instance'
+
+os.makedirs(MODEL_DIR,    exist_ok=True)
+os.makedirs(STORAGE_DIR,  exist_ok=True)
+os.makedirs(INSTANCE_DIR, exist_ok=True)
+
+# ── Database ──────────────────────────────────────────────────────────────────
+_db_path     = (INSTANCE_DIR / 'app.db').resolve()
+DATABASE_URL = os.getenv('DATABASE_URL', f"sqlite:///{_db_path.as_posix()}")
+
+# ── Logger ────────────────────────────────────────────────────────────────────
+logger = logging.getLogger('cyberjoar')
+if not logger.handlers:
+    _h = logging.StreamHandler()
+    _h.setFormatter(logging.Formatter('%(asctime)s [%(levelname)s] %(name)s: %(message)s'))
+    logger.addHandler(_h)
+    logger.setLevel(logging.INFO)
+
+# ── Pose Estimation (PECHAAN 2.0) ──────────────────────────────────────────────
+POSE_ENABLED         = os.getenv('POSE_ENABLED', 'false').lower() == 'true'
+POSE_DET_MODEL       = os.getenv('POSE_DET_MODEL', str(MODEL_DIR / 'pose' / 'yolox_nano.onnx'))
+POSE_MODEL           = os.getenv('POSE_MODEL', str(MODEL_DIR / 'pose' / 'rtmpose_m.onnx'))
+# Inference interval (seconds) — how often to run pose estimation per camera.
+# On GPU ~0.08 (12–15 Hz); on CPU ~0.15 (6–7 Hz).
+POSE_INTERVAL        = float(os.getenv('POSE_INTERVAL', '0.15'))
+# Confidence threshold for keypoints (0..1)
+POSE_KPT_THRESH      = float(os.getenv('POSE_KPT_THRESH', '0.3'))
+# Input size for RTMPose (width, height) — RTMPose-m uses 192x256
+POSE_INPUT_SIZE      = (192, 256)
+# SimCC split ratio (RTMPose uses 2.0)
+POSE_SIMCC_RATIO     = 2.0
+# Idle grace period (seconds) — how long to wait before marking a worker idle
+IDLE_GRACE_SECONDS   = float(os.getenv('IDLE_GRACE_SECONDS', '180'))
+
+# ── Runtime config (in-memory; resets on restart) ────────────────────────────
+_runtime: dict = {}
+
+def get_threshold() -> float:
+    return float(_runtime.get('threshold', SIMILARITY_THRESHOLD))
+
+def set_threshold(v: float) -> None:
+    _runtime['threshold'] = round(max(0.30, min(0.99, float(v))), 3)

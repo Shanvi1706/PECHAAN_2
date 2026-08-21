@@ -1,0 +1,2171 @@
+"""
+CameraManager — multi-source MJPEG streaming with on-device face
+detection + recognition + detection logging.
+
+Architecture:
+  • One background thread per camera source (inference loop).
+  • A separate background thread drains a logging queue and writes
+    DetectionLog rows to SQLite — keeps inference loop non-blocking.
+  • Module-level embedding cache {person_id: [emb]} refreshed on demand.
+  • 30-second per-(person, camera) debounce prevents log spam.
+"""
+
+import cv2
+import datetime
+import numpy as np
+import os
+import queue as _queue
+import sys
+import threading
+import time
+from collections import deque
+
+from ..config import (
+    CAMERA_INDEX, CCTV_RTSP_URLS, RECOGNITION_INTERVAL,
+    NETWORK_CAM_RECOGNITION_INTERVAL,
+    CAMERA_CAPTURE_WIDTH, CAMERA_CAPTURE_HEIGHT,
+    SIMILARITY_THRESHOLD, STORAGE_DIR, CPU_COUNT, logger,
+    BOX_SMOOTHING, POSE_ENABLED,
+)
+
+# Let OpenCV use every available core for decode, resize, and color conversion
+cv2.setNumThreads(CPU_COUNT)
+cv2.setUseOptimized(True)
+from .detection_service import FaceDetector
+from .recognition_service import get_recognizer, match_embedding, loaded_model_name
+
+# PECHAAN 2.0: Pose estimation imports
+if POSE_ENABLED:
+    try:
+        from .pose_estimator import get_pose_estimator, reset_pose_estimator
+        from .activity_classifier import get_activity_manager, SKELETON_EDGES
+    except Exception as e:
+        logger.warning(f'Pose modules not available: {e}')
+        POSE_ENABLED = False
+
+# ── BGR colours for bounding boxes ───────────────────────────────────────────
+_COL_KNOWN     = ( 34, 197,  94)   # #22c55e green  (BGR)
+_COL_UNCERTAIN = ( 36, 191, 251)   # #fbbf24 amber  (BGR)
+_COL_UNKNOWN   = ( 68,  68, 239)   # #ef4444 red    (BGR)
+_COL_ARCHIVED  = (  0, 140, 255)   # #ff8c00 orange (BGR) — archived personnel
+
+# ── Module-level embedding cache ─────────────────────────────────────────────
+_emb_cache:     dict = {}   # {person_id: [np.ndarray]}
+_name_cache:    dict = {}   # {person_id: str name}
+_type_cache:    dict = {}   # {person_id: str person_type}
+_archived_cache: set = set()  # {person_id} — still recognised, drawn orange
+_cache_lock = threading.Lock()
+
+# ── Detection log queue + debounce ───────────────────────────────────────────
+_log_q:       _queue.Queue = _queue.Queue(maxsize=500)
+_last_logged: dict         = {}   # {(person_id, camera_source): last_epoch}
+_DEBOUNCE_SECS = 10               # seconds between consecutive logs per person
+
+
+# ── USB camera discovery helpers ─────────────────────────────────────────────
+
+# Short-TTL cache so repeated discovery polls don't re-init COM/MF each call.
+_cam_names_cache: dict = {'ts': 0.0, 'names': []}
+_cam_names_lock  = threading.Lock()  # serialise MF/DS calls (not thread-safe)
+
+# Separate longer-TTL cache for raw PowerShell PnP results.
+# PowerShell startup on Windows takes 2–5 s; 60 s TTL means it runs at most
+# once per minute regardless of how often the discover endpoint is polled.
+_pnp_names_cache: dict = {'ts': 0.0, 'names': []}
+_PNP_CACHE_TTL = 60.0
+
+
+def _windows_camera_names_mf() -> list[str]:
+    """Enumerate video-capture device FriendlyNames via Windows Media Foundation.
+
+    Uses the exact same API (MFEnumDeviceSources) as OpenCV's MSMF backend, so
+    the returned list is in the same order as cv2.VideoCapture(n) on Windows —
+    including cameras that are MSMF-only (e.g. phone webcams not visible to
+    DirectShow). No extra Python packages; only standard Windows DLLs.
+
+    Key implementation notes for 64-bit Windows / ctypes:
+    - argtypes must be set on every raw DLL call — otherwise ctypes defaults to
+      c_int (32-bit) for pointer arguments, causing OverflowError.
+    - Use c_long (not HRESULT) as restype — ctypes.HRESULT auto-raises OSError
+      on any non-S_OK HRESULT, preventing manual inspection of the return value.
+    - GetAllocatedString (vtable slot 13) is NOT used because the FriendlyName
+      GUID differs between Windows SDK versions. Instead we iterate all attributes
+      (GetItemByIndex, slot 31) and return the first VT_LPWSTR string that isn't
+      a symbolic link path (symbolic links start with backslash).
+    """
+    import ctypes
+    import ctypes.wintypes as _wt
+
+    class _G(ctypes.Structure):
+        _fields_ = [('d1', _wt.DWORD), ('d2', _wt.WORD),
+                    ('d3', _wt.WORD),  ('d4', ctypes.c_uint8 * 8)]
+
+    # Minimal PROPVARIANT layout: 8-byte header + 16-byte union (max member size)
+    class _PV(ctypes.Structure):
+        _fields_ = [('vt', ctypes.c_uint16), ('r1', ctypes.c_uint16),
+                    ('r2', ctypes.c_uint16), ('r3', ctypes.c_uint16),
+                    ('data', ctypes.c_uint8 * 16)]
+
+    # MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE         {C60AC5FE-252A-478F-A0EF-BC8FA5F7CAD3}
+    _ST = _G(0xC60AC5FE, 0x252A, 0x478F,
+             (ctypes.c_uint8 * 8)(0xA0, 0xEF, 0xBC, 0x8F, 0xA5, 0xF7, 0xCA, 0xD3))
+    # MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP  {8AC3587A-4AE7-42D8-99E0-0A6013EEF90F}
+    _VC = _G(0x8AC3587A, 0x4AE7, 0x42D8,
+             (ctypes.c_uint8 * 8)(0x99, 0xE0, 0x0A, 0x60, 0x13, 0xEE, 0xF9, 0x0F))
+
+    names: list[str] = []
+    _started = False
+    _mfplat = _mf = None
+    try:
+        _ole32  = ctypes.WinDLL('ole32.dll')
+        _mfplat = ctypes.WinDLL('mfplat.dll')
+        _mf     = ctypes.WinDLL('mf.dll')
+
+        _ole32.CoInitializeEx.argtypes   = [ctypes.c_void_p, ctypes.c_uint32]
+        _ole32.CoInitializeEx.restype    = ctypes.c_long
+        _ole32.CoTaskMemFree.argtypes    = [ctypes.c_void_p]
+        _ole32.CoTaskMemFree.restype     = None
+        _ole32.PropVariantClear.argtypes = [ctypes.POINTER(_PV)]
+        _ole32.PropVariantClear.restype  = ctypes.c_long
+        _mfplat.MFStartup.argtypes       = [ctypes.c_uint32, ctypes.c_uint32]
+        _mfplat.MFStartup.restype        = ctypes.c_long
+        _mfplat.MFShutdown.restype       = ctypes.c_long
+        _mfplat.MFCreateAttributes.argtypes = [
+            ctypes.POINTER(ctypes.c_void_p), ctypes.c_uint32]
+        _mfplat.MFCreateAttributes.restype  = ctypes.c_long
+        _mf.MFEnumDeviceSources.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_uint32)]
+        _mf.MFEnumDeviceSources.restype  = ctypes.c_long
+
+        _ole32.CoInitializeEx(None, 2)  # COINIT_MULTITHREADED; S_FALSE if already init'd
+
+        hr = _mfplat.MFStartup(0x00020070, 1)  # MF_VERSION, MFSTARTUP_NOSOCKET
+        if hr < 0:
+            return names
+        _started = True
+
+        p_attr = ctypes.c_void_p(0)
+        hr = _mfplat.MFCreateAttributes(ctypes.byref(p_attr), 1)
+        if hr < 0 or not p_attr.value:
+            return names
+
+        def _vt(ptr):
+            return ctypes.cast(
+                ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+                ctypes.POINTER(ctypes.c_void_p))
+
+        # IMFAttributes::SetGUID — vtable slot 24
+        _SetGUID = ctypes.WINFUNCTYPE(
+            ctypes.c_long, ctypes.c_void_p,
+            ctypes.POINTER(_G), ctypes.POINTER(_G))(_vt(p_attr.value)[24])
+        hr = _SetGUID(p_attr.value, ctypes.byref(_ST), ctypes.byref(_VC))
+        if hr < 0:
+            return names
+
+        pp_src  = ctypes.c_void_p(0)
+        n_count = ctypes.c_uint32(0)
+        hr = _mf.MFEnumDeviceSources(p_attr.value,
+                                     ctypes.byref(pp_src),
+                                     ctypes.byref(n_count))
+        if hr < 0 or not pp_src.value or n_count.value == 0:
+            return names
+
+        src_arr  = (ctypes.c_void_p * n_count.value).from_address(pp_src.value)
+        _GetCnt  = ctypes.WINFUNCTYPE(
+            ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32))
+        _GetByIdx = ctypes.WINFUNCTYPE(
+            ctypes.c_long, ctypes.c_void_p, ctypes.c_uint32,
+            ctypes.POINTER(_G), ctypes.POINTER(_PV))
+        _Rel     = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
+        VT_LPWSTR = 0x1F
+        _BS = chr(92)  # backslash character
+
+        for i in range(n_count.value):
+            src = src_arr[i]
+            if not src:
+                continue
+            sv = _vt(src)
+
+            # IMFAttributes::GetCount — vtable slot 30
+            ac = ctypes.c_uint32()
+            _GetCnt(sv[30])(src, ctypes.byref(ac))
+
+            device_name = ''
+            for slot in range(ac.value):
+                key = _G()
+                pv  = _PV()
+                # IMFAttributes::GetItemByIndex — vtable slot 31
+                _GetByIdx(sv[31])(src, slot, ctypes.byref(key), ctypes.byref(pv))
+                if pv.vt == VT_LPWSTR:
+                    # VT_LPWSTR: union starts at offset 8 (= data[0:8]) holding LPWSTR
+                    ptr_val = ctypes.c_void_p.from_buffer_copy(
+                        bytes(pv.data[:8])).value
+                    if ptr_val:
+                        s = ctypes.wstring_at(ptr_val)
+                        # Symbolic link paths start with backslash — skip them
+                        if s and not s.startswith(_BS) and not s.startswith('@'):
+                            device_name = s
+                _ole32.PropVariantClear(ctypes.byref(pv))
+                if device_name:
+                    break
+
+            if device_name:
+                names.append(device_name)
+            else:
+                logger.debug(f'[MF] no friendly name for device [{i}]')
+            _Rel(sv[2])(src)
+
+        _ole32.CoTaskMemFree(pp_src)
+        _Rel2 = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
+        _Rel2(_vt(p_attr.value)[2])(p_attr.value)
+
+    except Exception as exc:
+        logger.debug(f'[MF] camera enumeration error: {exc}')
+        names = []
+    finally:
+        if _started and _mfplat:
+            try:
+                _mfplat.MFShutdown()
+            except Exception:
+                pass
+    return names
+
+
+_GENERIC_WIN_NAMES = frozenset({
+    'USB Video Device', 'USB Camera', 'UVC Camera',
+    'USB2.0 Camera', 'USB 2.0 Camera', 'USB 3.0 Camera',
+    'USB3.0 Camera', 'USB Video Camera', 'Generic USB Camera',
+})
+
+
+def _windows_enhance_names_pnp(names: list[str]) -> list[str]:
+    """Replace generic MF driver names with PnP FriendlyNames via PowerShell.
+
+    Results are cached for _PNP_CACHE_TTL (60 s) so PowerShell runs at most
+    once per minute. Uses bipartite matching: anchor non-generic names by exact
+    match to PnP list, then assign remaining PnP names to generic slots in order.
+    """
+    if not any(n in _GENERIC_WIN_NAMES for n in names):
+        return names
+
+    now = time.time()
+    pnp: list[str] = _pnp_names_cache['names']
+
+    if not pnp or now - _pnp_names_cache['ts'] >= _PNP_CACHE_TTL:
+        try:
+            import subprocess, json
+            result = subprocess.run(
+                ['powershell', '-NoProfile', '-NonInteractive', '-Command',
+                 'Get-PnpDevice -Class Camera -Status OK | '
+                 'Select-Object @{N="N";E={$_.FriendlyName}} | ConvertTo-Json -Compress'],
+                capture_output=True, text=True, timeout=8,
+                creationflags=0x08000000,  # CREATE_NO_WINDOW
+            )
+            if result.stdout.strip():
+                data = json.loads(result.stdout.strip())
+                if isinstance(data, dict):
+                    data = [data]
+                fresh = [d.get('N', '').strip() for d in data
+                         if isinstance(d, dict) and d.get('N', '').strip()]
+                if fresh:
+                    pnp = fresh
+                    _pnp_names_cache.update(ts=now, names=pnp)
+        except Exception as e:
+            logger.debug(f'[PnP] camera name enhancement failed: {e}')
+
+    if not pnp:
+        return names
+
+    # Bipartite matching: anchor non-generic names, assign remaining to generic slots
+    pnp_used: set[int] = set()
+    for ds_name in names:
+        if ds_name not in _GENERIC_WIN_NAMES:
+            for j, pnp_name in enumerate(pnp):
+                if j not in pnp_used and pnp_name == ds_name:
+                    pnp_used.add(j)
+                    break
+    remaining = [pnp[j] for j in range(len(pnp)) if j not in pnp_used]
+    enhanced = list(names)
+    ri = 0
+    for i, ds_name in enumerate(names):
+        if ds_name in _GENERIC_WIN_NAMES and ri < len(remaining):
+            enhanced[i] = remaining[ri]
+            ri += 1
+    return enhanced
+
+
+def _windows_camera_names() -> list[str]:
+    """Real camera device names on Windows.
+
+    Primary: Windows Media Foundation (MFEnumDeviceSources) — same API and
+    same enumeration order as OpenCV MSMF backend, so indices always match
+    cv2.VideoCapture(n). Includes MSMF-only cameras (phone webcams, etc.).
+    Fallback: pygrabber DirectShow + PowerShell PnP enhancement.
+    """
+    now = time.time()
+    if _cam_names_cache['names'] and now - _cam_names_cache['ts'] < 4.0:
+        return _cam_names_cache['names']
+
+    with _cam_names_lock:
+        # Re-check after acquiring lock — another thread may have just filled the cache.
+        now = time.time()
+        if _cam_names_cache['names'] and now - _cam_names_cache['ts'] < 4.0:
+            return _cam_names_cache['names']
+
+        # Primary path: Media Foundation — gives correct MSMF index order.
+        # MF may return generic driver names ("USB Video Device") for cameras
+        # whose UVC class driver doesn't carry a branded display name. Pipe the
+        # list through PnP enhancement to replace generics with real names while
+        # keeping the correct MF index ordering via bipartite matching.
+        names = _windows_camera_names_mf()
+        if names:
+            names = _windows_enhance_names_pnp(names)
+            logger.debug(f'[MF+PnP] camera names: {names}')
+            _cam_names_cache.update(ts=now, names=names)
+            return names
+
+        # Fallback: DirectShow via pygrabber + PnP name enhancement
+        try:
+            from pygrabber.dshow_graph import FilterGraph
+            names = list(FilterGraph().get_input_devices())
+            names = _windows_enhance_names_pnp(names)
+            logger.debug(f'[DS] camera names: {names}')
+        except Exception as e:
+            logger.debug(f'[DS] camera enumeration failed: {e}')
+        if names:
+            _cam_names_cache.update(ts=now, names=names)
+        return names
+
+
+def _linux_can_capture(index: int) -> bool:
+    """True if /dev/video{index} is a real video-capture node.
+
+    Modern UVC webcams register two (or more) /dev/videoN nodes each: an
+    even-indexed capture node and an odd-indexed metadata node that produces
+    no frames. Listing every node makes one physical camera show up twice, and
+    the metadata node fails to open. We ask V4L2 directly via VIDIOC_QUERYCAP
+    and keep only nodes advertising V4L2_CAP_VIDEO_CAPTURE.
+    """
+    import fcntl
+
+    V4L2_CAP_VIDEO_CAPTURE = 0x00000001
+    V4L2_CAP_DEVICE_CAPS   = 0x80000000
+    # VIDIOC_QUERYCAP = _IOR('V', 0, struct v4l2_capability) — 104-byte struct.
+    VIDIOC_QUERYCAP = (2 << 30) | (104 << 16) | (ord('V') << 8) | 0
+
+    try:
+        fd = os.open(f'/dev/video{index}', os.O_RDWR | os.O_NONBLOCK)
+    except OSError:
+        # Can't probe (no device node / no permission) — don't filter it out.
+        return True
+    try:
+        buf = bytearray(104)
+        fcntl.ioctl(fd, VIDIOC_QUERYCAP, buf, True)
+        # capabilities @ offset 84, device_caps @ offset 88 (u32 little-endian).
+        capabilities = int.from_bytes(buf[84:88], 'little')
+        device_caps  = int.from_bytes(buf[88:92], 'little')
+        # Prefer per-node device_caps when the driver provides it.
+        caps = device_caps if (capabilities & V4L2_CAP_DEVICE_CAPS) else capabilities
+        return bool(caps & V4L2_CAP_VIDEO_CAPTURE)
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def _scan_usb_devices() -> list[dict]:
+    """
+    Scan for locally-attached cameras with their real device names.
+
+    Linux   → human-readable names from sysfs (capture nodes only).
+    Windows → DirectShow device names (pygrabber).
+    Other   → sequential fallback names.
+    """
+    if sys.platform.startswith('linux'):
+        devices = []
+        video_dir = '/sys/class/video4linux'
+        if os.path.isdir(video_dir):
+            for entry in sorted(os.listdir(video_dir)):
+                if entry.startswith('video'):
+                    try:
+                        index = int(entry[5:])
+                        # Skip metadata/output-only nodes that can't capture —
+                        # otherwise each camera appears twice and the non-capture
+                        # node fails to stream.
+                        if not _linux_can_capture(index):
+                            continue
+                        name_path = os.path.join(video_dir, entry, 'name')
+                        if os.path.isfile(name_path):
+                            with open(name_path) as f:
+                                name = _clean_device_name(f.read().strip())
+                            devices.append({'index': index, 'name': name})
+                    except (ValueError, OSError):
+                        pass
+        return devices
+
+    if sys.platform == 'win32':
+        names = _windows_camera_names()
+        if names:
+            return [{'index': i, 'name': n} for i, n in enumerate(names)]
+        return [{'index': i, 'name': f'Camera {i}'} for i in range(4)]
+
+    # Fallback for other platforms
+    return [{'index': i, 'name': f'Camera {i}'} for i in range(4)]
+
+
+def _clean_device_name(name: str) -> str:
+    """Collapse the duplicated device names v4l2 commonly reports.
+
+    Linux UVC drivers expose names like ``"Integrated Camera: Integrated C"``
+    or ``"HD Webcam: HD Webcam"`` — the same name twice (often truncated). Keep
+    a single clean copy so the UI doesn't show the name twice.
+    """
+    if not name:
+        return name
+    name = name.strip()
+    # 1. "A: B" where the halves are the same / one is a prefix of the other.
+    if ':' in name:
+        left, right = (s.strip() for s in name.split(':', 1))
+        if left and right:
+            a, b = left.lower(), right.lower()
+            if a.startswith(b) or b.startswith(a):
+                return left if len(left) >= len(right) else right
+    # 2. A phrase repeated back-to-back, e.g. "HD Webcam HD Webcam".
+    words = name.split()
+    n = len(words)
+    if n >= 2 and n % 2 == 0:
+        half = n // 2
+        if words[:half] == words[half:]:
+            return ' '.join(words[:half])
+    return name
+
+
+def _get_video_device_name(index: int) -> str:
+    """Real device name for a camera index (platform-aware)."""
+    if sys.platform.startswith('linux'):
+        name_path = f'/sys/class/video4linux/video{index}/name'
+        try:
+            with open(name_path) as f:
+                return _clean_device_name(f.read().strip())
+        except (OSError, FileNotFoundError):
+            pass
+    elif sys.platform == 'win32':
+        names = _windows_camera_names()
+        if 0 <= index < len(names):
+            return _clean_device_name(names[index])
+    return f'Camera {index}'
+
+
+# ── Embedding cache management ────────────────────────────────────────────────
+
+def refresh_embeddings() -> None:
+    """Reload all embeddings + names + person types from DB."""
+    from ..database import SessionLocal
+    from ..models import Person
+    from .storage_service import load_embeddings
+
+    db = SessionLocal()
+    try:
+        new_embs  = load_embeddings(db)
+        persons   = db.query(Person).all()
+        new_names = {p.id: p.name        for p in persons}
+        new_types = {p.id: (p.person_type or 'military') for p in persons}
+        new_archived = {p.id for p in persons if getattr(p, 'is_archived', 0)}
+        with _cache_lock:
+            _emb_cache.clear()
+            _emb_cache.update(new_embs)
+            _name_cache.clear()
+            _name_cache.update(new_names)
+            _type_cache.clear()
+            _type_cache.update(new_types)
+            _archived_cache.clear()
+            _archived_cache.update(new_archived)
+        logger.info(f'Embedding cache refreshed — {len(new_names)} persons '
+                    f'({len(new_archived)} archived)')
+    except Exception as e:
+        logger.error(f'refresh_embeddings: {e}')
+    finally:
+        db.close()
+
+
+# ── Continuous auto-enrolment ───────────────────────────────────────────────
+# When a registered person is confidently recognised on the live feed we keep
+# learning their face: the embedding is appended to their gallery so future
+# matches get stronger. Strictly capped + throttled so the DB never bloats and
+# a wrong match can't drift an identity.
+_AUTOENROLL_INTERVAL = 30.0   # min seconds between auto-enrolls per person
+_AUTOENROLL_MAX      = 20      # max embeddings a person can accumulate this way
+_AUTOENROLL_MIN_SIM  = 0.55    # only learn from high-confidence matches
+_last_autoenroll: dict = {}
+
+
+def _auto_enroll(person_id, embedding, sim):
+    if person_id is None or sim < _AUTOENROLL_MIN_SIM:
+        return
+    now = time.time()
+    if now - _last_autoenroll.get(person_id, 0.0) < _AUTOENROLL_INTERVAL:
+        return
+    with _cache_lock:
+        cur = _emb_cache.get(person_id)
+        if cur is not None and len(cur) >= _AUTOENROLL_MAX:
+            _last_autoenroll[person_id] = now   # cap reached — stop retrying
+            return
+    try:
+        from ..database import SessionLocal
+        from .storage_service import store_embedding
+        db = SessionLocal()
+        try:
+            store_embedding(db, person_id, embedding)
+        finally:
+            db.close()
+        with _cache_lock:
+            _emb_cache.setdefault(person_id, []).append(
+                np.asarray(embedding, dtype=np.float32))
+        _last_autoenroll[person_id] = now
+        logger.debug(f'Auto-enrolled embedding for person {person_id} (sim={sim:.2f})')
+    except Exception as e:
+        logger.debug(f'auto-enroll failed: {e}')
+
+
+# ── Log worker (background thread) ───────────────────────────────────────────
+
+def _start_log_worker() -> None:
+    def _worker():
+        while True:
+            item = _log_q.get()
+            if item is None:
+                break
+            try:
+                # item = (person_id, name, person_type, status, sim, camera_source, face_bytes)
+                _write_log(*item)
+            except Exception as e:
+                logger.error(f'Log worker error: {e}')
+
+    threading.Thread(target=_worker, daemon=True, name='pehchan-log').start()
+
+
+def _write_log(person_id, person_name, person_type, status, similarity, camera_source, face_bytes):
+    """Write one DetectionLog row. Runs in the log-worker thread."""
+    from ..database import SessionLocal
+    from ..models import DetectionLog, Person
+    from sqlalchemy import desc
+
+    db = SessionLocal()
+    try:
+        now = datetime.datetime.utcnow()
+
+        event_type = 'detection'
+        if person_id:
+            gap_start = now - datetime.timedelta(minutes=5)
+            recent = (
+                db.query(DetectionLog)
+                .filter(
+                    DetectionLog.person_id     == person_id,
+                    DetectionLog.camera_source == camera_source,
+                    DetectionLog.detected_at   >= gap_start,
+                )
+                .order_by(desc(DetectionLog.detected_at))
+                .first()
+            )
+            if recent is None:
+                event_type = 'entry'
+
+        snapshot_path = None
+        if face_bytes:
+            subdir = str(person_id) if person_id else 'unknown'
+            snap_dir = STORAGE_DIR / 'snapshots' / subdir
+            snap_dir.mkdir(parents=True, exist_ok=True)
+            fname = now.strftime('%Y%m%d_%H%M%S_%f') + '.jpg'
+            (snap_dir / fname).write_bytes(face_bytes)
+            snapshot_path = f'snapshots/{subdir}/{fname}'
+
+        log = DetectionLog(
+            person_id          = person_id,
+            person_name        = person_name or 'UNKNOWN',
+            person_type        = person_type,
+            status             = status,
+            similarity_score   = round(float(similarity), 4) if similarity else None,
+            camera_source      = camera_source,
+            detected_at        = now,
+            event_type         = event_type,
+            face_snapshot_path = snapshot_path,
+        )
+        db.add(log)
+        db.commit()
+
+        # Real-time alert — push onto the same event queue the camera-hotplug
+        # SSE stream already drains (GET /cameras/events), so no new channel
+        # or endpoint is needed; the browser's already-open EventSource just
+        # needs a new listener for this event type.
+        if person_id:
+            p = db.query(Person).filter(Person.id == person_id).first()
+            if p is not None and (p.person_type or '').lower() == 'suspect':
+                try:
+                    get_camera_manager().get_event_queue().put({
+                        'type':               'suspect_detected',
+                        'person_id':          person_id,
+                        'person_name':        person_name,
+                        'pehchaan_id':        p.pehchaan_id,
+                        'threat_level':       p.threat_level,
+                        'suspect_reason':     p.suspect_reason,
+                        'camera_source':      camera_source,
+                        'detected_at':        now.isoformat(),
+                        'face_snapshot_path': snapshot_path,
+                    })
+                except Exception as e:
+                    logger.error(f'suspect_detected alert push failed: {e}')
+    except Exception as e:
+        logger.error(f'_write_log error: {e}')
+    finally:
+        db.close()
+
+
+def _queue_log(person_id, name, person_type, status, sim, camera_source, face_img):
+    """Debounce + enqueue a log write. Non-blocking."""
+    key  = (person_id if person_id is not None else 'unknown', camera_source)
+    now  = time.time()
+    last = _last_logged.get(key, 0)
+    if now - last < _DEBOUNCE_SECS:
+        return
+    _last_logged[key] = now
+
+    face_bytes = None
+    if face_img is not None and getattr(face_img, 'size', 0) > 0:
+        ok, buf = cv2.imencode('.jpg', face_img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        if ok:
+            face_bytes = buf.tobytes()
+
+    try:
+        _log_q.put_nowait((person_id, name, person_type, status, sim, camera_source, face_bytes))
+    except _queue.Full:
+        pass
+
+
+# ── FrameReader ───────────────────────────────────────────────────────────────
+
+class _FrameReader:
+    """
+    Dedicates one thread to continuously draining the camera buffer.
+
+    Without this, cap.read() blocks in the inference loop. If inference takes
+    50 ms but the camera sends 30 fps (33 ms/frame), frames pile up 17 ms per
+    cycle. After 10 s the inference loop is showing video from 5 s ago.
+
+    This thread reads as fast as the camera produces frames, always keeping
+    only the latest. The inference thread calls read() whenever it is ready
+    and instantly gets the freshest frame — never a buffered old one.
+
+    OWNERSHIP RULE (critical for stability): this thread is the *only* code that
+    ever calls self._cap.read() or self._cap.release(). cv2.VideoCapture is not
+    thread-safe — releasing it from another thread while this one is mid-read()
+    segfaults the whole Python process (which previously crashed the entire
+    backend on every RTSP "stream lost"). So the reader releases its OWN capture
+    when it stops; no one else touches it.
+    """
+
+    __slots__ = ('_cap', '_latest', '_ready', '_running', '_done')
+
+    def __init__(self, cap: cv2.VideoCapture):
+        self._cap     = cap
+        self._latest  = None          # latest frame ref; GIL makes assignment atomic
+        self._ready   = threading.Event()
+        self._done    = threading.Event()   # set once the read loop has fully exited
+        self._running = True
+        threading.Thread(target=self._run, daemon=True, name='frame-drain').start()
+
+    def _run(self) -> None:
+        try:
+            while self._running:
+                ret, frame = self._cap.read()
+                if not ret:
+                    time.sleep(0.005)
+                    continue
+                self._latest = frame  # atomic ref swap — old frame GC'd automatically
+                self._ready.set()
+        finally:
+            # Sole owner releases the capture here — safe, single-threaded.
+            _safe_release(self._cap)
+            self._done.set()
+
+    def read(self, timeout: float = 1.0):
+        """Return (True, frame_copy) or (False, None) on timeout."""
+        if not self._ready.wait(timeout):
+            return False, None
+        frame = self._latest
+        if frame is None:
+            return False, None
+        return True, frame.copy()    # copy so reader thread can overwrite _latest freely
+
+    def stop(self, join_timeout: float = 6.0) -> None:
+        """Signal the reader to exit and release its capture. Blocks (briefly)
+        until the read loop has actually returned, so the native cap is freed
+        before the caller opens a new one."""
+        self._running = False
+        self._ready.set()            # unblock any waiting read() call
+        # Wait for the loop to leave cap.read() and release. Bounded by the
+        # capture's own read timeout (~5 s for RTSP), so this returns promptly.
+        self._done.wait(join_timeout)
+
+
+def _safe_release(cap) -> None:
+    """Release a VideoCapture without ever raising — used off-thread because a
+    corrupt HEVC decoder can make cap.release() block."""
+    try:
+        cap.release()
+    except Exception:
+        pass
+
+
+def _open_capture(url) -> cv2.VideoCapture:
+    """
+    Open a VideoCapture with the right backend and low-latency flags.
+    Network streams (RTSP / HTTP) go through FFmpeg.
+    """
+    if isinstance(url, str):
+        # IMPORTANT: keep the FFmpeg options decoder-safe.
+        #
+        # The earlier very aggressive low-latency flags
+        # (fflags=nobuffer | flags=low_delay | max_delay=0 |
+        # reorder_queue_size=0) made FFmpeg discard the H.265 parameter sets
+        # (SPS/PPS) before a keyframe arrived. With an HEVC camera (e.g. most
+        # HVR/DVRs) that produced an endless "SPS 0 does not exist" /
+        # "PPS id out of range" flood — frames never decoded, the stream looked
+        # permanently "lost", and the reconnect churn eventually froze the
+        # backend. We now only force TCP + sane timeouts and let FFmpeg buffer
+        # enough to assemble valid frames. Latency is still bounded by
+        # CAP_PROP_BUFFERSIZE=1 (set in _open_cap).
+        os.environ['OPENCV_FFMPEG_LOGLEVEL'] = '8'   # fatal-only: silence the decode-error spam
+        os.environ['OPENCV_FFMPEG_CAPTURE_OPTIONS'] = (
+            'rtsp_transport;tcp'          # TCP avoids UDP packet-loss stutters
+            '|timeout;5000000'            # 5 s socket timeout (µs): the current FFmpeg name
+            '|stimeout;5000000'           # legacy alias for older FFmpeg builds (<5.0)
+            '|rw_timeout;5000000'         # 5 s I/O timeout for the same reason
+        )
+        # Pass the interrupt-callback timeouts in the constructor params array so
+        # OpenCV applies them AT OPEN TIME. The interrupt callback latches its
+        # timeout when the stream opens; calling cap.set() afterwards is too late
+        # — it leaves the default 30 s, which is why a dead RTSP source took 30 s
+        # (not 5 s) to be detected as "stream lost".
+        cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG, [
+            cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000,
+            cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000,
+        ])
+    else:
+        # USB camera index. Use the platform default backend:
+        # Windows → MSMF (matches MFEnumDeviceSources index order used for names)
+        # Linux   → V4L2, macOS → AVFoundation
+        cap = cv2.VideoCapture(url)
+    return cap
+
+
+# ── Optical flow helper ───────────────────────────────────────────────────────
+
+def _compute_optical_flow(prev_gray, gray, prev_boxes):
+    """
+    Propagate face bounding boxes from the previous frame to the current
+    frame using Lucas-Kanade optical flow with Shi-Tomasi feature points.
+
+    Parameters
+    ----------
+    prev_gray : np.ndarray
+        Previous grayscale frame.
+    gray : np.ndarray
+        Current grayscale frame.
+    prev_boxes : list of (x1, y1, x2, y2)
+        Bounding boxes from previous frame.
+
+    Returns
+    -------
+    list of (x1, y1, x2, y2)
+        Updated boxes shifted by the median displacement.
+        Boxes with too few tracked points are discarded.
+    """
+    new_boxes = []
+    for box in prev_boxes:
+        x1, y1, x2, y2 = map(int, box)
+        h, w = prev_gray.shape
+        x1, y1 = max(0, x1), max(0, y1)
+        x2, y2 = min(w, x2), min(h, y2)
+        if x2 <= x1 or y2 <= y1:
+            continue
+
+        mask = np.zeros_like(prev_gray, dtype=np.uint8)
+        mask[y1:y2, x1:x2] = 255
+
+        pts = cv2.goodFeaturesToTrack(
+            prev_gray, maxCorners=40, qualityLevel=0.01, minDistance=4, mask=mask
+        )
+        if pts is None or len(pts) < 2:
+            continue
+
+        next_pts, status, _ = cv2.calcOpticalFlowPyrLK(prev_gray, gray, pts, None)
+
+        good_pts    = pts[status == 1]
+        good_next   = next_pts[status == 1]
+
+        if len(good_pts) < 2:
+            continue
+
+        dx = np.median(good_next[:, 0, 0] - good_pts[:, 0, 0])
+        dy = np.median(good_next[:, 0, 1] - good_pts[:, 0, 1])
+
+        new_box = (
+            int(x1 + dx + 0.5),
+            int(y1 + dy + 0.5),
+            int(x2 + dx + 0.5),
+            int(y2 + dy + 0.5),
+        )
+        new_boxes.append(new_box)
+
+    return new_boxes
+
+
+def _flow_box(prev_gray, gray, box):
+    """
+    Shift a single box by the median optical-flow displacement of feature
+    points inside it. Returns the moved box, or None if it could not be
+    tracked (so the caller can keep the previous position instead of dropping
+    the box — this is what keeps the rectangle stable between detections).
+    """
+    x1, y1, x2, y2 = map(int, box)
+    h, w = prev_gray.shape
+    x1, y1 = max(0, x1), max(0, y1)
+    x2, y2 = min(w, x2), min(h, y2)
+    if x2 - x1 < 8 or y2 - y1 < 8:
+        return None
+
+    mask = np.zeros_like(prev_gray, dtype=np.uint8)
+    mask[y1:y2, x1:x2] = 255
+    pts = cv2.goodFeaturesToTrack(
+        prev_gray, maxCorners=40, qualityLevel=0.01, minDistance=4, mask=mask)
+    if pts is None or len(pts) < 3:
+        return None
+
+    nxt, st, _ = cv2.calcOpticalFlowPyrLK(prev_gray, gray, pts, None)
+    good_p, good_n = pts[st == 1], nxt[st == 1]
+    if len(good_p) < 3:
+        return None
+
+    dx = float(np.median(good_n[:, 0] - good_p[:, 0]))
+    dy = float(np.median(good_n[:, 1] - good_p[:, 1]))
+    # Ignore absurd jumps (tracking noise) so the box never teleports.
+    if abs(dx) > 120 or abs(dy) > 120:
+        return None
+    return (int(x1 + dx + 0.5), int(y1 + dy + 0.5),
+            int(x2 + dx + 0.5), int(y2 + dy + 0.5))
+
+
+# ── Sticky face tracker ─────────────────────────────────────────────────────
+#
+# Decouples *display* from *recognition* so the on-screen box is stable:
+#   • Each face is a track that follows the head smoothly (EMA on matched
+#     detections + optical flow between them).
+#   • A confident match locks a GREEN label for LABEL_HOLD seconds; noisy
+#     "unknown" frames during the hold are ignored, so a recognised person's
+#     box never flickers red.
+#   • A face that isn't in the database shows UNKNOWN (red) immediately.
+#   • Identity is re-evaluated at most every REEVAL seconds per track.
+
+class _Track:
+    __slots__ = ('id', 'pid', 'box', 'name', 'sim', 'person_type', 'status',
+                 'last_seen', 'last_eval', 'green_until')
+
+    def __init__(self, tid, box, now):
+        self.id          = tid
+        self.pid         = None          # matched person id (for archived lookup)
+        self.box         = box
+        self.name        = None
+        self.sim         = 0.0
+        self.person_type = None
+        self.status      = 'unknown'     # known | uncertain | unknown
+        self.last_seen   = now
+        self.last_eval   = 0.0
+        self.green_until = 0.0           # only set once recognised (known hold)
+
+
+class _FaceTracker:
+    _EMA          = BOX_SMOOTHING  # box snap toward each fresh detection (env-tunable)
+    LABEL_HOLD    = 10.0    # s a green/known label stays locked
+    REEVAL        = 8.0     # s between identity re-evaluations per track
+    MAX_MISS      = 0.8     # s without a detection match before dropping a track
+    _MATCH_FACTOR = 1.4     # association gate, as a multiple of box size
+
+    def __init__(self):
+        self._tracks  = []
+        self._next_id = 1
+
+    @staticmethod
+    def _center(b):
+        return ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0)
+
+    @staticmethod
+    def _size(b):
+        return max(1.0, max(b[2] - b[0], b[3] - b[1]))
+
+    def update(self, boxes, face_info, now):
+        """Associate detections to tracks, smooth boxes, update identities."""
+        used = set()
+        for i, b in enumerate(boxes):
+            box  = (int(b[0]), int(b[1]), int(b[2]), int(b[3]))
+            info = face_info[i] if i < len(face_info) else None
+            cx, cy = self._center(box)
+
+            best, best_d = None, None
+            gate = (self._MATCH_FACTOR * self._size(box)) ** 2
+            for tr in self._tracks:
+                if id(tr) in used:
+                    continue
+                tcx, tcy = self._center(tr.box)
+                d = (tcx - cx) ** 2 + (tcy - cy) ** 2
+                if d <= gate and (best_d is None or d < best_d):
+                    best, best_d = tr, d
+
+            if best is None:
+                tr = _Track(self._next_id, box, now)
+                self._next_id += 1
+                self._tracks.append(tr)
+            else:
+                tr = best
+                a = self._EMA
+                tr.box = (
+                    int(a * box[0] + (1 - a) * tr.box[0]),
+                    int(a * box[1] + (1 - a) * tr.box[1]),
+                    int(a * box[2] + (1 - a) * tr.box[2]),
+                    int(a * box[3] + (1 - a) * tr.box[3]),
+                )
+            used.add(id(tr))
+            tr.last_seen = now
+            if info is not None:
+                self._apply(tr, info, now)
+
+    def _apply(self, tr, info, now):
+        status = info.get('status')
+        # A confident match is adopted immediately and (re)extends the green
+        # hold — re-recognising a person snaps the label straight back to green.
+        if status in ('known', 'uncertain'):
+            tr.name        = info.get('name')
+            tr.sim         = float(info.get('sim') or 0.0)
+            tr.person_type = info.get('person_type')
+            tr.pid         = info.get('pid')
+            tr.status      = status
+            tr.green_until = now + self.LABEL_HOLD
+            tr.last_eval   = now
+            return
+        # Unknown result.
+        if now < tr.green_until:
+            return                              # inside green hold → ignore
+        if tr.last_eval != 0.0 and (now - tr.last_eval) < self.REEVAL:
+            return                              # throttle re-evaluation
+        tr.last_eval   = now
+        tr.status      = 'unknown'
+        tr.name        = None
+        tr.sim         = 0.0
+        tr.person_type = None
+
+    def track_flow(self, prev_gray, gray):
+        """Move every track's box by optical flow (called between detections)."""
+        if prev_gray is None:
+            return
+        for tr in self._tracks:
+            moved = _flow_box(prev_gray, gray, tr.box)
+            if moved is not None:
+                tr.box = moved
+
+    def cull(self, now):
+        self._tracks = [t for t in self._tracks
+                        if now - t.last_seen <= self.MAX_MISS]
+
+    def active(self):
+        return self._tracks
+
+
+# ── AsyncDetector ─────────────────────────────────────────────────────────────
+
+class AsyncDetector:
+    """
+    Runs face detection + recognition in a background thread, completely
+    decoupled from the main MJPEG encoding loop.
+
+    Usage
+    -----
+        ad = AsyncDetector(detector, recognizer)
+        ad.push(frame)          # non-blocking
+        result = ad.take()      # latest results or None
+    """
+
+    def __init__(self, detector, recognizer, camera_label=None):
+        self._detector    = detector
+        self._recognizer  = recognizer
+        self._camera_label = camera_label
+        self._fifo        = deque(maxlen=1)
+        self._result      = None
+        self._version     = 0
+        self._seen        = 0
+        self._lock        = threading.Lock()
+        self._running     = True
+        self._thread      = threading.Thread(target=self._run, daemon=True,
+                                             name='async-detector')
+        self._thread.start()
+
+    def push(self, frame):
+        """Send a frame for processing (non-blocking)."""
+        self._fifo.append(frame)
+
+    def take(self):
+        """
+        Return the latest detection+recognition result, or None if no new
+        result is available since the last call.
+
+        Returns (boxes, scores, kpss, face_info_list) or None.
+        """
+        with self._lock:
+            if self._version != self._seen:
+                self._seen = self._version
+                return self._result
+            return None
+
+    def stop(self):
+        self._running = False
+
+    def _run(self):
+        while self._running:
+            try:
+                frame = self._fifo.pop()
+            except IndexError:
+                time.sleep(0.005)
+                continue
+
+            if self._detector is None:
+                continue
+
+            try:
+                boxes, scores, kpss = self._detector.detect(frame)
+
+                # Min face size lowered 40→26 px: with higher capture resolution
+                # a distant face still spans enough pixels for a usable crop, so
+                # keep it instead of dropping it before recognition is even tried.
+                valid = [
+                    (b, s, k) for b, s, k in zip(boxes, scores, kpss)
+                    if (b[2] - b[0]) >= 26 and (b[3] - b[1]) >= 26 and s >= 0.5
+                ]
+
+                face_info = []
+                if valid and self._recognizer is not None:
+                    face_info = self._run_recognition(frame, valid)
+
+                # Publish only the filtered detections so the count stays in
+                # lock-step with face_info. Returning the raw `boxes` here let
+                # sub-threshold / tiny detections flash in and out frame-by-frame
+                # (the classic box flicker) and mis-aligned them with labels.
+                v_boxes  = [b for b, _, _ in valid]
+                v_scores = [s for _, s, _ in valid]
+                v_kpss   = [k for _, _, k in valid]
+
+                with self._lock:
+                    self._result = (v_boxes, v_scores, v_kpss, face_info)
+                    self._version += 1
+
+            except Exception as exc:
+                logger.debug(f'AsyncDetector error: {exc}')
+
+    def _run_recognition(self, img, valid):
+        """Run recognition on valid detections and queue log entries."""
+        try:
+            from insightface.utils import face_align
+            _align = True
+        except ImportError:
+            _align = False
+
+        face_info = []
+        for box, score, kp in valid:
+            x1, y1, x2, y2 = map(int, box)
+
+            if score < 0.7:
+                _crop = img[max(0, y1):y2, max(0, x1):x2]
+                face_info.append({
+                    'box': box, 'pid': None, 'name': None,
+                    'sim': 0.0, 'status': 'unknown', 'person_type': None,
+                    'emb': None,
+                })
+                _queue_log(None, 'UNKNOWN', None, 'unknown', 0.0,
+                           self._camera_label,
+                           _crop if _crop.size > 0 else None)
+                continue
+
+            try:
+                if _align and kp is not None:
+                    face_img = face_align.norm_crop(img, landmark=kp)
+                else:
+                    face_img = img[max(0, y1):y2, max(0, x1):x2]
+                    if face_img.size == 0:
+                        continue
+
+                emb = self._recognizer.get_embedding(face_img)
+
+                with _cache_lock:
+                    from ..config import get_threshold as _get_thresh
+                    pid, name, sim, status = match_embedding(
+                        emb, dict(_emb_cache), dict(_name_cache), _get_thresh()
+                    )
+                    person_type = _type_cache.get(pid) if pid else None
+
+                face_info.append({
+                    'box': box, 'pid': pid, 'name': name, 'sim': sim,
+                    'status': status, 'person_type': person_type,
+                    # Keep the live embedding for unknowns so quick-register can
+                    # build a gallery from the *same* pipeline that recognises.
+                    'emb': np.asarray(emb, dtype=np.float32) if status == 'unknown' else None,
+                })
+
+                if status in ('known', 'uncertain'):
+                    # Save the face cutout (not the full frame) so every log —
+                    # known and unknown alike — stores a consistent face snapshot.
+                    _queue_log(pid, name, person_type, status, sim,
+                               self._camera_label, face_img)
+                    if status == 'known':
+                        # Keep learning this person's face from confident matches.
+                        _auto_enroll(pid, emb, sim)
+                else:
+                    _queue_log(None, 'UNKNOWN', None, 'unknown', sim,
+                               self._camera_label, face_img)
+
+            except Exception as exc:
+                logger.debug(f'AsyncDetector recognition error: {exc}')
+                face_info.append({
+                    'box': box, 'pid': None, 'name': None,
+                    'sim': 0.0, 'status': 'unknown', 'person_type': None,
+                    'emb': None,
+                })
+
+        return face_info
+
+
+# ── CameraSource ──────────────────────────────────────────────────────────────
+
+class CameraSource:
+    """One camera feed + inference in a background thread."""
+
+    def __init__(self, source_id: int, url, label: str):
+        self.source_id = source_id
+        self.url       = url
+        self.label     = label
+
+        self._annotated: deque[bytes] = deque(maxlen=2)
+        self._raw_frame = None
+        self._lock = threading.Lock()
+        self._reader: '_FrameReader | None' = None
+
+        self.running        = False
+        self.fps            = 0.0
+        self.faces_detected = 0
+        self._frame_count   = 0
+        self._recog_cache: list = []
+        self.live_faces:   list = []   # [{'name': str, 'status': str, 'sim': float}]
+        self._unknown_seq_counter = 0
+        self._unknown_seq_map: dict[int, int] = {}
+        self._unknown_crops: deque = deque(maxlen=60)
+        self._recent_unknown: deque = deque(maxlen=150)
+
+        self._recognition_interval = (
+            NETWORK_CAM_RECOGNITION_INTERVAL if isinstance(url, str)
+            else RECOGNITION_INTERVAL
+        )
+
+        # PECHAAN 2.0: Pose estimation + activity recognition
+        self._pose_estimator = None
+        self._activity_manager = None
+        self._prev_activity_states: dict[int, str] = {}  # person_id -> prev state
+        if POSE_ENABLED:
+            try:
+                self._pose_estimator = get_pose_estimator()
+                self._activity_manager = get_activity_manager()
+            except Exception as e:
+                logger.warning(f'Camera {source_id}: Pose init failed: {e}')
+
+    def start(self):
+        self.running = True
+        threading.Thread(target=self._loop, daemon=True,
+                         name=f'cam-{self.source_id}').start()
+
+    def stop(self):
+        self.running = False
+        # Free the OS-level camera by stopping the reader, which releases its own
+        # capture from inside its own thread (the only thread-safe place to do
+        # so). NEVER call cap.release() here — doing it while the reader thread
+        # is mid-read() segfaults the whole process.
+        reader = self._reader
+        if reader is not None:
+            try:
+                # Signal only (no join): this runs on the API/event-loop thread,
+                # so we must not block. The reader releases its own capture as
+                # soon as it leaves read() — safe without waiting here.
+                reader.stop(join_timeout=0.0)
+            except Exception:
+                pass
+        with self._lock:
+            self._annotated.clear()
+            self._raw_frame = None
+
+    def get_annotated(self) -> bytes | None:
+        with self._lock:
+            return self._annotated[-1] if self._annotated else None
+
+    def get_raw(self) -> bytes | None:
+        with self._lock:
+            frame = self._raw_frame
+        if frame is None:
+            return None
+        ok, buf = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        return buf.tobytes() if ok else None
+
+    def get_unknown_crops(self, max_count: int = 12) -> list:
+        """Return up to max_count best-quality unknown face crop images (JPEG bytes)."""
+        with self._lock:
+            crops = list(self._unknown_crops)
+        crops.sort(key=lambda t: t[0], reverse=True)
+        return [t[1] for t in crops[:max_count]]
+
+    def crop_face(self, box) -> bytes | None:
+        """Crop the latest raw frame at the given [x1,y1,x2,y2] box (padded) and
+        return it as JPEG bytes — used to register the exact face the user
+        clicked on the live feed."""
+        with self._lock:
+            frame = self._raw_frame
+        if frame is None:
+            return None
+        try:
+            h, w = frame.shape[:2]
+            x1, y1, x2, y2 = (int(v) for v in box)
+            pad = max(15, max(x2 - x1, y2 - y1) // 5)
+            cx1, cy1 = max(0, x1 - pad), max(0, y1 - pad)
+            cx2, cy2 = min(w, x2 + pad), min(h, y2 + pad)
+            crop = frame[cy1:cy2, cx1:cx2]
+            if crop.size == 0:
+                return None
+            ok, buf = cv2.imencode('.jpg', crop, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            return buf.tobytes() if ok else None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _iou(a, b) -> float:
+        ax1, ay1, ax2, ay2 = a
+        bx1, by1, bx2, by2 = b
+        ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+        ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+        iw, ih = max(0, ix2 - ix1), max(0, iy2 - iy1)
+        inter = iw * ih
+        if inter <= 0:
+            return 0.0
+        ua = (ax2 - ax1) * (ay2 - ay1) + (bx2 - bx1) * (by2 - by1) - inter
+        return inter / ua if ua > 0 else 0.0
+
+    def gather_unknown_embeddings(self, box=None, anchor=None, thr: float = 0.45,
+                                  max_n: int = 12) -> list:
+        """Return recent live unknown embeddings of ONE person — the clicked
+        face. Target by box overlap when given, otherwise by similarity to the
+        anchor embedding. These come straight from the recognition pipeline."""
+        with self._lock:
+            items = list(self._recent_unknown)
+        out = []
+        if box is not None:
+            ranked = sorted(
+                ((self._iou(box, it['box']), it) for it in items),
+                key=lambda t: t[0], reverse=True,
+            )
+            for iou, it in ranked:
+                if iou <= 0.2:
+                    break
+                out.append(it['emb'])
+                if len(out) >= max_n:
+                    break
+        if not out and anchor is not None:
+            a = np.asarray(anchor, dtype=np.float32)
+            for it in reversed(items):
+                if float(np.dot(it['emb'], a)) >= thr:
+                    out.append(it['emb'])
+                    if len(out) >= max_n:
+                        break
+        return out
+
+    def latest_unknown_anchor(self, box):
+        """Best-overlap recent unknown embedding for a clicked live-face box."""
+        with self._lock:
+            items = list(self._recent_unknown)
+        best, best_iou = None, 0.0
+        for it in items:
+            iou = self._iou(box, it['box'])
+            if iou > best_iou:
+                best, best_iou = it, iou
+        return best['emb'] if (best and best_iou > 0.2) else None
+
+    # ── Inference loop ────────────────────────────────────────────────────────
+
+    def _loop(self):
+        cap           = self._open_cap()
+        reader        = _FrameReader(cap)
+        self._reader  = reader   # stop() signals this reader to release its cap
+
+        detector   = self._load_detector()
+        recognizer = self._load_recognizer()
+
+        async_detector = AsyncDetector(detector, recognizer,
+                                       camera_label=self.label)
+
+        is_network = isinstance(self.url, str)
+        t0, fps_cnt = time.time(), 0
+
+        prev_gray = None
+        tracker   = _FaceTracker()
+        reconnect_fails = 0
+        _usb_fail_count = 0
+
+        while self.running:
+            ret, frame = reader.read(timeout=3.0)
+
+            if not ret:
+                # Network stream dropped — tear down and reconnect
+                if is_network:
+                    # reader.stop() blocks until the reader thread has left
+                    # cap.read() and released the old capture ITSELF. This is the
+                    # fix for the segfault: the capture is never released while a
+                    # thread is reading it, so the process no longer crashes here.
+                    reader.stop()
+
+                    # Capped linear backoff (2,4,…,30 s). Without this, an
+                    # unreachable/undecodable camera reconnected in a tight loop,
+                    # leaking FFmpeg threads + file descriptors until the whole
+                    # backend hung. Backoff keeps it idle-cheap and recoverable.
+                    reconnect_fails += 1
+                    wait = min(2.0 * reconnect_fails, 30.0)
+                    logger.warning(
+                        f'[cam-{self.source_id}] Stream lost — reconnecting in '
+                        f'{wait:.0f}s (attempt {reconnect_fails})')
+                    if not self._sleep_interruptible(wait):
+                        break    # stopped while waiting — exit cleanly
+
+                    cap          = self._open_cap()
+                    reader       = _FrameReader(cap)
+                    self._reader = reader    # stop() now targets the fresh reader
+                    if not cap.isOpened():
+                        logger.error(f'[cam-{self.source_id}] Reconnect failed')
+                    continue
+                # USB cam — count consecutive failures. After ~2 s reopen the
+                # capture itself, not just retry cap.read(). This handles the
+                # common Windows post-restart race where the OS hasn't fully
+                # released the previous process's camera handle yet, causing
+                # cap.isOpened() == False forever if we never reopen.
+                _usb_fail_count += 1
+                if _usb_fail_count >= 40:
+                    _usb_fail_count = 0
+                    logger.debug(
+                        f'[cam-{self.source_id}] USB read failing, reopening capture')
+                    reader.stop(join_timeout=3.0)
+                    cap = self._open_cap()
+                    reader = _FrameReader(cap)
+                    self._reader = reader
+                    if not cap.isOpened():
+                        logger.warning(
+                            f'[cam-{self.source_id}] USB camera unavailable — will retry')
+                        time.sleep(2.0)
+                else:
+                    time.sleep(0.05)
+                continue
+
+            # A decodable frame arrived → the stream is healthy again.
+            reconnect_fails = 0
+            _usb_fail_count = 0
+
+            # Mirror for front-facing USB webcams; not needed for phone/RTSP
+            if not is_network:
+                frame = cv2.flip(frame, 1)
+
+            self._frame_count += 1
+            fps_cnt           += 1
+            elapsed = time.time() - t0
+            if elapsed >= 1.0:
+                self.fps = round(fps_cnt / elapsed, 1)
+                fps_cnt  = 0
+                t0       = time.time()
+
+            # Stash the latest raw frame for /snapshot (encoded lazily in get_raw)
+            with self._lock:
+                self._raw_frame = frame
+
+            annotated = frame.copy()
+
+            # Push to async detector
+            async_detector.push(frame)
+
+            if detector is not None:
+                try:
+                    now_t = time.time()
+                    gray  = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                    result = async_detector.take()
+
+                    if result is not None:
+                        _boxes, _scores, _kpss, face_info = result
+                        new_pboxes = [
+                            (int(b[0]), int(b[1]), int(b[2]), int(b[3]))
+                            for b in _boxes
+                        ]
+
+                        # Capture best-quality crops of unknown faces for quick-register.
+                        # Each crop is scored by quality = det_confidence × size × sharpness
+                        # so get_unknown_crops() returns the sharpest/largest/clearest first
+                        # — works even when the person is far away.
+                        if new_pboxes:
+                            h_f, w_f = frame.shape[:2]
+                            for _ci, (_raw_box, _info) in enumerate(zip(new_pboxes, face_info)):
+                                if _info.get('status') == 'unknown':
+                                    _bx1, _by1, _bx2, _by2 = _raw_box
+                                    _fdim = max(_bx2 - _bx1, _by2 - _by1)
+                                    if _fdim >= 32:
+                                        _pad = max(15, _fdim // 5)
+                                        _cx1, _cy1 = max(0, _bx1 - _pad), max(0, _by1 - _pad)
+                                        _cx2, _cy2 = min(w_f, _bx2 + _pad), min(h_f, _by2 + _pad)
+                                        _crop = frame[_cy1:_cy2, _cx1:_cx2]
+                                        if _crop.size > 0:
+                                            _ok_c, _buf_c = cv2.imencode(
+                                                '.jpg', _crop, [cv2.IMWRITE_JPEG_QUALITY, 92])
+                                            if _ok_c:
+                                                _conf = float(_scores[_ci]) if _ci < len(_scores) else 0.5
+                                                try:
+                                                    _g = cv2.cvtColor(_crop, cv2.COLOR_BGR2GRAY)
+                                                    _sharp = float(cv2.Laplacian(_g, cv2.CV_64F).var())
+                                                except Exception:
+                                                    _sharp = 0.0
+                                                # Normalise components to ~0..1 and combine.
+                                                _q = _conf * min(_fdim / 160.0, 1.0) * min(_sharp / 250.0, 1.0)
+                                                _jpeg = _buf_c.tobytes()
+                                                self._unknown_crops.append((_q, _jpeg))
+                                                _emb = _info.get('emb')
+                                                if _emb is not None:
+                                                    self._recent_unknown.append({
+                                                        'ts': now_t, 'box': _raw_box,
+                                                        'emb': _emb, 'jpeg': _jpeg,
+                                                    })
+
+                        # Feed detections into the sticky tracker — it handles
+                        # association, box smoothing and label persistence.
+                        tracker.update(new_pboxes, face_info, now_t)
+                    else:
+                        # No fresh detection — glide existing boxes via optical
+                        # flow so the rectangle keeps following the face.
+                        tracker.track_flow(prev_gray, gray)
+
+                    prev_gray = gray
+                    tracker.cull(now_t)
+
+                    # PECHAAN 2.0: Pose estimation + activity recognition
+                    activity_results = []
+                    if POSE_ENABLED and self._pose_estimator and self._activity_manager:
+                        try:
+                            # Submit frame to pose estimator (non-blocking)
+                            self._pose_estimator.submit(frame)
+                            # Get latest pose results
+                            skeletons = self._pose_estimator.get()
+                            
+                            if skeletons:
+                                # Prepare face data for matching
+                                face_boxes = [tr.box for tr in tracker.active()]
+                                face_person_ids = [tr.pid for tr in tracker.active()]
+                                
+                                # Run activity classification
+                                activity_results = self._activity_manager.update(
+                                    skeletons, face_boxes, face_person_ids
+                                )
+                                
+                                # Draw skeletons and activity badges
+                                for act in activity_results:
+                                    bbox = act['bbox']
+                                    kpts = act['keypoints']
+                                    sc = act['scores']
+                                    valid = act['valid']
+                                    state = act['state']
+                                    role = act['role']
+                                    
+                                    # Draw skeleton
+                                    self._draw_skeleton(annotated, kpts, sc, valid, SKELETON_EDGES)
+                                    
+                                    # Draw activity badge near face box
+                                    x1, y1, x2, y2 = bbox
+                                    badge_color = (0, 255, 0) if state == 'working' else (0, 165, 255)
+                                    badge_text = f'{state.upper()} ({role})'
+                                    cv2.rectangle(annotated, (x1, y1 - 25), (x1 + 180, y1), badge_color, -1)
+                                    cv2.putText(annotated, badge_text, (x1 + 3, y1 - 8),
+                                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 2, cv2.LINE_AA)
+                                    
+                                    # Log activity transition
+                                    pid = act.get('person_id')
+                                    if pid:
+                                        prev_state = self._prev_activity_states.get(pid)
+                                        self._log_activity_transition(
+                                            pid, act.get('person_name', f'Person {pid}'),
+                                            role, act['raw'], state, act['confidence'],
+                                            self.label, prev_state
+                                        )
+                                        self._prev_activity_states[pid] = state
+                        
+                        except Exception as e:
+                            logger.debug(f'[cam-{self.source_id}] pose error: {e}')
+
+                    # Draw from the tracker + publish live state.
+                    active = tracker.active()
+                    self.faces_detected = len(active)
+                    live = []
+                    for tr in active:
+                        x1, y1, x2, y2 = tr.box
+                        is_arch = tr.pid in _archived_cache
+                        seq = None
+                        if tr.status == 'unknown':
+                            if tr.id not in self._unknown_seq_map:
+                                self._unknown_seq_counter += 1
+                                self._unknown_seq_map[tr.id] = self._unknown_seq_counter
+                            seq = self._unknown_seq_map[tr.id]
+                        self._draw(annotated, x1, y1, x2, y2,
+                                   tr.name, tr.sim, tr.status, archived=is_arch,
+                                   unknown_seq=seq)
+                        if tr.status == 'unknown':
+                            live.append({'name': 'UNKNOWN', 'unknown_seq': seq,
+                                         'status': 'unknown',
+                                         'sim': 0.0, 'person_type': None, 'archived': False,
+                                         'box': [int(x1), int(y1), int(x2), int(y2)]})
+                        else:
+                            live.append({'name': tr.name, 'status': tr.status,
+                                         'sim': round(float(tr.sim or 0), 4),
+                                         'person_type': tr.person_type,
+                                         'archived': is_arch})
+                    self.live_faces = live
+
+                except Exception as exc:
+                    logger.debug(f'[cam-{self.source_id}] process: {exc}')
+
+            ok, buf = cv2.imencode('.jpg', annotated, [cv2.IMWRITE_JPEG_QUALITY, 82])
+            if ok:
+                with self._lock:
+                    self._annotated.append(buf.tobytes())
+
+        # The reader owns and releases its capture — single-threaded, crash-free.
+        reader.stop()
+        self._reader = None
+        with self._lock:
+            self._annotated.clear()
+            self._raw_frame = None
+
+    def _sleep_interruptible(self, seconds: float) -> bool:
+        """Sleep in small slices, returning False early if the source is stopped
+        (so a 30 s reconnect backoff never delays shutdown)."""
+        end = time.time() + seconds
+        while self.running and time.time() < end:
+            time.sleep(min(0.25, end - time.time()))
+        return self.running
+
+    def _open_cap(self) -> cv2.VideoCapture:
+        cap = _open_capture(self.url)
+        if not cap.isOpened():
+            logger.error(f'[cam-{self.source_id}] Cannot open: {self.url}')
+            return cap
+        # Minimize OS-level buffer depth
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        # For USB webcams: request MJPEG codec, higher resolution and 60 fps.
+        # MJPG must be set before the resolution so the driver can deliver the
+        # larger frame at speed (raw YUV often can't sustain 720p+ over USB).
+        # Higher capture resolution puts more pixels on a face → it stays
+        # recognisable from further away.
+        if isinstance(self.url, int):
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+            if CAMERA_CAPTURE_WIDTH > 0 and CAMERA_CAPTURE_HEIGHT > 0:
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH,  CAMERA_CAPTURE_WIDTH)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAMERA_CAPTURE_HEIGHT)
+            cap.set(cv2.CAP_PROP_FPS, 60)
+            w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            logger.info(f'[cam-{self.source_id}] capture resolution: {w}x{h}')
+        return cap
+
+    def _process(self, raw, annotated, detector, recognizer):
+        # Lighting normalisation before detection
+        proc  = raw.copy()
+        ycc   = cv2.cvtColor(proc, cv2.COLOR_BGR2YCrCb)
+        ycc[:, :, 0] = cv2.equalizeHist(ycc[:, :, 0])
+        proc  = cv2.cvtColor(ycc, cv2.COLOR_YCrCb2BGR)
+
+        boxes, scores, kpss = detector.detect(proc)
+
+        valid = [
+            (b, s, k) for b, s, k in zip(boxes, scores, kpss)
+            if (b[2]-b[0]) >= 40 and (b[3]-b[1]) >= 40 and s >= 0.5
+        ]
+        self.faces_detected = len(valid)
+        if not valid:
+            self.live_faces = []
+
+        run_recog = (
+            self._frame_count % self._recognition_interval == 0
+            and recognizer is not None
+            and len(valid) > 0
+        )
+        if run_recog:
+            self._run_recognition(raw, valid, recognizer)
+        else:
+            new_cache = []
+            for box, _score, _kp in valid:
+                x1, y1, x2, y2 = box
+                cx, cy = (x1+x2)/2, (y1+y2)/2
+                best_match = None
+                best_dist = 60 * 60
+                if isinstance(self._recog_cache, list):
+                    for cached in self._recog_cache:
+                        cx_c, cy_c = (cached['box'][0]+cached['box'][2])/2, (cached['box'][1]+cached['box'][3])/2
+                        dist = (cx - cx_c)**2 + (cy - cy_c)**2
+                        if dist < best_dist:
+                            best_dist = dist
+                            best_match = cached
+                if best_match:
+                    new_cache.append({'box': box, 'pid': best_match['pid'], 'name': best_match['name'], 'sim': best_match['sim'], 'status': best_match['status'], 'person_type': best_match.get('person_type')})
+                else:
+                    new_cache.append({'box': box, 'pid': None, 'name': None, 'sim': 0.0, 'status': 'unknown', 'person_type': None})
+            self._recog_cache = new_cache
+
+        for item in self._recog_cache:
+            x1, y1, x2, y2 = item['box']
+            is_arch = item.get('pid') in _archived_cache
+            self._draw(annotated, x1, y1, x2, y2, item['name'], item['sim'],
+                       item['status'], archived=is_arch)
+
+        return annotated
+
+    def _run_recognition(self, img, valid, recognizer):
+        try:
+            from insightface.utils import face_align
+            _align = True
+        except ImportError:
+            _align = False
+
+        new_cache = []
+        for box, score, kp in valid:
+            x1, y1, x2, y2 = box
+
+            if score < 0.7:
+                new_cache.append({'box': box, 'pid': None, 'name': None, 'sim': 0.0, 'status': 'unknown', 'person_type': None})
+                _queue_log(None, 'UNKNOWN', None, 'unknown', 0.0, self.label, None)
+                continue
+
+            try:
+                if _align and kp is not None:
+                    face_img = face_align.norm_crop(img, landmark=kp)
+                else:
+                    face_img = img[max(0, y1):y2, max(0, x1):x2]
+                    if face_img.size == 0:
+                        continue
+
+                emb = recognizer.get_embedding(face_img)
+
+                with _cache_lock:
+                    from ..config import get_threshold as _get_thresh
+                    pid, name, sim, status = match_embedding(
+                        emb, dict(_emb_cache), dict(_name_cache), _get_thresh()
+                    )
+                    person_type = _type_cache.get(pid) if pid else None
+
+                new_cache.append({'box': box, 'pid': pid, 'name': name, 'sim': sim, 'status': status, 'person_type': person_type})
+
+                if status in ('known', 'uncertain'):
+                    _queue_log(pid, name, person_type, status, sim, self.label, img)
+                else:
+                    _queue_log(None, 'UNKNOWN', None, 'unknown', sim, self.label, None)
+
+            except Exception as exc:
+                logger.debug(f'Recognition error: {exc}')
+                new_cache.append({'box': box, 'pid': None, 'name': None, 'sim': 0.0, 'status': 'unknown', 'person_type': None})
+
+        self._recog_cache = new_cache
+        live = []
+        for v in new_cache:
+            if v['status'] == 'unknown':
+                live.append({'name': 'UNKNOWN', 'status': 'unknown', 'sim': 0.0,
+                             'person_type': None, 'archived': False})
+            else:
+                live.append({
+                    'name': v['name'],
+                    'status': v['status'],
+                    'sim': round(float(v['sim'] or 0), 4),
+                    'person_type': v.get('person_type'),
+                    'archived': v.get('pid') in _archived_cache,
+                })
+        self.live_faces = live
+
+    # ── Drawing ───────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _draw(frame, x1, y1, x2, y2, name, sim, status, archived=False, unknown_seq=None):
+        if archived and status in ('known', 'uncertain'):
+            # Archived personnel are still recognised but flagged in orange.
+            color = _COL_ARCHIVED
+            label = f'{name} (ARCHIVED)'
+        elif status == 'known':
+            color = _COL_KNOWN
+            label = f'{name} ({sim:.2f})'
+        elif status == 'uncertain':
+            color = _COL_UNCERTAIN
+            label = f'? {name} ({sim:.2f})'
+        else:
+            color = _COL_UNKNOWN
+            label = f'#{unknown_seq} UNKNOWN' if unknown_seq else 'UNKNOWN'
+
+        cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+
+        font, scale, thick = cv2.FONT_HERSHEY_SIMPLEX, 0.65, 2
+        (tw, th), bl = cv2.getTextSize(label, font, scale, thick)
+        pad = 5
+        ly  = y1 - th - bl - pad * 2 if y1 > th + bl + pad * 2 + 4 else y2 + 2
+        cv2.rectangle(frame, (x1, ly), (x1 + tw + pad * 2, ly + th + bl + pad * 2), color, -1)
+        cv2.putText(frame, label, (x1 + pad, ly + th + pad),
+                    font, scale, (255, 255, 255), thick, cv2.LINE_AA)
+
+        # Quality indicator dot
+        if status == 'known' and sim >= 0.80:
+            dot = (0, 220, 0)
+        elif status in ('known', 'uncertain') and sim >= 0.68:
+            dot = (0, 200, 200)
+        else:
+            dot = (0, 0, 220)
+        cv2.circle(frame, (x2 - 8, y1 + 8), 5, dot, -1)
+
+    @staticmethod
+    def _draw_skeleton(frame, keypoints, scores, valid, edges, conf_thresh=0.3):
+        """Draw COCO-17 skeleton on frame."""
+        # Colors for skeleton (BGR)
+        kpt_color = (0, 255, 0)      # green keypoints
+        edge_color = (255, 128, 0)   # orange edges
+        
+        # Draw edges (bones)
+        for i, j in edges:
+            if valid[i] and valid[j] and scores[i] > conf_thresh and scores[j] > conf_thresh:
+                pt1 = (int(keypoints[i][0]), int(keypoints[i][1]))
+                pt2 = (int(keypoints[j][0]), int(keypoints[j][1]))
+                cv2.line(frame, pt1, pt2, edge_color, 2)
+        
+        # Draw keypoints (joints)
+        for i in range(len(keypoints)):
+            if valid[i] and scores[i] > conf_thresh:
+                pt = (int(keypoints[i][0]), int(keypoints[i][1]))
+                cv2.circle(frame, pt, 4, kpt_color, -1)
+                cv2.circle(frame, pt, 5, (0, 0, 0), 1)  # black outline
+
+    def _log_activity_transition(self, person_id, person_name, role, activity, state, 
+                                  confidence, camera_source, prev_state=None):
+        """Log activity state transition to database."""
+        if activity == prev_state:
+            return  # no transition
+        now = datetime.datetime.utcnow()
+        try:
+            from ..database import SessionLocal
+            from ..models import ActivityLog
+            db = SessionLocal()
+            try:
+                # Close previous activity log if exists
+                if prev_state is not None:
+                    prev_log = db.query(ActivityLog).filter(
+                        ActivityLog.person_id == person_id,
+                        ActivityLog.ended_at.is_(None)
+                    ).order_by(ActivityLog.started_at.desc()).first()
+                    if prev_log:
+                        prev_log.ended_at = now
+                
+                # Create new activity log
+                log = ActivityLog(
+                    person_id=person_id,
+                    person_name=person_name,
+                    role=role,
+                    activity=activity,
+                    state=state,
+                    confidence=confidence,
+                    camera_source=camera_source,
+                    started_at=now,
+                    ended_at=None,
+                )
+                db.add(log)
+                db.commit()
+            finally:
+                db.close()
+        except Exception as e:
+            logger.error(f'Activity log error: {e}')
+
+    @staticmethod
+    def _bkey(x1, y1, x2, y2) -> str:
+        return f'{(x1 + x2) // 20}_{(y1 + y2) // 20}'
+
+    @staticmethod
+    def _load_detector():
+        try:
+            return FaceDetector()
+        except Exception as e:
+            logger.warning(f'FaceDetector unavailable: {e}')
+            return None
+
+    @staticmethod
+    def _load_recognizer():
+        try:
+            return get_recognizer()
+        except Exception as e:
+            logger.warning(f'Recognizer unavailable: {e}')
+            return None
+
+
+# ── Camera discovery background thread ────────────────────────────────────────
+
+class _CameraDiscovery:
+    """
+    Background thread that polls _scan_usb_devices() every 8 seconds and
+    pushes camera_discovered / camera_removed events onto the manager's
+    event queue.
+    """
+
+    def __init__(self, manager: 'CameraManager'):
+        self._manager   = manager
+        self._previous  = []
+        self._running   = True
+        self._thread    = threading.Thread(target=self._run, daemon=True,
+                                           name='camera-discovery')
+        self._thread.start()
+
+    def stop(self):
+        self._running = False
+
+    def _run(self):
+        time.sleep(2)  # initial delay so the system settles
+        while self._running:
+            time.sleep(8)
+            try:
+                current = _scan_usb_devices()
+            except Exception:
+                continue
+
+            prev_indices = {d['index'] for d in self._previous}
+            curr_indices = {d['index'] for d in current}
+
+            # Newly appeared cameras
+            for d in current:
+                if d['index'] not in prev_indices:
+                    self._manager._event_queue.put({
+                        'type':  'camera_discovered',
+                        'index': d['index'],
+                        'name':  d['name'],
+                    })
+
+            # Removed cameras — drop the source(s) whose configured USB index is
+            # exactly the unplugged device (match on source value, not id, so we
+            # never remove an unrelated camera that happens to share the id).
+            for d in self._previous:
+                if d['index'] not in curr_indices:
+                    for sid, cfg in list(self._manager._config.items()):
+                        if cfg.get('source') == d['index']:
+                            self._manager.remove_source(sid)
+                    self._manager._event_queue.put({
+                        'type':  'camera_removed',
+                        'index': d['index'],
+                        'name':  d['name'],
+                    })
+
+            self._previous = current
+
+
+# ── CameraManager ─────────────────────────────────────────────────────────────
+
+class CameraManager:
+    def __init__(self):
+        self._sources:     dict[int, CameraSource] = {}
+        # Persisted config keyed by id: {id, source, label, enabled}. Mirrors
+        # instance/cameras.json so cameras survive a restart and auto-start.
+        self._config:      dict[int, dict] = {}
+        self._init_lock    = threading.Lock()
+        self._ready        = False
+        self._event_queue  = _queue.Queue()
+
+    def ensure_ready(self):
+        with self._init_lock:
+            if self._ready:
+                return
+            _start_log_worker()
+            refresh_embeddings()
+
+            from .camera_store import load_cameras, save_cameras
+            cams = load_cameras()
+            if not cams:
+                # First run / no config yet — seed from static config, then persist
+                # so subsequent edits & restarts are remembered.
+                cams = [{
+                    'id': 0,
+                    'source': CAMERA_INDEX,
+                    'label': _get_video_device_name(CAMERA_INDEX),
+                    'enabled': True,
+                }]
+                for i, url in enumerate(CCTV_RTSP_URLS, start=1):
+                    cams.append({'id': i, 'source': url, 'label': f'CCTV {i}', 'enabled': True})
+                save_cameras(cams)
+
+            # Drop entries that share a source (a stale config from before
+            # duplicate-add was blocked) — keep the first of each source.
+            seen_sources: set[str] = set()
+            deduped = []
+            for cam in cams:
+                key = str(cam['source'])
+                if key in seen_sources:
+                    continue
+                seen_sources.add(key)
+                deduped.append(cam)
+            if len(deduped) != len(cams):
+                save_cameras(deduped)
+            cams = deduped
+
+            # Assign a stable display position to any entry missing one, then
+            # add cameras in that order so the grid reflects the saved sequence.
+            changed = False
+            for idx, cam in enumerate(cams):
+                if 'position' not in cam:
+                    cam['position'] = idx
+                    changed = True
+            cams.sort(key=lambda c: c.get('position', 0))
+            if changed:
+                save_cameras(cams)
+
+            for cam in cams:
+                self._config[cam['id']] = dict(cam)
+                self._add(cam['id'], cam['source'], cam['label'], autostart=cam['enabled'])
+
+            self._discovery = _CameraDiscovery(self)
+            self._ready = True
+
+    def _persist(self):
+        from .camera_store import save_cameras
+        save_cameras(list(self._config.values()))
+
+    def _add(self, sid, url, label, autostart=True):
+        src = CameraSource(sid, url, label)
+        if autostart:
+            src.start()
+        self._sources[sid] = src
+        logger.info(f'Camera {"started" if autostart else "registered"}: {label} → {url}')
+
+    def get_annotated(self, camera_id: int = 0) -> bytes | None:
+        src = self._sources.get(camera_id)
+        return src.get_annotated() if src else None
+
+    def get_raw(self, camera_id: int = 0) -> bytes | None:
+        src = self._sources.get(camera_id)
+        return src.get_raw() if src else None
+
+    def status(self) -> dict:
+        primary     = self._sources.get(0)
+        total_faces = sum(s.faces_detected for s in self._sources.values())
+        live_faces  = []
+        for sid, src in self._sources.items():
+            for f in src.live_faces:
+                live_faces.append({**f, 'camera': src.label, 'camera_id': sid})
+
+        # Report the *real* active execution provider and threshold rather than
+        # static config, so Super-Admin sees whether the GPU is actually in use.
+        from . import face_engine
+        from ..config import get_threshold
+        try:
+            from .runtime_service import get_runtime_manager
+            provider_label = get_runtime_manager().active_provider_label()
+        except Exception:
+            provider_label = 'CPU'
+
+        return {
+            'fps':            primary.fps if primary else 0.0,
+            'faces_detected': total_faces,
+            'active_sources': len(self._sources),
+            'model':          loaded_model_name(),
+            'threshold':      get_threshold(),
+            'cuda':           face_engine.using_gpu(),
+            'provider':       provider_label,
+            'live_faces':     live_faces,
+        }
+
+    def _position(self, sid: int) -> int:
+        # Fall back to the id so cameras without a stored position stay stable.
+        return self._config.get(sid, {}).get('position', sid)
+
+    def list_cameras(self) -> list:
+        items = [
+            {
+                'id':    sid,
+                'label': src.label,
+                'source': self._config.get(sid, {}).get('source', src.url),
+                'active': src.running,
+                'state': 'active' if src.running else 'stopped',
+                'position': self._position(sid),
+                'camera_type': self._config.get(sid, {}).get('camera_type', 'both'),
+            }
+            for sid, src in self._sources.items()
+        ]
+        items.sort(key=lambda c: (c['position'], c['id']))
+        return items
+
+    def reorder(self, order_ids: list) -> list:
+        """Set camera display order from a list of ids (first = top of grid).
+        Ids not in the list keep their relative order after the listed ones."""
+        with self._init_lock:
+            known = list(self._sources.keys())
+            seen, ordered = set(), []
+            for cid in order_ids:
+                try:
+                    cid = int(cid)
+                except (ValueError, TypeError):
+                    continue
+                if cid in self._sources and cid not in seen:
+                    ordered.append(cid); seen.add(cid)
+            # Append any cameras the caller didn't mention, preserving current order.
+            for cid in sorted(known, key=self._position):
+                if cid not in seen:
+                    ordered.append(cid)
+            for pos, cid in enumerate(ordered):
+                if cid in self._config:
+                    self._config[cid]['position'] = pos
+                else:
+                    self._config[cid] = {'id': cid, 'position': pos}
+            self._persist()
+        return self.list_cameras()
+
+    def update_source(self, camera_id: int, label: str = None, camera_type: str = None) -> dict | None:
+        """Update camera metadata (label, camera_type). Returns updated config or None."""
+        cfg = self._config.get(camera_id)
+        if cfg is None:
+            return None
+        if label is not None:
+            cfg['label'] = str(label)
+            src = self._sources.get(camera_id)
+            if src:
+                src.label = str(label)
+        if camera_type is not None:
+            from .camera_store import VALID_CAMERA_TYPES
+            if camera_type in VALID_CAMERA_TYPES:
+                cfg['camera_type'] = camera_type
+        self._persist()
+        return {
+            'id': cfg['id'],
+            'label': cfg['label'],
+            'source': cfg['source'],
+            'camera_type': cfg.get('camera_type', 'both'),
+        }
+
+    def add_source(self, url, label: str, camera_type: str = 'both') -> int:
+        """Add a new camera source at runtime. Returns the source_id.
+
+        If a camera with the same source already exists it is returned as-is
+        rather than added again — prevents duplicate USB indices / URLs (a
+        second open of the same /dev/videoN fails anyway).
+        """
+        from .camera_store import VALID_CAMERA_TYPES
+        ct = camera_type if camera_type in VALID_CAMERA_TYPES else 'both'
+        with self._init_lock:
+            for sid, cfg in self._config.items():
+                if str(cfg.get('source')) == str(url):
+                    return sid
+            next_id = max([*self._sources.keys(), *self._config.keys()], default=-1) + 1
+            self._config[next_id] = {
+                'id': next_id, 'source': url, 'label': label, 'enabled': True,
+                'camera_type': ct,
+            }
+            self._add(next_id, url, label)
+            self._persist()
+            return next_id
+
+    def remove_source(self, camera_id: int):
+        """Stop and remove a camera source by id."""
+        src = self._sources.pop(camera_id, None)
+        if src:
+            src.stop()
+            logger.info(f'Camera {camera_id} removed')
+        if self._config.pop(camera_id, None) is not None:
+            self._persist()
+
+    def refresh(self):
+        """Force-reload embeddings after a registration / deletion."""
+        refresh_embeddings()
+
+    def stop_source(self, camera_id: int):
+        src = self._sources.get(camera_id)
+        if src:
+            src.stop()
+            logger.info(f'Camera {camera_id} stopped by user')
+        if camera_id in self._config:
+            self._config[camera_id]['enabled'] = False
+            self._persist()
+
+    def start_source(self, camera_id: int):
+        src = self._sources.get(camera_id)
+        if src and not src.running:
+            # Replace with a fresh CameraSource instead of reusing the stopped one.
+            # Reusing the same object causes the old background thread (still winding
+            # down its reader.read timeout) to see running=True again and continue
+            # looping with a released cap, which blocks the new thread's frames.
+            new_src = CameraSource(src.source_id, src.url, src.label)
+            self._sources[camera_id] = new_src
+            new_src.start()
+            logger.info(f'Camera {camera_id} restarted by user')
+        if camera_id in self._config:
+            self._config[camera_id]['enabled'] = True
+            self._persist()
+
+    def stop_all(self):
+        """Stop every camera source and release hardware — called on server shutdown."""
+        for src in list(self._sources.values()):
+            src.stop()
+        self._sources.clear()
+        try:
+            self._discovery.stop()
+        except Exception:
+            pass
+        logger.info('All cameras stopped and released')
+
+    def scan_usb(self) -> list[dict]:
+        """Return list of discovered USB camera devices."""
+        return _scan_usb_devices()
+
+    def get_unknown_crops(self, camera_id: int, max_count: int = 12) -> list:
+        """Get buffered unknown face crop images from a camera source."""
+        src = self._sources.get(camera_id)
+        return src.get_unknown_crops(max_count) if src else []
+
+    def crop_face(self, camera_id: int, box) -> bytes | None:
+        """Crop the live frame of a camera at the given box (the clicked face)."""
+        src = self._sources.get(camera_id)
+        return src.crop_face(box) if src else None
+
+    def gather_unknown_embeddings(self, camera_id: int, box=None, anchor=None,
+                                  thr: float = 0.45, max_n: int = 12) -> list:
+        """Recent live embeddings of the clicked unknown person from a camera."""
+        src = self._sources.get(camera_id)
+        return src.gather_unknown_embeddings(box, anchor, thr, max_n) if src else []
+
+    def latest_unknown_anchor(self, camera_id: int, box):
+        """Best-overlap recent unknown embedding for a clicked live-face box."""
+        src = self._sources.get(camera_id)
+        return src.latest_unknown_anchor(box) if src else None
+
+    def get_event_queue(self) -> _queue.Queue:
+        """Return the event queue for SSE camera discovery events."""
+        return self._event_queue
+
+
+# ── Singleton ─────────────────────────────────────────────────────────────────
+
+_manager:  CameraManager | None = None
+_mgr_lock = threading.Lock()
+
+
+def get_camera_manager() -> CameraManager:
+    global _manager
+    if _manager is None:
+        with _mgr_lock:
+            if _manager is None:
+                _manager = CameraManager()
+    _manager.ensure_ready()
+    return _manager

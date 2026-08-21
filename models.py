@@ -1,0 +1,137 @@
+from sqlalchemy import Column, Integer, String, LargeBinary, ForeignKey, DateTime, Float
+from sqlalchemy.orm import relationship
+from .database import Base
+import datetime
+
+
+class Person(Base):
+    __tablename__ = 'persons'
+    id          = Column(Integer, primary_key=True, index=True)
+    name        = Column(String, nullable=False, index=True)
+    notes       = Column(String, nullable=True)
+    # 'military' | 'civilian' | 'vip' | 'suspect'
+    person_type = Column(String, nullable=True, default='military')
+    created_at  = Column(DateTime, default=datetime.datetime.utcnow)
+
+    # ── PEHCHAAN v2 — identity & lifecycle ────────────────────────────────────
+    pehchaan_id       = Column(String, nullable=True, unique=True, index=True)
+    regimental_number = Column(String, nullable=True, index=True)   # military primary ID
+    personal_number   = Column(String, nullable=True, index=True)   # civilian primary ID
+    is_archived       = Column(Integer, nullable=False, default=0)
+    archived_at       = Column(DateTime, nullable=True)
+
+    # ── Military fields ───────────────────────────────────────────────────────
+    category           = Column(String, nullable=True)   # Officer | JCO | OR
+    rank               = Column(String, nullable=True)
+    arm_service        = Column(String, nullable=True)    # EME, INF, … (department)
+    unit               = Column(String, nullable=True)
+    appointment        = Column(String, nullable=True)
+    service_number     = Column(String, nullable=True)
+    date_of_commission = Column(String, nullable=True)
+    date_of_retirement = Column(String, nullable=True)
+
+    # ── Civilian fields ───────────────────────────────────────────────────────
+    group_hq        = Column(String, nullable=True)   # HQ | WM | PM
+    personnel_class = Column(String, nullable=True)   # NIP | IP | Apprentice | Outsourcing | Intern
+    trade           = Column(String, nullable=True)   # IP trade | Apprentice trade | Outsourcing contract type
+    section         = Column(String, nullable=True)   # also used as "Location" for Outsourcing
+    contract_end_date = Column(String, nullable=True)   # Apprentice only
+    contractor_name   = Column(String, nullable=True)   # Outsourcing only
+    branch             = Column(String, nullable=True)  # Intern only — kept separate from `trade`,
+                                                          # see backend/main.py _PROPER_FIELDS comment
+    college            = Column(String, nullable=True)  # Intern only
+
+    # ── Shared optional field ─────────────────────────────────────────────────
+    phone = Column(String, nullable=True)   # optional, any person_type
+
+    # ── VIP fields ─────────────────────────────────────────────────────────────
+    vip_number   = Column(String, nullable=True, index=True)   # VIP primary ID
+    vip_category = Column(String, nullable=True)   # Dignitary | Senior Official | Celebrity/Media | Business Executive | Other
+    vip_notes    = Column(String, nullable=True)
+
+    # ── Suspect fields ─────────────────────────────────────────────────────────
+    suspect_number = Column(String, nullable=True, index=True)   # Suspect primary ID
+    threat_level   = Column(String, nullable=True)   # Low | Medium | High | Critical
+    suspect_reason = Column(String, nullable=True)
+    case_reference = Column(String, nullable=True)
+
+    embeddings     = relationship('FaceEmbedding', back_populates='person', cascade='all, delete-orphan')
+    detection_logs = relationship('DetectionLog',  back_populates='person',
+                                  foreign_keys='[DetectionLog.person_id]')
+    history        = relationship('PersonHistory', back_populates='person',
+                                  cascade='all, delete-orphan')
+
+
+class PersonHistory(Base):
+    """Append-only change log: transfers, promotions, edits, archive/unarchive,
+    and PEHCHAAN-ID regeneration. Used for the audit trail (PRD §10.1/§10.3)."""
+    __tablename__ = 'person_history'
+    id            = Column(Integer, primary_key=True, index=True)
+    person_id     = Column(Integer, ForeignKey('persons.id'), nullable=False, index=True)
+    change_type   = Column(String, nullable=False)   # transfer|promotion|edit|archive|unarchive|id_change
+    field_changed = Column(String, nullable=True)
+    old_value     = Column(String, nullable=True)
+    new_value     = Column(String, nullable=True)
+    changed_at    = Column(DateTime, default=datetime.datetime.utcnow, index=True)
+    changed_by    = Column(String, nullable=True)
+
+    person = relationship('Person', back_populates='history')
+
+
+class LatePermission(Base):
+    """
+    A request to waive a person's late-entry fine for a specific day, because
+    they had prior permission / a permit to arrive late.
+
+    Workflow (roles are frontend-enforced):
+      1. PUBLIC submits a request  → status 'pending'  (person + date + reason + optional proof)
+      2. ADMIN reviews it in the Attendance report → 'approved' or 'rejected'
+      3. On 'approved', that (person_id, date)'s late fee is treated as ₹0 by the
+         attendance/report engine (fines are computed on the fly, never stored).
+    """
+    __tablename__ = 'late_permissions'
+    id           = Column(Integer, primary_key=True, index=True)
+    person_id    = Column(Integer, ForeignKey('persons.id'), nullable=True, index=True)
+    person_name  = Column(String,  nullable=False, default='UNKNOWN')  # denormalized snapshot
+    date         = Column(String,  nullable=False, index=True)          # local date, ISO 'YYYY-MM-DD'
+    reason       = Column(String,  nullable=True)
+    proof_path   = Column(String,  nullable=True)   # relative path under STORAGE_DIR, served via /storage
+    status       = Column(String,  nullable=False, default='pending')  # pending|approved|rejected
+    submitted_by = Column(String,  nullable=True)   # optional free-text name from the public submitter
+    created_at   = Column(DateTime, default=datetime.datetime.utcnow, index=True)
+    verified_by  = Column(String,  nullable=True)
+    verified_at  = Column(DateTime, nullable=True)
+
+
+class FaceEmbedding(Base):
+    __tablename__ = 'face_embeddings'
+    id         = Column(Integer, primary_key=True, index=True)
+    person_id  = Column(Integer, ForeignKey('persons.id'), nullable=False)
+    embedding  = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    person = relationship('Person', back_populates='embeddings')
+
+
+class DetectionLog(Base):
+    """
+    One row per debounced recognition event (30-second debounce per person+camera).
+
+    event_type:
+      'entry'     — first detection after a 5-minute gap
+      'detection' — subsequent detection within the same 5-minute window
+    """
+    __tablename__ = 'detection_logs'
+    id                 = Column(Integer, primary_key=True, index=True)
+    person_id          = Column(Integer, ForeignKey('persons.id'), nullable=True, index=True)
+    person_name        = Column(String,  nullable=False, default='UNKNOWN')
+    person_type        = Column(String,  nullable=True)
+    status             = Column(String,  nullable=False)
+    similarity_score   = Column(Float,   nullable=True)
+    camera_source      = Column(String,  nullable=False)
+    detected_at        = Column(DateTime, default=datetime.datetime.utcnow, index=True)
+    event_type         = Column(String,  nullable=False, default='detection')
+    face_snapshot_path = Column(String,  nullable=True)
+
+    person = relationship('Person', back_populates='detection_logs',
+                          foreign_keys=[person_id])

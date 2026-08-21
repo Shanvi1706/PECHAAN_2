@@ -1,0 +1,18 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+alembic
+pydantic
+opencv-python
+onnxruntime-gpu; sys_platform != 'darwin'
+onnxruntime; sys_platform == 'darwin'
+insightface
+python-multipart
+pillow
+pillow-heif
+numpy
+python-dotenv
+psutil
+openpyxl
+reportlab
+pygrabber; sys_platform == 'win32'

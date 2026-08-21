@@ -1,0 +1,1425 @@
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
+import { CardRaised, Button3D, BtnTxt, Text3D, NeuInput, NeuToggle } from '../components/Neumorph.jsx'
+
+/* ── Toggle switch ────────────────────────────────────────────────────────── */
+function Toggle({ value, onChange }) {
+  return <NeuToggle checked={value} onChange={e => onChange(e.target.checked)} />
+}
+
+/* ── Section wrapper ──────────────────────────────────────────────────────── */
+function Section({ title, children, delay = 0 }) {
+  return (
+    <div style={{
+      background: 'var(--surface)', 
+      border: '2px solid var(--border)',
+      borderRadius: '12px', 
+      overflow: 'hidden',
+      boxShadow: '0 4px 12px rgba(0,0,0,0.05)',
+      animation: `slide-in-up 0.5s ease-out ${delay}s both`,
+      transition: 'all 0.3s ease',
+    }}
+    onMouseEnter={e => e.currentTarget.style.boxShadow = '0 8px 20px rgba(0,0,0,0.08)'}
+    onMouseLeave={e => e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.05)'}
+    >
+      <div style={{ 
+        padding: '14px 20px', 
+        borderBottom: '1px solid var(--surface-3)', 
+        background: 'linear-gradient(135deg, var(--surface-2), var(--surface-3))',
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+      }}>
+        <span style={{
+          fontSize: '0.7rem', 
+          fontWeight: 800, 
+          letterSpacing: '0.1em',
+          textTransform: 'uppercase', 
+          color: 'var(--text-muted)',
+        }}>
+          {title}
+        </span>
+      </div>
+      <div>{children}</div>
+    </div>
+  )
+}
+
+/* ── Settings row ─────────────────────────────────────────────────────────── */
+function Row({ label, description, children, last }) {
+  const [hovering, setHovering] = useState(false)
+
+  return (
+    <div 
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+      style={{
+        display: 'flex', 
+        alignItems: 'center', 
+        justifyContent: 'space-between',
+        padding: '16px 20px',
+        borderBottom: last ? 'none' : '1px solid var(--surface-3)',
+        gap: '16px',
+        background: hovering ? 'var(--accent-soft)' : 'var(--surface)',
+        transition: 'all 200ms ease',
+      }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ 
+          fontSize: '0.9rem', 
+          fontWeight: 600, 
+          color: 'var(--text)', 
+          lineHeight: 1.3,
+          letterSpacing: '-0.01em',
+        }}>
+          {label}
+        </div>
+        {description && (
+          <div style={{ 
+            fontSize: '0.77rem', 
+            color: 'var(--text-subtle)', 
+            marginTop: '4px', 
+            lineHeight: 1.4,
+            fontWeight: 500,
+          }}>
+            {description}
+          </div>
+        )}
+      </div>
+      <div style={{ flexShrink: 0, transition: 'transform 0.2s ease' }}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+/* ── System info card ─────────────────────────────────────────────────────── */
+function InfoCard({ label, value, accent }) {
+  const [hovering, setHovering] = useState(false)
+
+  return (
+    <div
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+      style={{
+        background: hovering 
+          ? 'linear-gradient(135deg, var(--surface), var(--surface-2))' 
+          : 'linear-gradient(135deg, var(--surface-2), var(--surface-3))',
+        border: `2px solid ${hovering ? 'var(--border-strong)' : 'var(--border)'}`,
+        borderRadius: '10px', 
+        padding: '14px 16px',
+        transition: 'all 200ms cubic-bezier(0.34, 1.56, 0.64, 1)',
+        cursor: 'default',
+        transform: hovering ? 'translateY(-2px)' : 'translateY(0)',
+        boxShadow: hovering ? '0 6px 12px rgba(0,0,0,0.08)' : '0 2px 6px rgba(0,0,0,0.04)',
+      }}>
+      <div style={{
+        fontSize: '0.7rem', 
+        fontWeight: 700, 
+        textTransform: 'uppercase',
+        letterSpacing: '0.08em', 
+        color: 'var(--text-subtle)', 
+        marginBottom: '6px',
+      }}>
+        {label}
+      </div>
+      <div style={{ 
+        fontSize: '1.1rem',
+        fontWeight: 800,
+        color: accent || 'var(--text)',
+        lineHeight: 1,
+        letterSpacing: '-0.01em',
+      }}>
+        {value ?? '—'}
+      </div>
+    </div>
+  )
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Settings
+   ══════════════════════════════════════════════════════════════════════════ */
+export default function Settings() {
+  const [sysInfo,       setSysInfo]       = useState(null)
+  const [hwInfo,        setHwInfo]        = useState(null)
+  const [runtime,       setRuntime]       = useState(null)
+  const [threshold,     setThreshold]     = useState(0.68)
+  const [saved,         setSaved]         = useState(false)
+  const [rtSaving,      setRtSaving]      = useState(false)
+  const [rtSaved,       setRtSaved]       = useState(false)
+  const [confirmMode,   setConfirmMode]   = useState(null)
+  const [retInfo,       setRetInfo]       = useState(null)
+  const [retStatus,     setRetStatus]     = useState(null)
+  const [retPath,       setRetPath]       = useState('')
+  const [retSaving,     setRetSaving]     = useState(false)
+  const [retSaved,      setRetSaved]      = useState(false)
+  const [confirmPurge,  setConfirmPurge]  = useState(false)
+  const [purging,       setPurging]       = useState(false)
+  const [purgeReport,   setPurgeReport]   = useState(null)
+  const [attendanceSettings, setAttendanceSettings] = useState(null)
+  const [attendanceSaving, setAttendanceSaving] = useState(false)
+  const [attendanceSaved, setAttendanceSaved] = useState(false)
+
+  const loadAttendanceSettings = useCallback(async () => {
+    try {
+      const r = await fetch('/api/system/attendance-settings')
+      if (r.ok) setAttendanceSettings(await r.json())
+    } catch {}
+  }, [])
+
+  const saveAttendanceSettings = async (patch) => {
+    setAttendanceSaving(true); setAttendanceSaved(false
+    )
+    try {
+      const r = await fetch('/api/system/attendance-settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      })
+      if (r.ok) {
+        setAttendanceSettings(await r.json())
+        setAttendanceSaved(true); setTimeout(() => setAttendanceSaved(false), 2000)
+      }
+    } catch {}
+    setAttendanceSaving(false)
+  }
+
+  const [adminFeatures, setAdminFeatures] = useState({
+    persons: true, archived: true, report: true, premises: true, cameras: true, analyze: true,
+  })
+  const debounceRef = useRef(null)
+
+  /* ── Retention ─────────────────────────────────────────────────────────── */
+  const loadRetention = useCallback(() => {
+    fetch('/retention/settings')
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (d) { setRetInfo(d); setRetPath(d.export_path || '') } })
+      .catch(() => {})
+    fetch('/retention/status')
+      .then(r => r.ok ? r.json() : null)
+      .then(d => d && setRetStatus(d))
+      .catch(() => {})
+  }, [])
+
+  const saveRetention = async (days, path) => {
+    setRetSaving(true); setRetSaved(false)
+    try {
+      const r = await fetch('/retention/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ retention_days: days, export_path: path }),
+      })
+      if (r.ok) {
+        const d = await r.json()
+        setRetInfo(d); setRetPath(d.export_path || '')
+        setRetSaved(true); setTimeout(() => setRetSaved(false), 2000)
+      }
+    } catch {}
+    setRetSaving(false)
+  }
+
+  const handleArchiveNow = async () => {
+    setConfirmPurge(false); setPurging(true); setPurgeReport(null)
+    try {
+      // Full archive + wipe of all logs, with a verification report so the
+      // round-trip (saved to ZIP, then deleted) can be confirmed on any OS.
+      const r = await fetch('/retention/test-purge', { method: 'POST' })
+      if (r.ok) { const d = await r.json(); setPurgeReport(d) }
+    } catch {}
+    setPurging(false)
+    loadRetention()
+  }
+
+  /* ── Load ──────────────────────────────────────────────────────────────── */
+  const loadRuntime = useCallback(() => {
+    fetch('/api/system/runtime')
+      .then(r => r.ok ? r.json() : null)
+      .then(d => d && setRuntime(d))
+      .catch(() => {})
+  }, [])
+
+  const loadHwInfo = useCallback(() => {
+    fetch('/api/system/info')
+      .then(r => r.ok ? r.json() : null)
+      .then(d => d && setHwInfo(d))
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    fetch('/config')
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (d) setThreshold(d.threshold) })
+      .catch(() => {})
+
+    fetch('/stream/status')
+      .then(r => r.ok ? r.json() : null)
+      .then(d => d && setSysInfo(d))
+      .catch(() => {})
+
+    fetch('/api/system/admin-features')
+      .then(r => r.ok ? r.json() : null)
+      .then(d => d && setAdminFeatures(d))
+      .catch(() => {})
+
+    loadRuntime()
+    loadHwInfo()
+    loadRetention()
+    loadAttendanceSettings()
+
+    // Poll lightweight runtime endpoint (no subprocess) every 5s
+    const rtTimer = setInterval(loadRuntime, 5000)
+    // Refresh hardware info (includes nvidia-smi / WMI) less often — every 30s
+    const hwTimer = setInterval(loadHwInfo, 30000)
+    return () => { clearInterval(rtTimer); clearInterval(hwTimer) }
+  }, [loadRuntime, loadHwInfo, loadRetention])
+
+  /* ── Admin page access (cyberjoar controls what admins can see) ────────────── */
+  const handleFeatureToggle = async (id, val) => {
+    setAdminFeatures(prev => ({ ...prev, [id]: val }))   // optimistic
+    try {
+      const r = await fetch('/api/system/admin-features', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [id]: val }),
+      })
+      if (r.ok) setAdminFeatures(await r.json())
+    } catch { /* keep optimistic state on network error */ }
+  }
+
+  /* ── Runtime mode switch ───────────────────────────────────────────────── */
+  const handleRuntimeMode = async (mode) => {
+    setConfirmMode(null)
+    setRtSaving(true); setRtSaved(false)
+    try {
+      const r = await fetch('/api/system/runtime', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      })
+      if (r.ok) {
+        const d = await r.json()
+        setRuntime(d)
+        setRtSaved(true)
+        setTimeout(() => setRtSaved(false), 2500)
+      }
+    } catch {}
+    setRtSaving(false)
+  }
+
+  /* ── Threshold slider ──────────────────────────────────────────────────── */
+  const handleThreshold = val => {
+    setThreshold(val)
+    setSaved(false)
+    if (debounceRef.current) clearTimeout(debounceRef.current)
+    debounceRef.current = setTimeout(async () => {
+      try {
+        const r = await fetch('/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ threshold: val }),
+        })
+        if (r.ok) {
+          setSaved(true)
+          setTimeout(() => setSaved(false), 2000)
+        }
+      } catch {}
+    }, 600)
+  }
+
+  const thresholdPct = Math.round(threshold * 100)
+  const sliderFill   = ((threshold - 0.30) / (0.95 - 0.30)) * 100
+
+  return (
+    <div style={{ 
+      padding: '40px 32px', 
+      maxWidth: '780px', 
+      margin: '0 auto',
+      minHeight: '100vh',
+    }}>
+
+      <style>{`
+        @keyframes slide-in-up {
+          from { 
+            opacity: 0; 
+            transform: translateY(20px);
+          }
+          to { 
+            opacity: 1; 
+            transform: translateY(0);
+          }
+        }
+
+        @keyframes rt-badge-in { 
+          from { 
+            opacity: 0; 
+            transform: scale(0.85) translateY(-4px);
+          } 
+          to { 
+            opacity: 1; 
+            transform: scale(1) translateY(0);
+          } 
+        }
+
+        @keyframes live-pulse { 
+          0%, 100% { 
+            opacity: 1; 
+          } 
+          50% { 
+            opacity: 0.4; 
+          } 
+        }
+
+        @keyframes saved-in { 
+          from { 
+            opacity: 0; 
+            transform: translateX(-8px);
+          } 
+          to { 
+            opacity: 1; 
+            transform: translateX(0);
+          } 
+        }
+
+        @keyframes button-press {
+          0% { transform: scale(1); }
+          50% { transform: scale(0.96); }
+          100% { transform: scale(1); }
+        }
+
+        input[type='range'].pehchan-slider {
+          -webkit-appearance: none; 
+          appearance: none;
+          width: 100%; 
+          height: 5px; 
+          border-radius: 3px; 
+          outline: none; 
+          cursor: pointer;
+          background: linear-gradient(
+            to right,
+            #3d7a2e 0%, #3d7a2e ${sliderFill}%,
+            var(--border) ${sliderFill}%, var(--border) 100%
+          );
+          box-shadow: inset 0 1px 2px rgba(0,0,0,0.05);
+          transition: background 0.1s linear;
+        }
+
+        input[type='range'].pehchan-slider::-webkit-slider-thumb {
+          -webkit-appearance: none;
+          width: 20px; 
+          height: 20px; 
+          border-radius: 50%;
+          background: linear-gradient(135deg, #3d7a2e, #7eb85a);
+          border: 3px solid #fff;
+          box-shadow: 0 2px 8px rgba(61, 122, 46, 0.5);
+          transition: all 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
+          cursor: grab;
+        }
+
+        input[type='range'].pehchan-slider::-webkit-slider-thumb:hover {
+          transform: scale(1.15);
+          box-shadow: 0 4px 12px rgba(61, 122, 46, 0.6);
+        }
+
+        input[type='range'].pehchan-slider::-webkit-slider-thumb:active {
+          cursor: grabbing;
+          transform: scale(1.05);
+        }
+
+        input[type='range'].pehchan-slider::-moz-range-thumb {
+          width: 18px; 
+          height: 18px; 
+          border-radius: 50%; 
+          border: 3px solid #fff;
+          background: linear-gradient(135deg, #3d7a2e, #7eb85a);
+          box-shadow: 0 2px 8px rgba(61, 122, 46, 0.5);
+          cursor: grab;
+          transition: all 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        input[type='range'].pehchan-slider::-moz-range-thumb:hover {
+          transform: scale(1.15);
+        }
+
+        input[type='range'].pehchan-slider::-moz-range-track {
+          background: transparent;
+          border: none;
+        }
+      `}</style>
+
+      {/* Header */}
+      <div style={{ 
+        marginBottom: '36px',
+        animation: 'slide-in-up 0.6s ease-out',
+      }}>
+        <h1 style={{ 
+          fontSize: '1.5rem', 
+          fontWeight: 800, 
+          letterSpacing: '0.08em', 
+          color: 'var(--text)', 
+          margin: 0,
+          textTransform: 'uppercase',
+        }}>
+          Settings
+        </h1>
+        <p style={{ 
+          color: 'var(--text-subtle)', 
+          fontSize: '0.9rem', 
+          margin: '8px 0 0',
+          fontWeight: 500,
+          lineHeight: 1.5,
+        }}>
+          Configure live feed, recognition, and view system information.
+        </p>
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+
+        {/* ── Recognition ───────────────────────────────────────────────── */}
+        <Section title="Recognition" delay={0.05}>
+          <Row
+            label={
+              <span style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <span>Similarity Threshold</span>
+                <span style={{
+                  fontSize: '0.82rem', 
+                  fontWeight: 800, 
+                  color: 'var(--accent)',
+                  background: 'linear-gradient(135deg, var(--accent-soft), var(--accent-soft))',
+                  border: '2px solid var(--accent)',
+                  padding: '4px 10px', 
+                  borderRadius: '6px',
+                  animation: saved ? 'none' : 'none',
+                  transition: 'all 200ms ease',
+                }}>
+                  {thresholdPct}%
+                </span>
+                {saved && (
+                  <span style={{
+                    fontSize: '0.75rem', 
+                    color: 'var(--success)', 
+                    fontWeight: 700,
+                    animation: 'saved-in 0.3s ease both',
+                  }}>
+                    ✓ Saved
+                  </span>
+                )}
+              </span>
+            }
+            description="Higher = stricter matching, fewer false positives. Lower = more permissive. Takes effect immediately."
+            last
+          >
+            <div style={{ width: '200px', animation: 'slide-in-up 0.5s ease-out' }}>
+              <input
+                type="range"
+                className="pehchan-slider"
+                min={0.30} 
+                max={0.95} 
+                step={0.01}
+                value={threshold}
+                onChange={e => handleThreshold(parseFloat(e.target.value))}
+              />
+              <div style={{ 
+                display: 'flex', 
+                justifyContent: 'space-between', 
+                marginTop: '8px',
+                fontSize: '0.7rem',
+                fontWeight: 600,
+                color: 'var(--border-strong)',
+                letterSpacing: '0.05em',
+              }}>
+                <span>Loose</span>
+                <span>Strict</span>
+              </div>
+            </div>
+          </Row>
+        </Section>
+
+        {/* ── Admin Access ──────────────────────────────────────────────── */}
+        <Section title="Admin Access" delay={0.08}>
+          {[
+            { id: 'persons',  label: 'Personnel',     desc: 'Let admin accounts view & manage registered personnel.' },
+            { id: 'archived', label: 'Archived',      desc: 'Let admin accounts view & restore archived personnel.' },
+            { id: 'report',   label: 'Attendance',    desc: 'Let admin accounts view attendance reports.' },
+            { id: 'premises', label: 'Premises',      desc: 'Let admin accounts view premises analytics.' },
+            { id: 'cameras',  label: 'Cameras',       desc: 'Let admin accounts add & control cameras.' },
+            { id: 'analyze',  label: 'Video Analyze', desc: 'Let admin accounts run video analysis.' },
+          ].map((p, i, arr) => (
+            <Row key={p.id} label={p.label} description={p.desc} last={i === arr.length - 1}>
+              <Toggle
+                value={adminFeatures[p.id] !== false}
+                onChange={v => handleFeatureToggle(p.id, v)}
+              />
+            </Row>
+          ))}
+        </Section>
+
+        {/* ── Attendance ──────────────────────────────────────────────── */}
+        <Section title="Attendance" delay={0.09}>
+          {!attendanceSettings ? (
+            <div style={{ padding: '16px 20px', fontSize: '0.85rem', color: 'var(--text-subtle)', fontWeight: 500 }}>
+              Loading…
+            </div>
+          ) : (
+            <>
+              <Row
+                label="Grace Period (minutes)"
+                description={
+                  <>
+                    Minutes after start time before entry is considered late (e.g. 09:15). Applies to all.<br />
+                    <span style={{color:'var(--text-subtle)',fontSize:'0.72rem'}}>
+                      शुरू होने के बाद कितने मिनट तक एंट्री लेट नहीं मानी जाएगी। सभी पर लागू।
+                    </span>
+                  </>
+                }
+              >
+                <NeuInput type="number" min={0} max={120}
+                  value={attendanceSettings?.general?.grace_min ?? 15}
+                  onChange={e => saveAttendanceSettings({ general: { grace_min: Number(e.target.value) } })}
+                  style={{ width: '80px', textAlign: 'center' }}
+                />
+              </Row>
+              <Row
+                label="Late Cutoff After (minutes)"
+                description={
+                  <>
+                    Minutes after start time to mark as late_cutoff (e.g. 10:00 = 60 min after 09:00). RED in reports.<br />
+                    <span style={{color:'var(--text-subtle)',fontSize:'0.72rem'}}>
+                      शुरू होने के कितने मिनट बाद एंट्री को "लेट कट-ऑफ़" माना जाए — रिपोर्ट में RED दिखेगा।
+                    </span>
+                  </>
+                }
+              >
+                <NeuInput type="number" min={0} max={240}
+                  value={attendanceSettings?.general?.late_cutoff_after_min ?? 60}
+                  onChange={e => saveAttendanceSettings({ general: { late_cutoff_after_min: Number(e.target.value) } })}
+                  style={{ width: '80px', textAlign: 'center' }}
+                />
+              </Row>
+              <Row
+                label="Entry Start Time"
+                description={
+                  <>
+                    Work day start time (HH:MM). Used for late calculation.<br />
+                    <span style={{color:'var(--text-subtle)',fontSize:'0.72rem'}}>
+                      काम शुरू होने का समय (HH:MM)। लेट कैलकुलेशन के लिए उपयोग होता है।
+                    </span>
+                  </>
+                }
+              >
+                <NeuInput type="text"
+                  value={attendanceSettings?.general?.entry_start_time ?? '09:00'}
+                  onChange={e => saveAttendanceSettings({ general: { entry_start_time: e.target.value } })}
+                  style={{ width: '100px', textAlign: 'center' }}
+                />
+              </Row>
+              <Row
+                label="Civilian Late Deduction (₹)"
+                description={
+                  <>
+                    Flat fee deducted per late entry for civilian personnel only.<br />
+                    <span style={{color:'var(--text-subtle)',fontSize:'0.72rem'}}>
+                      सिविलियन कर्मियों के लेट एंट्री पर कटने वाला फ़्लैट चार्ज (₹)। केवल सिविलियन पर लागू।
+                    </span>
+                  </>
+                }
+                last
+              >
+                <NeuInput type="number" min={0} max={10000}
+                  value={attendanceSettings?.civilians?.deduction_amount ?? 0}
+                  onChange={e => saveAttendanceSettings({ civilians: { deduction_amount: Number(e.target.value) } })}
+                  style={{ width: '100px', textAlign: 'center' }}
+                />
+              </Row>
+            </>
+          )}
+        </Section>
+
+        {/* ── Public Access ─────────────────────────────────────────────── */}
+        <Section title="Public Access" delay={0.095}>
+          <Row
+            label="Late Fee Calculator (public)"
+            description={
+              <>
+                Show the Late Fee Calculator on Data Log to logged-out (public) users. Off = only admin/superadmin.<br />
+                <span style={{ color: 'var(--text-subtle)', fontSize: '0.72rem' }}>
+                  डेटा लॉग पर लेट फ़ीस कैलकुलेटर सभी (लॉग-आउट पब्लिक) को दिखाएँ। बंद = केवल एडमिन/सुपरएडमिन।
+                </span>
+              </>
+            }
+            last
+          >
+            <Toggle
+              value={attendanceSettings?.ui?.late_fee_calc_public !== false}
+              onChange={v => saveAttendanceSettings({ ui: { late_fee_calc_public: v } })}
+            />
+          </Row>
+        </Section>
+
+        {/* ── System ────────────────────────────────────────────────────── */}
+        <Section title="System" delay={0.1}>
+          <div style={{ padding: '18px 20px' }}>
+            {!sysInfo ? (
+              <div style={{
+                fontSize: '0.85rem', 
+                color: 'var(--text-subtle)', 
+                textAlign: 'center',
+                padding: '20px 0',
+                fontWeight: 500,
+              }}>
+                Backend is offline — start the FastAPI server to view system info.
+              </div>
+            ) : (
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
+                gap: '12px',
+              }}>
+                <InfoCard label="Backend" value="Online" accent="#22c55e" />
+                <InfoCard label="Cameras" value={`${sysInfo.active_sources} active`} />
+                <InfoCard label="FPS" value={sysInfo.fps} accent="#f59e0b" />
+                <InfoCard label="Faces Now" 
+                  value={sysInfo.faces_detected}
+                  accent={sysInfo.faces_detected > 0 ? 'var(--accent)' : 'var(--text-subtle)'} 
+                />
+                <InfoCard label="GPU"
+                  value={sysInfo.cuda ? 'Enabled' : 'CPU only'}
+                  accent={sysInfo.cuda ? 'var(--success)' : 'var(--text-subtle)'} 
+                />
+              </div>
+            )}
+          </div>
+        </Section>
+
+        {/* ── Runtime Configuration ──────────────────────────────────────── */}
+        <Section title="Runtime Configuration" delay={0.15}>
+          <div style={{ padding: '20px' }}>
+
+            {/* Provider mode segmented control */}
+            <div style={{ marginBottom: '20px' }}>
+              <div style={{
+                fontSize: '0.9rem', 
+                fontWeight: 700, 
+                color: 'var(--text)', 
+                marginBottom: '6px',
+                letterSpacing: '-0.01em',
+              }}>
+                ONNX Execution Provider
+              </div>
+              <div style={{ 
+                fontSize: '0.78rem', 
+                color: 'var(--text-subtle)', 
+                marginBottom: '14px', 
+                lineHeight: 1.5,
+                fontWeight: 500,
+              }}>
+                Controls which hardware runs the AI models. Live switch — no restart needed.
+              </div>
+
+              <div style={{ 
+                display: 'flex', 
+                gap: '6px', 
+                background: 'var(--surface-3)', 
+                borderRadius: '10px', 
+                padding: '4px', 
+                width: 'fit-content',
+                boxShadow: '0 2px 6px rgba(0,0,0,0.05)',
+              }}>
+                {[
+                  { id: 'auto', label: 'AUTO',  desc: 'GPU if available, else CPU' },
+                  { id: 'gpu',  label: 'GPU',   desc: 'Force GPU — uses the best available provider (CUDA, DirectML, CoreML, ROCm, OpenVINO)' },
+                  { id: 'cpu',  label: 'CPU',   desc: 'Always use CPU only' },
+                ].map(opt => {
+                  const active = runtime?.mode === opt.id
+                  const disabled = opt.id === 'gpu' && !runtime?.has_gpu
+                  return (
+                    <button
+                      key={opt.id}
+                      title={opt.desc}
+                      disabled={rtSaving || disabled}
+                      onClick={() => setConfirmMode(opt.id)}
+                      onMouseDown={e => active && (e.currentTarget.style.animation = 'button-press 0.2s ease')}
+                      style={{
+                        padding: '9px 26px', 
+                        borderRadius: '8px', 
+                        border: 'none',
+                        cursor: rtSaving || disabled ? 'not-allowed' : 'pointer',
+                        fontSize: '0.85rem', 
+                        fontWeight: 700,
+                        letterSpacing: '0.05em',
+                        background: active 
+                          ? 'linear-gradient(135deg, var(--accent), var(--accent-strong))' 
+                          : 'transparent',
+                        color: active ? '#fff' : disabled ? 'var(--border-strong)' : 'var(--text-muted)',
+                        boxShadow: active 
+                          ? '0 4px 12px rgba(0,0,0,0.15)' 
+                          : 'none',
+                        transition: 'all 200ms cubic-bezier(0.34, 1.56, 0.64, 1)',
+                        opacity: disabled ? 0.5 : 1,
+                        transform: active ? 'none' : 'none',
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Active provider badge */}
+            {runtime && (
+              <div style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                gap: '12px', 
+                flexWrap: 'wrap',
+                marginBottom: '16px',
+                paddingBottom: '16px',
+                borderBottom: '1px solid var(--surface-3)',
+              }}>
+                <span style={{ 
+                  fontSize: '0.77rem', 
+                  color: 'var(--text-subtle)',
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.08em',
+                }}>
+                  Active:
+                </span>
+                <span style={{
+                  fontSize: '0.77rem', 
+                  fontWeight: 700,
+                  padding: '5px 14px', 
+                  borderRadius: '999px',
+                  background: runtime.active_provider?.includes('GPU') 
+                    ? 'var(--success-soft)'
+                    : 'linear-gradient(135deg, var(--accent-soft), var(--accent-soft))',
+                  color: runtime.active_provider?.includes('GPU') ? 'var(--success)' : 'var(--accent-strong)',
+                  border: `2px solid ${runtime.active_provider?.includes('GPU') ? 'var(--success)' : 'var(--accent)'}`,
+                  animation: 'rt-badge-in 0.4s ease-out',
+                  letterSpacing: '-0.01em',
+                }}>
+                  {runtime.active_provider?.includes('GPU') ? 'GPU ACTIVE' : 'CPU ACTIVE'}
+                </span>
+                {rtSaving && (
+                  <span style={{ 
+                    fontSize: '0.77rem', 
+                    color: '#f59e0b',
+                    fontWeight: 700,
+                    animation: 'live-pulse 1s ease-in-out infinite',
+                  }}>
+                    Switching…
+                  </span>
+                )}
+                {rtSaved && !rtSaving && (
+                  <span style={{ 
+                    fontSize: '0.77rem', 
+                    color: 'var(--success)', 
+                    fontWeight: 700, 
+                    animation: 'saved-in 0.3s ease both' 
+                  }}>
+                    ✓ Switched — models reloaded
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Available providers */}
+            {runtime?.available_providers?.length > 0 && (
+              <div>
+                <div style={{ 
+                  fontSize: '0.7rem', 
+                  fontWeight: 800, 
+                  color: 'var(--text-subtle)', 
+                  textTransform: 'uppercase', 
+                  letterSpacing: '0.08em', 
+                  marginBottom: '8px' 
+                }}>
+                  Available Providers
+                </div>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                   {runtime.available_providers.map(p => {
+                    const isGPU = ['CUDA','Tensorrt','Dml','CoreML','ROCM','MIGraphX','OpenVINO','Xnnpack','Acl'].some(k => p.includes(k))
+                    return (
+                    <span key={p} style={{
+                      fontSize: '0.72rem', 
+                      fontWeight: 700, 
+                      padding: '4px 10px', 
+                      borderRadius: '6px',
+                      background: isGPU 
+                        ? 'var(--success-soft)'
+                        : 'linear-gradient(135deg, var(--surface-3), var(--border))',
+                      color: isGPU ? 'var(--success)' : 'var(--text-muted)',
+                      border: `2px solid ${isGPU ? 'var(--success)' : 'var(--border-strong)'}`,
+                      transition: 'all 200ms ease',
+                      letterSpacing: '-0.01em',
+                    }}>
+                      {p.replace('ExecutionProvider', '')}
+                    </span>
+                    )})}
+                </div>
+              </div>
+            )}
+          </div>
+        </Section>
+
+        {/* ── Data Retention ────────────────────────────────────────────── */}
+        <Section title="Data Retention" delay={0.18}>
+          {retInfo?.warning_level && retInfo.warning_level !== 'none' && (
+            <div style={{
+              margin: '14px 20px 0',
+              padding: '10px 14px',
+              borderRadius: '8px',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              lineHeight: 1.4,
+              background: retInfo.warning_level === 'day' ? 'rgba(239,68,68,0.12)' : 'rgba(245,158,11,0.12)',
+              border: `1px solid ${retInfo.warning_level === 'day' ? '#ef4444' : '#f59e0b'}`,
+              color: retInfo.warning_level === 'day' ? '#ef4444' : '#b45309',
+            }}>
+              {retInfo.warning_level === 'day'
+                ? `⚠ All ${retInfo.eligible_rows} detection log(s) will be archived & purged within 24 hours.`
+                : `⚠ All ${retInfo.eligible_rows} detection log(s) are scheduled for archive & purge within 7 days.`}
+            </div>
+          )}
+
+          <Row
+            label="Purge cycle"
+            description="How often all detection logs + snapshots are archived to a ZIP and cleared. Before deletion, attendance and personnel reports (CSV/Excel/PDF) are auto-generated and saved in the export folder. Face embeddings are never removed. Range 40 days – 6 months; changing this resets the next purge date."
+          >
+            <select
+              value={retInfo?.retention_days ?? 90}
+              onChange={e => saveRetention(Number(e.target.value), retPath)}
+              style={{
+                padding: '8px 12px', borderRadius: '8px',
+                border: '2px solid var(--border)', background: 'var(--surface)',
+                color: 'var(--text)', fontSize: '0.85rem', fontWeight: 600,
+                cursor: 'pointer', outline: 'none',
+              }}
+            >
+              {[40, 60, 90, 120, 180].map(d => (
+                <option key={d} value={d}>{d} days{d === 180 ? ' (6 months)' : ''}</option>
+              ))}
+            </select>
+          </Row>
+
+          <Row
+            label="Export folder"
+            description="Where archive ZIPs are saved. Created automatically on any OS (recreated if deleted)."
+          >
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <input
+                type="text"
+                value={retPath}
+                onChange={e => setRetPath(e.target.value)}
+                placeholder="Downloads/PEHCHAAN"
+                style={{
+                  width: '230px', padding: '8px 12px', borderRadius: '8px',
+                  border: '2px solid var(--border)', background: 'var(--surface)',
+                  color: 'var(--text)', fontSize: '0.82rem', outline: 'none',
+                }}
+              />
+              <button
+                onClick={() => saveRetention(retInfo?.retention_days ?? 90, retPath)}
+                disabled={retSaving}
+                style={{ ...btnConfirmSm, padding: '8px 14px', opacity: retSaving ? 0.6 : 1 }}
+              >
+                {retSaving ? 'Saving…' : retSaved ? 'Saved ✓' : 'Save'}
+              </button>
+            </div>
+          </Row>
+
+          <Row
+            label="Next scheduled purge"
+            description={retStatus?.last_run
+              ? `Last run: ${new Date(retStatus.last_run).toLocaleString()} — ${retStatus.rows_deleted} row(s), ${((retStatus.size_bytes || 0) / 1024).toFixed(1)} KB${retStatus.archive_dir ? ` → ${retStatus.archive_dir}` : retStatus.archive_file ? ` → ${retStatus.archive_file}` : ''}${retStatus.reports?.length ? ` · reports: ${retStatus.reports.join(', ')}` : ''}`
+              : 'No archive has run yet.'}
+          >
+            <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text)' }}>
+              {retInfo?.next_purge ? new Date(retInfo.next_purge).toLocaleDateString() : '—'}
+              {retInfo?.days_until_purge != null && (
+                <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
+                  {' '}({retInfo.days_until_purge <= 0 ? 'due' : `in ${retInfo.days_until_purge} day(s)`})
+                </span>
+              )}
+            </span>
+          </Row>
+
+          <Row
+            label="Archive & purge now"
+            description={`Archives all ${retInfo?.eligible_rows ?? 0} detection log(s) to a ZIP, then deletes them — also verifies the round-trip works.`}
+            last
+          >
+            <button
+              onClick={() => setConfirmPurge(true)}
+              disabled={purging}
+              style={{ ...btnConfirmSm, padding: '10px 16px', opacity: purging ? 0.6 : 1 }}
+            >
+              {purging ? 'Archiving…' : 'Archive & Purge Now'}
+            </button>
+          </Row>
+
+          {purgeReport && (
+            <div style={{
+              margin: '0 20px 18px',
+              padding: '12px 16px',
+              borderRadius: '8px',
+              fontSize: '0.8rem',
+              lineHeight: 1.6,
+              background: purgeReport.ok ? 'rgba(34,197,94,0.10)' : 'rgba(239,68,68,0.10)',
+              border: `1px solid ${purgeReport.ok ? '#22c55e' : '#ef4444'}`,
+              color: 'var(--text)',
+            }}>
+              <div style={{ fontWeight: 800, marginBottom: 6 }}>
+                {purgeReport.ok ? '✓ Archive & purge verified' : '✕ Verification failed — check below'}
+              </div>
+              <div>Logs before: <strong>{purgeReport.rows_before}</strong> → after: <strong>{purgeReport.rows_after}</strong> (deleted {purgeReport.rows_deleted})</div>
+              <div>ZIP created: <strong>{purgeReport.zip_exists ? 'yes' : 'no'}</strong>{purgeReport.zip_path ? ` → ${purgeReport.zip_path}` : ''}</div>
+              <div>CSV in ZIP: <strong>{purgeReport.csv_present ? 'yes' : 'no'}</strong> · Snapshots in ZIP: <strong>{purgeReport.snapshot_count}</strong> · Size: <strong>{((purgeReport.size_bytes || 0) / 1024).toFixed(1)} KB</strong></div>
+            </div>
+          )}
+        </Section>
+
+        {/* ── Hardware Info ──────────────────────────────────────────────── */}
+        <Section title="Hardware" delay={0.2}>
+          <div style={{ padding: '18px 20px' }}>
+            {!hwInfo ? (
+              <div style={{ 
+                display: 'flex', 
+                flexDirection: 'column', 
+                alignItems: 'center', 
+                gap: '12px', 
+                padding: '20px 0',
+              }}>
+                <div style={{ 
+                  fontSize: '0.85rem', 
+                  color: 'var(--text-subtle)', 
+                  textAlign: 'center',
+                  fontWeight: 500,
+                }}>
+                  {sysInfo
+                    ? 'Hardware info endpoint not available — restart the backend to load new system APIs.'
+                    : 'Backend is offline — start the FastAPI server to view hardware info.'}
+                </div>
+                {sysInfo && (
+                  <button
+                    onClick={loadHwInfo}
+                    style={{
+                      background: 'linear-gradient(135deg, var(--surface-3), var(--border))',
+                      border: '2px solid var(--border)', 
+                      color: 'var(--text-muted)',
+                      padding: '8px 18px', 
+                      borderRadius: '8px', 
+                      cursor: 'pointer',
+                      fontSize: '0.8rem', 
+                      fontWeight: 700,
+                      transition: 'all 200ms ease',
+                      letterSpacing: '-0.01em',
+                    }}
+                    onMouseEnter={e => {
+                      e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)'
+                      e.currentTarget.style.transform = 'translateY(-2px)'
+                    }}
+                    onMouseLeave={e => {
+                      e.currentTarget.style.boxShadow = 'none'
+                      e.currentTarget.style.transform = 'translateY(0)'
+                    }}
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                <div style={{ 
+                  display: 'grid', 
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', 
+                  gap: '12px' 
+                }}>
+                  <InfoCard label="CPU Cores" value={`${hwInfo.cpu_cores} threads`} accent="#7c3aed" />
+                  <InfoCard label="RAM Total" value={hwInfo.ram_total ?? '—'} />
+                  <InfoCard label="RAM Used" 
+                    value={hwInfo.ram_used ? `${hwInfo.ram_used} (${hwInfo.ram_pct}%)` : '—'}
+                    accent={hwInfo.ram_pct > 85 ? '#ef4444' : hwInfo.ram_pct > 70 ? '#f59e0b' : 'var(--success)'} 
+                  />
+                  <InfoCard label="OS" value={hwInfo.os ?? '—'} />
+                  <InfoCard label="Python" value={hwInfo.python ?? '—'} />
+                </div>
+
+                {hwInfo.gpu ? (
+                  <div style={{ paddingTop: '8px' }}>
+                    <div style={{ 
+                      display: 'flex', 
+                      alignItems: 'center', 
+                      gap: '10px', 
+                      marginBottom: '12px', 
+                      flexWrap: 'wrap' 
+                    }}>
+                      <span style={{ 
+                        fontSize: '0.7rem', 
+                        fontWeight: 800, 
+                        color: 'var(--text-subtle)', 
+                        textTransform: 'uppercase', 
+                        letterSpacing: '0.08em' 
+                      }}>
+                        GPU
+                      </span>
+
+                      {/* Models-on-GPU indicator */}
+                      {hwInfo.gpu.mem_used_mb != null && (
+                        <span style={{
+                          display: 'flex', 
+                          alignItems: 'center', 
+                          gap: '6px',
+                          fontSize: '0.72rem', 
+                          fontWeight: 700,
+                          padding: '4px 12px', 
+                          borderRadius: '999px',
+                          background: hwInfo.gpu.mem_used_mb > 200 
+                            ? 'var(--success-soft)'
+                            : 'linear-gradient(135deg, var(--surface-3), var(--border))',
+                          color: hwInfo.gpu.mem_used_mb > 200 ? 'var(--success)' : 'var(--text-subtle)',
+                          border: `2px solid ${hwInfo.gpu.mem_used_mb > 200 ? 'var(--success)' : 'var(--border-strong)'}`,
+                          animation: hwInfo.gpu.mem_used_mb > 200 ? 'rt-badge-in 0.4s ease-out' : 'none',
+                          letterSpacing: '-0.01em',
+                        }}>
+                          <span style={{
+                            width: '6px', 
+                            height: '6px', 
+                            borderRadius: '50%', 
+                            display: 'inline-block',
+                            background: hwInfo.gpu.mem_used_mb > 200 ? 'var(--success)' : 'var(--text-subtle)',
+                            animation: hwInfo.gpu.mem_used_mb > 200 
+                              ? 'live-pulse 2s ease-in-out infinite' 
+                              : 'none',
+                          }} />
+                          {hwInfo.gpu.mem_used_mb > 200 
+                            ? `✓ Models on GPU (${hwInfo.gpu.mem_used_mb} MB)` 
+                            : 'Models not on GPU'}
+                        </span>
+                      )}
+
+                      {/* Compute-activity indicator */}
+                      {hwInfo.gpu.util_pct != null && (
+                        <span style={{
+                          display: 'flex', 
+                          alignItems: 'center', 
+                          gap: '6px',
+                          fontSize: '0.72rem', 
+                          fontWeight: 700,
+                          padding: '4px 12px', 
+                          borderRadius: '999px',
+                          background: hwInfo.gpu.util_pct > 5
+                            ? 'rgba(139, 92, 246, 0.15)'
+                            : 'linear-gradient(135deg, var(--surface-3), var(--border))',
+                          color: hwInfo.gpu.util_pct > 5 ? '#8b5cf6' : 'var(--text-subtle)',
+                          border: `2px solid ${hwInfo.gpu.util_pct > 5 ? '#c4b5fd' : 'var(--border-strong)'}`,
+                          animation: hwInfo.gpu.util_pct > 5 ? 'rt-badge-in 0.4s ease-out' : 'none',
+                          letterSpacing: '-0.01em',
+                        }}>
+                          <span style={{
+                            width: '6px', 
+                            height: '6px', 
+                            borderRadius: '50%', 
+                            display: 'inline-block',
+                            background: hwInfo.gpu.util_pct > 5 ? '#8b5cf6' : 'var(--text-subtle)',
+                            animation: hwInfo.gpu.util_pct > 5 
+                              ? 'live-pulse 0.8s ease-in-out infinite' 
+                              : 'none',
+                          }} />
+                          {hwInfo.gpu.util_pct > 5 
+                            ? `Inferencing ${hwInfo.gpu.util_pct}%` 
+                            : `Idle ${hwInfo.gpu.util_pct}%`}
+                        </span>
+                      )}
+                      <span style={{ 
+                        fontSize: '0.65rem', 
+                        color: 'var(--border-strong)',
+                        fontWeight: 600,
+                      }}>
+                        updates every 3s
+                      </span>
+                    </div>
+
+                    <div style={{ 
+                      display: 'grid', 
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', 
+                      gap: '12px',
+                      marginBottom: '14px',
+                    }}>
+                      <InfoCard label="GPU Model" value={hwInfo.gpu.name} accent="#22c55e" />
+                      {hwInfo.gpu.mem_total_mb != null && (
+                        <InfoCard 
+                          label="VRAM Total" 
+                          value={`${Math.round(hwInfo.gpu.mem_total_mb / 1024)} GB`} 
+                          accent="#3d7a2e"
+                        />
+                      )}
+                      {hwInfo.gpu.mem_used_mb != null && (
+                        <InfoCard
+                          label="VRAM Used"
+                          value={`${hwInfo.gpu.mem_used_mb} MB`}
+                          accent={
+                            hwInfo.gpu.mem_used_mb > 1800 ? '#f59e0b'
+                            : hwInfo.gpu.mem_used_mb > 200 ? 'var(--success)'
+                            : 'var(--text-subtle)'
+                          }
+                        />
+                      )}
+                      {hwInfo.gpu.temp_c != null && (
+                        <InfoCard 
+                          label="GPU Temp" 
+                          value={`${hwInfo.gpu.temp_c}°C`}
+                          accent={hwInfo.gpu.temp_c > 80 ? '#ef4444' : hwInfo.gpu.temp_c > 65 ? '#f59e0b' : 'var(--success)'} 
+                        />
+                      )}
+                      {hwInfo.gpu.util_pct != null && (
+                        <InfoCard 
+                          label="GPU Util"
+                          value={`${hwInfo.gpu.util_pct}%`}
+                          accent={hwInfo.gpu.util_pct > 5 ? '#8b5cf6' : 'var(--text-subtle)'} 
+                        />
+                      )}
+                    </div>
+
+                    {/* Contextual hints */}
+                    {runtime?.active_provider?.includes('CPU') && (
+                      <div style={{
+                        padding: '10px 14px', 
+                        borderRadius: '9px',
+                        background: 'linear-gradient(135deg, var(--warning-soft), var(--surface-2))',
+                        border: '2px solid #fcd34d',
+                        fontSize: '0.78rem', 
+                        color: '#92400e', 
+                        lineHeight: 1.6,
+                        fontWeight: 500,
+                        animation: 'slide-in-up 0.5s ease-out',
+                      }}>
+                        You are in <strong>CPU mode</strong>. VRAM Used will stay near 0 MB and GPU Util will stay 0%. Switch to <strong>GPU</strong> or <strong>AUTO</strong> above.
+                      </div>
+                    )}
+                    {runtime?.active_provider?.includes('GPU') && hwInfo.gpu?.mem_used_mb != null && hwInfo.gpu.mem_used_mb < 100 && (
+                      <div style={{
+                        padding: '10px 14px', 
+                        borderRadius: '9px',
+                        background: 'linear-gradient(135deg, var(--accent-soft), var(--accent-soft))',
+                        border: '2px solid #bae6fd',
+                        fontSize: '0.78rem', 
+                        color: '#0369a1', 
+                        lineHeight: 1.6,
+                        fontWeight: 500,
+                        animation: 'slide-in-up 0.5s ease-out',
+                      }}>
+                        GPU mode is active but VRAM is low ({hwInfo.gpu.mem_used_mb} MB). Models are still loading — wait a few seconds.
+                      </div>
+                    )}
+                    {runtime?.active_provider?.includes('GPU') && hwInfo.gpu?.mem_used_mb > 200 && hwInfo.gpu.util_pct === 0 && (
+                      <div style={{
+                        padding: '10px 14px', 
+                        borderRadius: '9px',
+                        background: 'var(--success-soft)',
+                        border: '2px solid var(--success)',
+                        fontSize: '0.78rem',
+                        color: 'var(--success)',
+                        lineHeight: 1.6,
+                        fontWeight: 500,
+                        animation: 'slide-in-up 0.5s ease-out',
+                      }}>
+                        ✓ <strong>GPU confirmed active:</strong> {hwInfo.gpu.mem_used_mb} MB VRAM in use — models are running on your GPU.
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ 
+                    fontSize: '0.82rem', 
+                    color: 'var(--text-subtle)', 
+                    background: 'linear-gradient(135deg, var(--surface-2), var(--surface-3))',
+                    border: '2px solid var(--border)',
+                    borderRadius: '9px',
+                    padding: '12px 16px',
+                    fontWeight: 500,
+                    display: 'flex', 
+                    alignItems: 'center', 
+                    gap: '8px' 
+                  }}>
+                    <span>No GPU detected — CPU-only mode</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </Section>
+
+        {/* ── About ─────────────────────────────────────────────────────── */}
+        <Section title="ℹAbout" delay={0.25}>
+          <Row 
+            last 
+            label="Pehchan — CyberJoar AI" 
+            description="Fully offline face detection & recognition platform."
+          >
+            <span style={{ 
+              fontSize: '0.8rem', 
+              color: 'var(--text-subtle)', 
+              fontWeight: 700,
+              background: 'linear-gradient(135deg, var(--surface-3), var(--border))',
+              border: '2px solid var(--border)',
+              padding: '4px 12px',
+              borderRadius: '6px',
+              letterSpacing: '-0.01em',
+            }}>
+              v1.2.6
+            </span>
+          </Row>
+        </Section>
+
+      </div>
+
+      {/* ── Confirm mode change dialog ─────────────────────────────────── */}
+      {confirmMode && createPortal((
+        <div
+          onClick={e => e.target === e.currentTarget && setConfirmMode(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            background: 'rgba(0,0,0,0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}>
+          <div style={{
+            background: 'var(--surface)', 
+            borderRadius: '14px', 
+            padding: '32px',
+            maxWidth: '400px', 
+            width: '100%', 
+            boxShadow: '0 12px 40px rgba(0,0,0,0.15)',
+            animation: 'slide-in-up 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)',
+          }}>
+            <div style={{ 
+              fontSize: '1.1rem', 
+              fontWeight: 800, 
+              color: 'var(--text)', 
+              marginBottom: '10px',
+              letterSpacing: '-0.01em',
+            }}>
+              Switch to {confirmMode.toUpperCase()} mode?
+            </div>
+            <div style={{ 
+              fontSize: '0.85rem', 
+              color: 'var(--text-muted)', 
+              marginBottom: '24px', 
+              lineHeight: 1.6,
+              fontWeight: 500,
+            }}>
+              The AI models will reload immediately with the new provider. Inference will pause for a few seconds during the switch.
+            </div>
+            <div style={{ display: 'flex', gap: '12px' }}>
+              <button 
+                onClick={() => setConfirmMode(null)} 
+                style={{ ...btnGhostSm, flex: 1 }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => handleRuntimeMode(confirmMode)}
+                style={{ ...btnConfirmSm, flex: 1 }}
+              >
+                Switch Now
+              </button>
+            </div>
+          </div>
+        </div>
+      ), document.body)}
+
+      {/* ── Confirm archive & purge dialog ─────────────────────────────── */}
+      {confirmPurge && createPortal((
+        <div
+          onClick={e => e.target === e.currentTarget && setConfirmPurge(false)}
+          style={{
+            position: 'fixed', inset: 0, zIndex: 9999,
+            background: 'rgba(0,0,0,0.55)', display: 'flex',
+            alignItems: 'center', justifyContent: 'center', padding: '16px',
+          }}>
+          <div style={{
+            background: 'var(--surface)', borderRadius: '14px', padding: '32px',
+            maxWidth: '420px', width: '100%', boxShadow: '0 12px 40px rgba(0,0,0,0.15)',
+            animation: 'slide-in-up 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)',
+          }}>
+            <div style={{
+              fontSize: '1.1rem', fontWeight: 800, color: 'var(--text)',
+              marginBottom: '10px', letterSpacing: '-0.01em',
+            }}>
+              Archive &amp; purge now?
+            </div>
+            <div style={{
+              fontSize: '0.85rem', color: 'var(--text-muted)',
+              marginBottom: '12px', lineHeight: 1.6, fontWeight: 500,
+            }}>
+              All {retInfo?.eligible_rows ?? 0} detection log(s) will be exported to a ZIP at{' '}
+              <strong>{retPath || 'the export folder'}</strong>, then permanently deleted along with
+              their face snapshots. Registered persons&apos; face embeddings are not affected.
+            </div>
+            <div style={{
+              fontSize: '0.82rem', color: 'var(--text-muted)',
+              marginBottom: '24px', lineHeight: 1.7, fontWeight: 500,
+            }}>
+              सभी {retInfo?.eligible_rows ?? 0} डिटेक्शन लॉग <strong>{retPath || 'एक्सपोर्ट फ़ोल्डर'}</strong> में
+              एक ZIP फ़ाइल में सहेजे जाएँगे, फिर उनके चेहरे के स्नैपशॉट सहित सिस्टम से स्थायी रूप से हटा दिए
+              जाएँगे। पंजीकृत व्यक्तियों की फेस एम्बेडिंग पर कोई असर नहीं पड़ेगा।
+            </div>
+            <div style={{ display: 'flex', gap: '12px' }}>
+              <button onClick={() => setConfirmPurge(false)} style={{ ...btnGhostSm, flex: 1 }}>
+                Cancel
+              </button>
+              <button onClick={handleArchiveNow} style={{ ...btnDangerSm, flex: 1 }}>
+                Archive &amp; Purge
+              </button>
+            </div>
+          </div>
+        </div>
+      ), document.body)}
+    </div>
+  )
+}
+
+const btnGhostSm = {
+  background: 'linear-gradient(135deg, var(--surface-3), var(--border))', 
+  border: '2px solid var(--border)', 
+  color: 'var(--text-muted)',
+  padding: '10px 18px', 
+  borderRadius: '8px', 
+  cursor: 'pointer',
+  fontSize: '0.85rem', 
+  fontWeight: 700,
+  transition: 'all 200ms cubic-bezier(0.34, 1.56, 0.64, 1)',
+  letterSpacing: '-0.01em',
+}
+
+const btnConfirmSm = {
+  background: 'linear-gradient(135deg, var(--accent), var(--accent-strong))',
+  border: 'none',
+  color: '#fff',
+  padding: '10px 18px',
+  borderRadius: '8px',
+  cursor: 'pointer',
+  fontSize: '0.85rem',
+  fontWeight: 700,
+  transition: 'all 200ms cubic-bezier(0.34, 1.56, 0.64, 1)',
+  boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+  letterSpacing: '-0.01em',
+}
+
+const btnDangerSm = {
+  background: 'linear-gradient(135deg, #ef4444, #dc2626)',
+  border: 'none',
+  color: '#fff',
+  padding: '10px 18px',
+  borderRadius: '8px',
+  cursor: 'pointer',
+  fontSize: '0.85rem',
+  fontWeight: 700,
+  transition: 'all 200ms cubic-bezier(0.34, 1.56, 0.64, 1)',
+  boxShadow: '0 4px 12px rgba(239,68,68,0.30)',
+  letterSpacing: '-0.01em',
+}
+

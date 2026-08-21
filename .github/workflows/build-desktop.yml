@@ -1,0 +1,179 @@
+name: Build Desktop Installers
+
+# Builds the offline PECHAAN desktop app for all three OSes in one run, each on
+# its own native GitHub-hosted runner (PyInstaller/electron-builder cannot
+# cross-compile, so this is the only way to get all three from one trigger).
+#
+# One-time setup required before this works — see build-exe.md / build-deb.md /
+# build-mac.md "§10 Building via CI" for the full walkthrough:
+#   1. Create a GitHub Release tagged `models-v1` in this repo and attach
+#      buffalo_sc.zip and buffalo_l.zip as release assets (models/ is
+#      git-ignored, so CI can't get them from the checkout).
+#
+# Trigger manually from the Actions tab ("Run workflow"), or push a tag
+# matching v* (e.g. v1.2.6) to also publish the three installers to that tag's
+# GitHub Release automatically.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+env:
+  PYTHON_VERSION: '3.13'
+  NODE_VERSION: '20'
+  MODELS_RELEASE_TAG: models-v1
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Download model packs
+        run: |
+          mkdir models
+          gh release download ${{ env.MODELS_RELEASE_TAG }} --pattern "*.zip" --dir models
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Build .exe
+        run: powershell -ExecutionPolicy Bypass -File windows-exe\packaging\build_windows.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PECHAAN-windows-exe
+          path: windows-exe/release/*.exe
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install packaging toolchain
+        run: sudo apt-get update && sudo apt-get install -y dpkg fakeroot rsync unzip
+
+      - name: Download model packs
+        run: |
+          mkdir -p models
+          gh release download ${{ env.MODELS_RELEASE_TAG }} --pattern "*.zip" --dir models
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Build .deb
+        run: linux-deb/packaging/build_linux.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PECHAAN-linux-deb
+          path: linux-deb/release/*.deb
+          if-no-files-found: error
+
+  build-macos:
+    # Apple Silicon (arm64) runner. Add a second job with `runs-on: macos-13`
+    # (Intel) if you also need an x64 .dmg — PyInstaller can't cross-arch, so
+    # each architecture needs its own job (see build-mac.md §5).
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Download model packs
+        run: |
+          mkdir -p models
+          gh release download ${{ env.MODELS_RELEASE_TAG }} --pattern "*.zip" --dir models
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Build .dmg
+        run: mac-dmg/packaging/build_mac.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PECHAAN-macos-dmg
+          path: mac-dmg/release/*.dmg
+          if-no-files-found: error
+
+  # Only runs when triggered by a version tag push (not on manual dispatch) —
+  # attaches all three installers to that tag's GitHub Release automatically.
+  publish-release:
+    needs: [build-windows, build-linux, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Write release notes
+        run: |
+          VERSION="${{ github.ref_name }}"
+          cat > notes.md <<EOF
+          # 🚀 PECHAAN ${VERSION}
+
+          Offline, on-premises face-recognition & attendance platform — no cloud, no telemetry, your data never leaves the device.
+
+          ## 📦 Downloads
+
+          | Platform | File |
+          |---|---|
+          | 🪟 Windows 10/11 (64-bit) | \`PECHAAN-Setup-${VERSION#v}.exe\` |
+          | 🐧 Linux (Debian/Ubuntu/Kali, x86-64) | \`PECHAAN-${VERSION#v}-amd64.deb\` |
+          | 🍎 macOS (Apple Silicon) | \`PECHAAN-${VERSION#v}-arm64.dmg\` |
+
+          Grab the file for your OS from **Assets** below.
+
+          ## ✨ What's Changed
+
+          $(git log --pretty='- %s' "$(git describe --tags --match 'v*' --abbrev=0 HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD)"..HEAD)
+
+          ## 🔒 Privacy First
+
+          PECHAAN runs 100% offline — no cloud dependency, no external APIs, no biometric data transmission. Full local processing, full data ownership.
+
+          ---
+          **CyberJoar AI** — built by Kinshuk Saxena
+          EOF
+
+      - name: Create/update the release and attach installers
+        run: |
+          gh release create "${{ github.ref_name }}" \
+            --title "🚀 PECHAAN ${{ github.ref_name }}" \
+            --notes-file notes.md \
+            artifacts/PECHAAN-windows-exe/*.exe \
+            artifacts/PECHAAN-linux-deb/*.deb \
+            artifacts/PECHAAN-macos-dmg/*.dmg
+        env:
+          GH_TOKEN: ${{ github.token }}
