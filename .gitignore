@@ -56,6 +56,9 @@ desktop/
 # Logs
 *.log
 
+# Model packages (large archives — downloaded, never committed)
+*.zip
+
 # OS
 .DS_Store
 Thumbs.db
