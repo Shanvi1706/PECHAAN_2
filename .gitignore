@@ -39,11 +39,19 @@ instance/
 # Storage (user uploads & snapshots)
 storage/
 
-# Node / Frontend
-frontend/node_modules/
+# Node / Frontend — any node_modules anywhere (web + desktop builds)
+node_modules/
+**/node_modules/
 frontend/dist/
 frontend/.vite/
 frontend/build/
+
+# Packaged desktop apps (installer toolchains + builds — huge binaries)
+linux-deb/
+windows-exe/
+desktop/
+*.jsc
+*.jsc.meta
 
 # Logs
 *.log
