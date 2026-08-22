@@ -111,3 +111,9 @@ def get_threshold() -> float:
 
 def set_threshold(v: float) -> None:
     _runtime['threshold'] = round(max(0.30, min(0.99, float(v))), 3)
+
+def get_pose_enabled() -> bool:
+    return bool(_runtime.get('pose_enabled', POSE_ENABLED))
+
+def set_pose_enabled(v: bool) -> None:
+    _runtime['pose_enabled'] = bool(v)

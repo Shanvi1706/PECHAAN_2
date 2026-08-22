@@ -4,6 +4,9 @@ Pose Estimator — RTMPose (SimCC) + YOLOX/RTMDet person detector via ONNX Runti
 Mirrors the AsyncDetector pattern: one decoupled worker thread, newest-frame-wins,
 non-blocking get(), runs at configurable interval. Uses SimCC decoding (not heatmaps)
 for keypoint localization. Pre/post-processing math adapted from rtmlib (Apache-2.0).
+
+Note: YOLOX detector uses CPUExecutionProvider due to CoreML incompatibility
+with dynamic output shapes. RTMPose uses best available provider.
 """
 import threading
 import time
@@ -168,6 +171,9 @@ class PoseEstimator(threading.Thread):
         pe = PoseEstimator(det_path, pose_path, providers)
         pe.submit(frame)  # non-blocking
         result = pe.get()  # latest results: list of (bbox, keypoints, scores)
+    
+    Note: YOLOX detector forced to CPUExecutionProvider due to CoreML
+    incompatibility with dynamic output shapes. RTMPose uses best available provider.
     """
     
     def __init__(self, det_path=None, pose_path=None, providers=None, num_threads=None, interval=None):
@@ -178,16 +184,21 @@ class PoseEstimator(threading.Thread):
             return
         
         n = num_threads or int(os.getenv("OMP_NUM_THREADS", os.cpu_count() or 2))
-        self._providers = providers or get_runtime_manager().get_providers()
+        runtime_providers = providers or get_runtime_manager().get_providers()
         self._det_path = det_path or POSE_DET_MODEL
         self._pose_path = pose_path or POSE_MODEL
         self._interval = interval or POSE_INTERVAL
         
+        # YOLOX detector MUST use CPUExecutionProvider — CoreML fails with dynamic output shapes
+        self._det_providers = ['CPUExecutionProvider']
+        # RTMPose can use best available provider (CoreML on Apple Silicon, CPU otherwise)
+        self._pose_providers = runtime_providers
+        
         # Load sessions
         try:
-            self._det = make_session(self._det_path, n, self._providers)
-            self._pose = make_session(self._pose_path, n, self._providers)
-            logger.info(f'PoseEstimator: loaded detector={self._det_path}, pose={self._pose_path}')
+            self._det = make_session(self._det_path, n, self._det_providers)
+            self._pose = make_session(self._pose_path, n, self._pose_providers)
+            logger.info(f'PoseEstimator: loaded detector={self._det_path} (CPU), pose={self._pose_path} ({self._pose_providers})')
         except Exception as e:
             logger.error(f'PoseEstimator: failed to load models: {e}')
             self._enabled = False

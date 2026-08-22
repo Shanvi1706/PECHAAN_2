@@ -6,6 +6,8 @@ POST /api/system/runtime       — update provider mode (auto / gpu / cpu)
 GET  /api/system/info          — full hardware info (CPU, RAM, GPU)
 GET  /api/system/admin-features — which admin pages are enabled for admins
 POST /api/system/admin-features — superadmin updates enabled admin pages
+GET  /api/system/pose-settings  — current pose estimation settings
+POST /api/system/pose-settings  — update pose estimation settings
 """
 
 import asyncio
@@ -23,6 +25,11 @@ _NO_WINDOW = subprocess.CREATE_NO_WINDOW if platform.system() == 'Windows' else 
 from ..services.runtime_service import get_runtime_manager
 from ..services.admin_features_service import load_features, save_features
 from ..services.attendance_settings_service import load_settings, save_settings
+from ..config import (
+    POSE_ENABLED, POSE_DET_MODEL, POSE_MODEL, POSE_INTERVAL,
+    POSE_INPUT_SIZE, POSE_SIMCC_RATIO, POSE_KPT_THRESH, IDLE_GRACE_SECONDS,
+    get_pose_enabled, set_pose_enabled,
+)
 
 router = APIRouter(prefix='/api/system', tags=['system'])
 
@@ -224,3 +231,27 @@ async def set_attendance_settings(body: dict = Body({})):
     """Superadmin updates attendance settings (partial patch). Returns full set."""
     result = save_settings(body)
     return result
+
+
+@router.get('/pose-settings')
+async def get_pose_settings():
+    """Current pose estimation configuration."""
+    return {
+        'enabled': get_pose_enabled(),
+        'det_model': POSE_DET_MODEL,
+        'pose_model': POSE_MODEL,
+        'interval': POSE_INTERVAL,
+        'input_size': list(POSE_INPUT_SIZE),
+        'simcc_ratio': POSE_SIMCC_RATIO,
+        'kpt_threshold': POSE_KPT_THRESH,
+        'idle_grace_seconds': IDLE_GRACE_SECONDS,
+    }
+
+
+@router.post('/pose-settings')
+async def set_pose_settings(body: dict = Body({})):
+    """Superadmin updates pose estimation settings. Only 'enabled' is currently mutable at runtime."""
+    enabled = body.get('enabled')
+    if enabled is not None:
+        set_pose_enabled(bool(enabled))
+    return await get_pose_settings()

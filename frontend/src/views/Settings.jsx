@@ -159,6 +159,10 @@ export default function Settings() {
   const [attendanceSaving, setAttendanceSaving] = useState(false)
   const [attendanceSaved, setAttendanceSaved] = useState(false)
 
+  const [poseSettings, setPoseSettings] = useState(null)
+  const [poseSaving, setPoseSaving] = useState(false)
+  const [poseSaved, setPoseSaved] = useState(false)
+
   const loadAttendanceSettings = useCallback(async () => {
     try {
       const r = await fetch('/api/system/attendance-settings')
@@ -181,6 +185,29 @@ export default function Settings() {
       }
     } catch {}
     setAttendanceSaving(false)
+  }
+
+  const loadPoseSettings = useCallback(async () => {
+    try {
+      const r = await fetch('/api/system/pose-settings')
+      if (r.ok) setPoseSettings(await r.json())
+    } catch {}
+  }, [])
+
+  const savePoseSettings = async (enabled) => {
+    setPoseSaving(true); setPoseSaved(false)
+    try {
+      const r = await fetch('/api/system/pose-settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      })
+      if (r.ok) {
+        setPoseSettings(await r.json())
+        setPoseSaved(true); setTimeout(() => setPoseSaved(false), 2000)
+      }
+    } catch {}
+    setPoseSaving(false)
   }
 
   const [adminFeatures, setAdminFeatures] = useState({
@@ -264,13 +291,14 @@ export default function Settings() {
     loadHwInfo()
     loadRetention()
     loadAttendanceSettings()
+    loadPoseSettings()
 
     // Poll lightweight runtime endpoint (no subprocess) every 5s
     const rtTimer = setInterval(loadRuntime, 5000)
     // Refresh hardware info (includes nvidia-smi / WMI) less often — every 30s
     const hwTimer = setInterval(loadHwInfo, 30000)
     return () => { clearInterval(rtTimer); clearInterval(hwTimer) }
-  }, [loadRuntime, loadHwInfo, loadRetention])
+  }, [loadRuntime, loadHwInfo, loadRetention, loadPoseSettings])
 
   /* ── Admin page access (cyberjoar controls what admins can see) ────────────── */
   const handleFeatureToggle = async (id, val) => {
@@ -684,6 +712,32 @@ export default function Settings() {
                   value={sysInfo.cuda ? 'Enabled' : 'CPU only'}
                   accent={sysInfo.cuda ? 'var(--success)' : 'var(--text-subtle)'} 
                 />
+              </div>
+            )}
+
+            {/* Pose Estimation Toggle */}
+            {poseSettings && (
+              <div style={{ marginTop: '20px', paddingTop: '20px', borderTop: '1px solid var(--surface-3)' }}>
+                <Row
+                  label="Body / Pose Detection"
+                  description="Enable real-time body pose estimation (skeleton overlay) on camera feeds. Requires RTMPose + YOLOX models. Face recognition and attendance are NOT affected."
+                  last
+                >
+                  <Toggle
+                    value={poseSettings.enabled !== false}
+                    onChange={v => savePoseSettings(v)}
+                  />
+                  {poseSaving && <span style={{ fontSize: '0.7rem', color: '#f59e0b', fontWeight: 600, marginLeft: '8px' }}>Saving…</span>}
+                  {poseSaved && !poseSaving && <span style={{ fontSize: '0.7rem', color: 'var(--success)', fontWeight: 600, marginLeft: '8px', animation: 'saved-in 0.3s ease both' }}>✓ Saved</span>}
+                </Row>
+                {poseSettings.enabled && (
+                  <div style={{ marginTop: '12px', padding: '12px 16px', background: 'var(--surface-2)', borderRadius: '8px', border: '1px solid var(--border)', fontSize: '0.75rem', color: 'var(--text-subtle)', lineHeight: 1.6 }}>
+                    <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: '6px' }}>Model Details:</div>
+                    <div>Detector: <code style={{ fontSize: '0.7rem', background: 'var(--surface-3)', padding: '1px 4px', borderRadius: '3px' }}>{poseSettings.det_model?.split('/').pop()}</code></div>
+                    <div>Pose Model: <code style={{ fontSize: '0.7rem', background: 'var(--surface-3)', padding: '1px 4px', borderRadius: '3px' }}>{poseSettings.pose_model?.split('/').pop()}</code></div>
+                    <div>Interval: {poseSettings.interval}s ({Math.round(1/poseSettings.interval)} Hz) · Keypoint Threshold: {poseSettings.kpt_threshold} · Idle Grace: {poseSettings.idle_grace_seconds}s</div>
+                  </div>
+                )}
               </div>
             )}
           </div>

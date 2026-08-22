@@ -25,7 +25,7 @@ from ..config import (
     NETWORK_CAM_RECOGNITION_INTERVAL,
     CAMERA_CAPTURE_WIDTH, CAMERA_CAPTURE_HEIGHT,
     SIMILARITY_THRESHOLD, STORAGE_DIR, CPU_COUNT, logger,
-    BOX_SMOOTHING, POSE_ENABLED,
+    BOX_SMOOTHING, get_pose_enabled,
 )
 
 # Let OpenCV use every available core for decode, resize, and color conversion
@@ -35,13 +35,8 @@ from .detection_service import FaceDetector
 from .recognition_service import get_recognizer, match_embedding, loaded_model_name
 
 # PECHAAN 2.0: Pose estimation imports
-if POSE_ENABLED:
-    try:
-        from .pose_estimator import get_pose_estimator, reset_pose_estimator
-        from .activity_classifier import get_activity_manager, SKELETON_EDGES
-    except Exception as e:
-        logger.warning(f'Pose modules not available: {e}')
-        POSE_ENABLED = False
+# Note: We check get_pose_enabled() at runtime in _loop, not at import time,
+# so the toggle works without restart. The imports are done lazily.
 
 # ── BGR colours for bounding boxes ───────────────────────────────────────────
 _COL_KNOWN     = ( 34, 197,  94)   # #22c55e green  (BGR)
@@ -1176,13 +1171,43 @@ class CameraSource:
         # PECHAAN 2.0: Pose estimation + activity recognition
         self._pose_estimator = None
         self._activity_manager = None
+        self._skeleton_edges = None
         self._prev_activity_states: dict[int, str] = {}  # person_id -> prev state
-        if POSE_ENABLED:
+        self._pose_initialized = False
+        if get_pose_enabled():
+            self._init_pose()
+
+    def _init_pose(self):
+        """Initialize pose estimator and activity manager. Called on startup and when pose is enabled."""
+        if self._pose_initialized:
+            return
+        try:
+            from .pose_estimator import get_pose_estimator
+            from .activity_classifier import get_activity_manager, SKELETON_EDGES
+            self._pose_estimator = get_pose_estimator()
+            self._activity_manager = get_activity_manager()
+            self._skeleton_edges = SKELETON_EDGES
+            self._pose_initialized = True
+            logger.info(f'Camera {self.source_id}: Pose estimation initialized')
+        except Exception as e:
+            logger.warning(f'Camera {self.source_id}: Pose init failed: {e}')
+            self._pose_estimator = None
+            self._activity_manager = None
+            self._skeleton_edges = None
+
+    def _cleanup_pose(self):
+        """Clean up pose estimator when disabled at runtime."""
+        if self._pose_estimator is not None:
             try:
-                self._pose_estimator = get_pose_estimator()
-                self._activity_manager = get_activity_manager()
-            except Exception as e:
-                logger.warning(f'Camera {source_id}: Pose init failed: {e}')
+                from .pose_estimator import reset_pose_estimator
+                reset_pose_estimator()
+            except Exception:
+                pass
+            self._pose_estimator = None
+        self._activity_manager = None
+        self._skeleton_edges = None
+        self._pose_initialized = False
+        logger.info(f'Camera {self.source_id}: Pose estimation disabled')
 
     def start(self):
         self.running = True
@@ -1461,7 +1486,10 @@ class CameraSource:
 
                     # PECHAAN 2.0: Pose estimation + activity recognition
                     activity_results = []
-                    if POSE_ENABLED and self._pose_estimator and self._activity_manager:
+                    pose_enabled = get_pose_enabled()
+                    if pose_enabled and not self._pose_initialized:
+                        self._init_pose()
+                    if pose_enabled and self._pose_estimator and self._activity_manager:
                         try:
                             # Submit frame to pose estimator (non-blocking)
                             self._pose_estimator.submit(frame)
@@ -1488,7 +1516,7 @@ class CameraSource:
                                     role = act['role']
                                     
                                     # Draw skeleton
-                                    self._draw_skeleton(annotated, kpts, sc, valid, SKELETON_EDGES)
+                                    self._draw_skeleton(annotated, kpts, sc, valid, self._skeleton_edges)
                                     
                                     # Draw activity badge near face box
                                     x1, y1, x2, y2 = bbox
@@ -1511,6 +1539,9 @@ class CameraSource:
                         
                         except Exception as e:
                             logger.debug(f'[cam-{self.source_id}] pose error: {e}')
+                    elif not pose_enabled and self._pose_initialized:
+                        # Pose was disabled at runtime - clean up
+                        self._cleanup_pose()
 
                     # Draw from the tracker + publish live state.
                     active = tracker.active()
