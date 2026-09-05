@@ -128,8 +128,8 @@ export default function Premises() {
   const [pdfLoading,  setPdfLoading]  = useState(false)
 
   // Personnel filters — mirrors Register.jsx's Type branching exactly, same
-  // as AttendanceReport.jsx: Military captures Category → Rank, Arm/Service,
-  // Unit, Appointment. Civilian captures Group, Category (NIP/IP) → Trade
+  // as AttendanceReport.jsx: the Employee track captures Grade → Designation,
+  // Department, Unit; the Worker track captures Group, Class (NIP/IP) → Trade
   // (IP) or Designation Group → Designation (NIP).
   const [filterPersonType, setFilterPersonType] = useState('')
   const [filterUnit,       setFilterUnit]       = useState('')
@@ -264,7 +264,7 @@ export default function Premises() {
 
   function _activeFilterPairs() {
     return [
-      filterPersonType   && ['Type', filterPersonType === 'military' ? 'Military' : 'Civilian'],
+      filterPersonType   && ['Type', filterPersonType === 'military' ? 'Employee' : 'Worker'],
       filterCategory     && ['Category', filterCategory],
       filterRank         && ['Rank', filterRank],
       filterArmSvc       && ['Arm/Service', filterArmSvc],
@@ -279,7 +279,7 @@ export default function Premises() {
     ].filter(Boolean)
   }
 
-  // A Civilian-only report has no Rank/Arm-Service/Unit, and a Military-only
+  // A Worker-only report has no Grade/Department/Unit, and an Employee-only
   // report has no Group/Class/Trade — drop whichever would just be blank on
   // every row. A field that doesn't apply to a row's type shows NA_MARKER;
   // one that applies but was never filled in (pending_details) shows
@@ -310,7 +310,7 @@ export default function Premises() {
     }
     const headers = ['Date', 'Type']
     if (hasMilEmp) headers.push('Rank')
-    headers.push('Personnel')
+    headers.push('Workers')
     if (hasMilEmp) headers.push('Arm/Svc', 'Unit')
     headers.push('Category', 'Appointment/Designation')
     if (hasCivEmp) headers.push('Group/HQ', 'Class', 'Trade')
@@ -414,7 +414,7 @@ export default function Premises() {
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '8px', flexWrap: 'wrap' }}>
         <div style={{ width: '34px', height: '34px', borderRadius: '9px', flexShrink: 0,
-          background: 'linear-gradient(135deg, #3d7a2e, #7eb85a)', display: 'flex',
+          background: 'linear-gradient(135deg, var(--accent-strong), var(--accent))', display: 'flex',
           alignItems: 'center', justifyContent: 'center' }}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 21h18M5 21V7l8-4v18M19 21V11l-6-3"/><path d="M9 9v.01M9 12v.01M9 15v.01"/></svg>
         </div>
@@ -456,7 +456,7 @@ export default function Premises() {
         </button>
 
         <button onClick={handleRefresh} disabled={loading}
-          style={{ ...btnBase, background: 'linear-gradient(135deg, #3d7a2e, #2e5f22)', color: '#fff' }}>
+          style={{ ...btnBase, background: 'linear-gradient(135deg, var(--accent-strong), var(--accent-strong))', color: '#fff' }}>
           {loading ? 'Loading…' : '↻ Refresh'}
         </button>
 
@@ -529,7 +529,7 @@ export default function Premises() {
             </div>
           </label>
           <button onClick={handleRefresh} disabled={loading}
-            style={{ ...btnBase, background: 'linear-gradient(135deg, #3d7a2e, #2e5f22)', color: '#fff' }}>
+            style={{ ...btnBase, background: 'linear-gradient(135deg, var(--accent-strong), var(--accent-strong))', color: '#fff' }}>
             {loading ? 'Applying…' : 'Apply'}
           </button>
         </div>
@@ -543,7 +543,7 @@ export default function Premises() {
           display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'flex-end',
           animation: 'prem-in 0.2s ease both',
         }}>
-          <span style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#92400e', width: '100%', marginBottom: '-2px' }}>Personnel Filters</span>
+          <span style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#92400e', width: '100%', marginBottom: '-2px' }}>Worker Filters</span>
           <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Type</span>
             <select value={filterPersonType} onChange={e => {
@@ -553,8 +553,8 @@ export default function Premises() {
                 setFilterGroupHq(''); setFilterPersonnelClass(''); setFilterTrade(''); setFilterDesignationGroup(''); setFilterAppointment('')
               }} style={selFilterStyle}>
               <option value="">All Types</option>
-              <option value="military">Military</option>
-              <option value="civilian">Civilian</option>
+              <option value="military">Employee</option>
+              <option value="civilian">Worker</option>
             </select>
           </label>
 
@@ -652,7 +652,7 @@ export default function Premises() {
             </>
           )}
 
-          {/* Section — captured for both Military and Civilian in Register */}
+          {/* Section — captured for both tracks in Register */}
           {uniqueSections.length > 0 && (
             <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
               <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Section</span>
@@ -699,7 +699,7 @@ export default function Premises() {
           {hasFilters && (
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
               {[
-                filterPersonType && (filterPersonType === 'military' ? 'Military' : 'Civilian'),
+                filterPersonType && (filterPersonType === 'military' ? 'Employee' : 'Worker'),
                 filterCategory   && `Cat: ${filterCategory}`,
                 filterRank       && `Rank: ${rankAbbr(filterRank)}`,
                 filterArmSvc     && `Arm: ${filterArmSvc}`,

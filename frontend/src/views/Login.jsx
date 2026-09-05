@@ -176,7 +176,7 @@ export default function Login({ onLogin }) {
           </div>
         </div>
 
-        {/* Bold military tagline */}
+        {/* Bold tagline */}
         <div className="login-enter" style={{
           fontSize: '1.25rem',
           fontWeight: 600,
@@ -192,13 +192,13 @@ export default function Login({ onLogin }) {
           textShadow: `0 0 10px rgba(var(--login-glow-rgb), 0.2)`,
           animationDelay: '0.42s',
         }}>
-          EVERY FACE, VERIFIED. <br />
-          <span style={{ color: `rgb(var(--login-glow2-rgb))`, filter: `drop-shadow(0 0 5px rgba(var(--login-glow2-rgb), 0.3))` }}>EVERY THREAT, DETECTED.</span>
+          EVERY WORKER, RECOGNISED. <br />
+          <span style={{ color: `rgb(var(--login-glow2-rgb))`, filter: `drop-shadow(0 0 5px rgba(var(--login-glow2-rgb), 0.3))` }}>EVERY SHIFT, ACCOUNTED FOR.</span>
           <span className="login-cursor-blink" />
         </div>
       </div>
 
-      {/* RIGHT: High-Security Operations Portal */}
+      {/* RIGHT: Admin Operations Portal */}
       <div style={{
         flex: 1,
         display: 'flex',

@@ -45,13 +45,16 @@ from .routers.cameras   import router as cameras_router
 from .routers.system    import router as system_router
 from .routers.reports   import router as reports_router
 from .routers.retention import router as retention_router
-from .routers.late_permissions import router as late_permissions_router
 from .routers.activity  import router as activity_router
+from .routers.backup    import router as backup_router
+from .routers.logs      import router as logs_router
+from .routers.late_permissions import router as late_permissions_router
+from .video_analysis.router import router as video_analysis_router
 
 # ── DB tables ─────────────────────────────────────────────────────────────────
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title='CyberJoar Pehchan — Face Recognition Platform', version='2.0.0')
+app = FastAPI(title='PECHAAN 2.0 — Worker & Factory Intelligence', version='2.0.0')
 
 app.add_middleware(
     CORSMiddleware,
@@ -66,6 +69,9 @@ app.include_router(reports_router)
 app.include_router(retention_router)
 app.include_router(late_permissions_router)
 app.include_router(activity_router)
+app.include_router(backup_router)
+app.include_router(logs_router)
+app.include_router(video_analysis_router)
 
 # Static: face snapshots
 if STORAGE_DIR.is_dir():
@@ -153,7 +159,19 @@ def _run_migrations():
             conn.commit()
         logger.info('Migration: created worker_roles table')
 
-    if 'activity_logs' not in inspector.get_table_names():
+    if 'activity_logs' in inspector.get_table_names():
+        acols = {c['name'] for c in inspector.get_columns('activity_logs')}
+        if 'posture' not in acols:
+            with engine.connect() as conn:
+                conn.execute(text('ALTER TABLE activity_logs ADD COLUMN posture TEXT'))
+                conn.commit()
+            logger.info('Migration: added activity_logs.posture')
+        if 'long_idle' not in acols:
+            with engine.connect() as conn:
+                conn.execute(text('ALTER TABLE activity_logs ADD COLUMN long_idle INTEGER NOT NULL DEFAULT 0'))
+                conn.commit()
+            logger.info('Migration: added activity_logs.long_idle')
+    else:
         with engine.connect() as conn:
             conn.execute(text('''
                 CREATE TABLE activity_logs (
@@ -165,6 +183,8 @@ def _run_migrations():
                     state TEXT,
                     confidence REAL,
                     camera_source TEXT,
+                    posture TEXT,
+                    long_idle INTEGER NOT NULL DEFAULT 0,
                     started_at TIMESTAMP,
                     ended_at TIMESTAMP,
                     FOREIGN KEY(person_id) REFERENCES persons(id)
@@ -197,6 +217,13 @@ def _backfill_pehchaan_ids():
         logger.error(f'Migration: pehchaan_id backfill failed ({exc})')
     finally:
         db.close()
+
+
+# Run schema migrations immediately on module load
+try:
+    _run_migrations()
+except Exception as _mig_err:
+    logger.warning(f"Initial migration check encountered: {_mig_err}")
 
 
 def _seconds_until_2am() -> float:

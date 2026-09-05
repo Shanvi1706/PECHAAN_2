@@ -1,0 +1,143 @@
+import os
+import hashlib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import List, Optional
+import yaml
+
+
+@dataclass
+class ModelConfig:
+    pose_weights: str = "models/yolov8m-pose.pt"
+    pose_weights_fallback: str = "models/yolov8n-pose.pt"
+    device: str = "auto"
+    imgsz: int = 960
+    imgsz_cpu: int = 640
+    conf: float = 0.30
+    iou: float = 0.50
+    max_det: int = 50
+    tracker: str = "bytetrack.yaml"
+
+
+@dataclass
+class PoseConfig:
+    keypoint_confidence: float = 0.35
+    min_valid_keypoints: int = 4
+
+
+@dataclass
+class SamplingConfig:
+    analysis_fps: float = 10.0
+    window_seconds: float = 3.0
+    ema_alpha: float = 0.30
+
+
+@dataclass
+class MovementConfig:
+    stationary_speed: float = 0.08    # body-heights / second
+    walk_speed: float = 0.25          # body-heights / second
+    low_activity_limb: float = 0.12   # torso-lengths / second
+
+
+@dataclass
+class PostureConfig:
+    torso_upright_max_deg: float = 30.0
+    torso_bending_max_deg: float = 65.0
+    lying_aspect_ratio: float = 1.20
+    sitting_knee_angle_max_deg: float = 120.0
+    standing_knee_angle_min_deg: float = 150.0
+    vote_window: int = 7
+    min_dwell_seconds: float = 0.8
+
+
+@dataclass
+class StateMachineConfig:
+    active_min_seconds: float = 0.7
+    low_movement_seconds: float = 10.0
+    idle_seconds: float = 30.0
+    prolonged_idle_seconds: float = 90.0
+    track_timeout_seconds: float = 2.0
+
+
+@dataclass
+class EventsConfig:
+    min_event_seconds: float = 5.0
+    merge_gap_seconds: float = 3.0
+    snapshot_on: List[str] = field(default_factory=lambda: ["IDLE", "PROLONGED_IDLE", "LYING"])
+
+
+@dataclass
+class OutputConfig:
+    root: str = "storage/analyses"
+    write_annotated_video: bool = True
+    annotated_codec: str = "mp4v"
+    save_snapshots: bool = True
+    timeline_csv: bool = True
+    max_concurrent_jobs: int = 1
+    max_upload_bytes: int = 2147483648  # 2 GB
+
+
+@dataclass
+class VideoAnalysisConfig:
+    model: ModelConfig = field(default_factory=ModelConfig)
+    pose: PoseConfig = field(default_factory=PoseConfig)
+    sampling: SamplingConfig = field(default_factory=SamplingConfig)
+    movement: MovementConfig = field(default_factory=MovementConfig)
+    posture: PostureConfig = field(default_factory=PostureConfig)
+    state_machine: StateMachineConfig = field(default_factory=StateMachineConfig)
+    events: EventsConfig = field(default_factory=EventsConfig)
+    output: OutputConfig = field(default_factory=OutputConfig)
+    config_sha1: str = ""
+    config_path: str = ""
+
+
+def _find_config_file(explicit_path: Optional[str] = None) -> Path:
+    if explicit_path and Path(explicit_path).is_file():
+        return Path(explicit_path)
+
+    # Search standard locations
+    candidates = [
+        Path("config/video_analysis.yaml"),
+        Path(__file__).resolve().parent.parent.parent / "config" / "video_analysis.yaml",
+        Path(__file__).resolve().parent.parent / "config" / "video_analysis.yaml",
+    ]
+    for c in candidates:
+        if c.is_file():
+            return c
+    return Path("config/video_analysis.yaml")
+
+
+def load_config(config_path: Optional[str] = None) -> VideoAnalysisConfig:
+    target = _find_config_file(config_path)
+    raw = {}
+    config_sha1 = "default"
+    if target.is_file():
+        try:
+            with open(target, "r", encoding="utf-8") as f:
+                content = f.read()
+                raw = yaml.safe_load(content) or {}
+                config_sha1 = hashlib.sha1(content.encode("utf-8")).hexdigest()[:8]
+        except Exception as e:
+            raw = {}
+
+    model_dict = raw.get("model", {})
+    pose_dict = raw.get("pose", {})
+    sampling_dict = raw.get("sampling", {})
+    movement_dict = raw.get("movement", {})
+    posture_dict = raw.get("posture", {})
+    state_dict = raw.get("state_machine", {})
+    events_dict = raw.get("events", {})
+    output_dict = raw.get("output", {})
+
+    return VideoAnalysisConfig(
+        model=ModelConfig(**{k: v for k, v in model_dict.items() if hasattr(ModelConfig, k)}),
+        pose=PoseConfig(**{k: v for k, v in pose_dict.items() if hasattr(PoseConfig, k)}),
+        sampling=SamplingConfig(**{k: v for k, v in sampling_dict.items() if hasattr(SamplingConfig, k)}),
+        movement=MovementConfig(**{k: v for k, v in movement_dict.items() if hasattr(MovementConfig, k)}),
+        posture=PostureConfig(**{k: v for k, v in posture_dict.items() if hasattr(PostureConfig, k)}),
+        state_machine=StateMachineConfig(**{k: v for k, v in state_dict.items() if hasattr(StateMachineConfig, k)}),
+        events=EventsConfig(**{k: v for k, v in events_dict.items() if hasattr(EventsConfig, k)}),
+        output=OutputConfig(**{k: v for k, v in output_dict.items() if hasattr(OutputConfig, k)}),
+        config_sha1=config_sha1,
+        config_path=str(target),
+    )

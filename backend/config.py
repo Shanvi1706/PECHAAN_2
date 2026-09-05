@@ -70,21 +70,36 @@ USE_CUDA     = os.getenv('USE_CUDA', '0') == '1'
 MODEL_DIR    = BASE_DIR / 'models'
 STORAGE_DIR  = BASE_DIR / 'storage'
 INSTANCE_DIR = BASE_DIR / 'instance'
+LOG_DIR      = BASE_DIR / 'logs'
 
 os.makedirs(MODEL_DIR,    exist_ok=True)
 os.makedirs(STORAGE_DIR,  exist_ok=True)
 os.makedirs(INSTANCE_DIR, exist_ok=True)
+os.makedirs(LOG_DIR,      exist_ok=True)
 
 # ── Database ──────────────────────────────────────────────────────────────────
 _db_path     = (INSTANCE_DIR / 'app.db').resolve()
 DATABASE_URL = os.getenv('DATABASE_URL', f"sqlite:///{_db_path.as_posix()}")
 
 # ── Logger ────────────────────────────────────────────────────────────────────
+from logging.handlers import RotatingFileHandler
+
 logger = logging.getLogger('cyberjoar')
 if not logger.handlers:
-    _h = logging.StreamHandler()
-    _h.setFormatter(logging.Formatter('%(asctime)s [%(levelname)s] %(name)s: %(message)s'))
-    logger.addHandler(_h)
+    # Stream (console) handler
+    _sh = logging.StreamHandler()
+    _sh.setFormatter(logging.Formatter('%(asctime)s [%(levelname)s] %(name)s: %(message)s', datefmt='%Y-%m-%d %H:%M:%S'))
+    logger.addHandler(_sh)
+    
+    # Rotating file handler (10MB per file, max 10 backups)
+    _fh = RotatingFileHandler(
+        LOG_DIR / 'app.log',
+        maxBytes=10 * 1024 * 1024,
+        backupCount=10,
+        encoding='utf-8'
+    )
+    _fh.setFormatter(logging.Formatter('%(asctime)s [%(levelname)s] %(name)s: %(message)s', datefmt='%Y-%m-%d %H:%M:%S'))
+    logger.addHandler(_fh)
     logger.setLevel(logging.INFO)
 
 # ── Pose Estimation (PECHAAN 2.0) ──────────────────────────────────────────────
@@ -101,7 +116,11 @@ POSE_INPUT_SIZE      = (192, 256)
 # SimCC split ratio (RTMPose uses 2.0)
 POSE_SIMCC_RATIO     = 2.0
 # Idle grace period (seconds) — how long to wait before marking a worker idle
-IDLE_GRACE_SECONDS   = float(os.getenv('IDLE_GRACE_SECONDS', '180'))
+IDLE_GRACE_SECONDS          = float(os.getenv('IDLE_GRACE_SECONDS', '180'))
+# Minor-movement threshold (normalised motion units) — motion below this is non-productive / idle
+MINOR_MOVEMENT_THRESHOLD    = float(os.getenv('MINOR_MOVEMENT_THRESHOLD', '0.035'))
+# Long idle threshold (seconds) — continuous idle beyond this flags long_idle (default 5 min = 300s)
+LONG_IDLE_THRESHOLD_SECONDS = float(os.getenv('LONG_IDLE_THRESHOLD_SECONDS', '300.0'))
 
 # ── Runtime config (in-memory; resets on restart) ────────────────────────────
 _runtime: dict = {}

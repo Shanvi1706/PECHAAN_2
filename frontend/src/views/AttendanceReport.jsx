@@ -899,8 +899,8 @@ export default function AttendanceReport({ role } = {}) {
   const REC_PAGE_SIZE = 25
 
   // Personnel filters — mirrors Register.jsx's Type→Details branching exactly:
-  // Military captures Category → Rank, Arm/Service, Unit, Appointment.
-  // Civilian captures Group, Category (NIP/IP) → Trade (IP) or Designation Group → Designation (NIP).
+  // The Employee track captures Grade → Designation, Department, Unit.
+  // The Worker track captures Group, Class (NIP/IP) → Trade (IP) or Designation (NIP).
   const [filterPersonType, setFilterPersonType] = useState('')
   // Military
   const [filterCategory,   setFilterCategory]   = useState('')
@@ -1078,7 +1078,7 @@ export default function AttendanceReport({ role } = {}) {
     const activeFilters = [
       ['Period', `${fmtDate(startDate)} to ${fmtDate(endDate)}`],
       ['Shift', `${to12h(String(shiftStart).padStart(2,'0') + ':00')} – ${to12h(String(shiftEnd).padStart(2,'0') + ':00')}`],
-      filterPersonType   && ['Type', filterPersonType === 'military' ? 'Military' : 'Civilian'],
+      filterPersonType   && ['Type', filterPersonType === 'military' ? 'Employee' : 'Worker'],
       filterCategory     && ['Category', filterCategory],
       filterRank         && ['Rank', filterRank],
       filterArmSvc       && ['Arm/Service', filterArmSvc],
@@ -1095,7 +1095,7 @@ export default function AttendanceReport({ role } = {}) {
     const wsInfo = XLSX.utils.aoa_to_sheet([['CyberJoar PEHCHAAN — Attendance Report'], [], ...activeFilters])
     XLSX.utils.book_append_sheet(wb, wsInfo, 'Filters Applied')
 
-    // A Civilian-only report has no Rank/Arm-Service/Unit, and a Military-only
+    // A Worker-only report has no Grade/Department/Unit, and an Employee-only
     // report has no Group/Class/Trade — drop whichever would just be blank on
     // every row, mirroring the Register.jsx Type branching. Same NA / pending
     // convention as the Personnel Directory export: a field that doesn't
@@ -1914,8 +1914,8 @@ export default function AttendanceReport({ role } = {}) {
                       setFilterGroupHq(''); setFilterPersonnelClass(''); setFilterTrade(''); setFilterDesignationGroup(''); setFilterAppointment('')
                     }} style={filterSelectStyle(120)}>
                     <option value=''>All Types</option>
-                    <option value='military'>Military</option>
-                    <option value='civilian'>Civilian</option>
+                    <option value='military'>Employee</option>
+                    <option value='civilian'>Worker</option>
                   </select>
                 </div>
 
@@ -2013,7 +2013,7 @@ export default function AttendanceReport({ role } = {}) {
                   </>
                 )}
 
-                {/* Section — captured for both Military and Civilian in Register */}
+                {/* Section — captured for both tracks in Register */}
                 {uniqueSections.length > 0 && (
                   <div>
                     <label style={filterLabelStyle}>Section</label>
@@ -2108,7 +2108,7 @@ export default function AttendanceReport({ role } = {}) {
                   </span>
                 )}
                 {[
-                  filterPersonType && (filterPersonType === 'military' ? 'Military' : 'Civilian'),
+                  filterPersonType && (filterPersonType === 'military' ? 'Employee' : 'Worker'),
                   filterRank && `Rank: ${rankAbbr(filterRank)}`,
                   filterUnit && `Unit: ${filterUnit}`,
                   filterSection && `Section: ${filterSection}`,
@@ -2138,12 +2138,12 @@ export default function AttendanceReport({ role } = {}) {
               animation: 'fade-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both',
               willChange: 'opacity'
             }}>
-              <KpiCard icon="" label="Personnel"    value={report.employees}              accent="var(--text)" />
+              <KpiCard icon="" label="Workers"      value={report.employees}              accent="var(--text)" />
               <KpiCard icon="" label="Present"       value={s.total_present}               accent="#15803d"
                 sub={allRecords.length ? `${Math.round(s.total_present / allRecords.length * 100)}% of records` : ''} />
               <KpiCard icon="" label="Defaulters"    value={s.total_defaulters}            accent="#b45309" sub="Late / Short / Absent" />
               <KpiCard icon="" label="Absent"        value={s.total_absent}                accent="#b91c1c" />
-              <KpiCard icon="" label="Avg Working"   value={s.avg_working_hours ? `${s.avg_working_hours}h` : '—'} accent="#2e5f22" sub="(days with presence)" />
+              <KpiCard icon="" label="Avg Working"   value={s.avg_working_hours ? `${s.avg_working_hours}h` : '—'} accent="var(--accent-strong)" sub="(days with presence)" />
               <KpiCard icon="" label="Total Non-Work" value={fmtMins(totalNonWorking)}     accent="#dc2626" sub="all filtered rows" />
             </div>
 
@@ -2202,8 +2202,8 @@ export default function AttendanceReport({ role } = {}) {
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: '160px' }}>
                         {r.person_type && (
-                          <span style={{ fontSize: '0.58rem', fontWeight: 800, padding: '1px 4px', borderRadius: '3px', background: r.person_type === 'military' ? '#2e5f22' : '#374151', color: '#fff', textTransform: 'uppercase', flexShrink: 0 }}>
-                            {r.person_type === 'military' ? 'MIL' : 'CIV'}
+                          <span style={{ fontSize: '0.58rem', fontWeight: 800, padding: '1px 4px', borderRadius: '3px', background: r.person_type === 'military' ? 'var(--accent-strong)' : '#374151', color: '#fff', textTransform: 'uppercase', flexShrink: 0 }}>
+                            {r.person_type === 'military' ? 'EMP' : 'WRK'}
                           </span>
                         )}
                         <div>
@@ -2338,7 +2338,7 @@ export default function AttendanceReport({ role } = {}) {
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
                   <thead>
                     <tr style={{ background: 'linear-gradient(135deg, var(--surface-2) 0%, var(--surface-3) 100%)' }}>
-                      {['Date', 'Personnel', 'Entry', 'Exit', 'Working', 'Non-Work', 'Shift', 'Ses.', 'Fine (₹)', 'Status', 'Notes'].map((h, idx) => (
+                      {['Date', 'Workers', 'Entry', 'Exit', 'Working', 'Non-Work', 'Shift', 'Ses.', 'Fine (₹)', 'Status', 'Notes'].map((h, idx) => (
                         <th key={h} style={{
                           padding: '12px 14px',
                           textAlign: 'left',
@@ -2394,10 +2394,10 @@ export default function AttendanceReport({ role } = {}) {
                               <span style={{
                                 fontSize: '0.58rem', fontWeight: 800, padding: '2px 5px',
                                 borderRadius: '4px', flexShrink: 0, marginTop: '2px',
-                                background: r.person_type === 'military' ? '#2e5f22' : '#374151',
+                                background: r.person_type === 'military' ? 'var(--accent-strong)' : '#374151',
                                 color: '#fff', textTransform: 'uppercase', letterSpacing: '0.3px',
                               }}>
-                                {r.person_type === 'military' ? 'MIL' : 'CIV'}
+                                {r.person_type === 'military' ? 'EMP' : 'WRK'}
                               </span>
                             )}
                             <div>

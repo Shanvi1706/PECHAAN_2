@@ -92,7 +92,7 @@ export default function UserGuide() {
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
           <div style={{
             width: '36px', height: '36px', borderRadius: '10px',
-            background: 'linear-gradient(135deg, #3d7a2e, #7eb85a)',
+            background: 'linear-gradient(135deg, var(--accent-strong), var(--accent))',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             fontSize: '1.1rem', flexShrink: 0,
           }}>📖</div>

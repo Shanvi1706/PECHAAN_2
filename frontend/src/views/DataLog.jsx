@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import LoadingSplash from '../components/LoadingSplash.jsx'
+import SystemLogManager from '../components/SystemLogManager.jsx'
 import { CATEGORIES, ARMS_SERVICES, GROUPS, RANKS_BY_CATEGORY, TRADES, ALL_DESIGNATIONS, rankAbbr } from '../personnelData.js'
-import { CardRaised, SunkenTray, Button3D, BtnTxt, NeuInput, NeuSelect, Text3D } from '../components/Neumorph.jsx'
+import { CardRaised, SunkenTray, Button3D, BtnTxt, NeuInput, NeuSelect, Text3D, SegmentedControl } from '../components/Neumorph.jsx'
 
 const STATIC = ''  // relative/same-origin — see LiveFeed.jsx note
 
@@ -412,6 +413,7 @@ export default function DataLog({ role }) {
   const [cameras, setCameras] = useState([])
   const [loading, setLoading] = useState(false)
   const [detail,  setDetail]  = useState(null)
+  const [activeLogSection, setActiveLogSection] = useState('detections') // 'detections' | 'system'
 
   // Late Fee Calculator + Late Permission
   const [feeCalcPublic, setFeeCalcPublic] = useState(true)
@@ -597,28 +599,64 @@ export default function DataLog({ role }) {
         willChange: 'opacity'
       }}>
 
-        {/* ── Sticky filter bar ──────────────────────────────────────────── */}
+        {/* ── Top Header Navigation Bar ──────────────────────────────────── */}
         <div style={{
-          position: 'sticky',
-          top: '0px',
-          zIndex: 40,
-          background: 'var(--surface)',
-          backdropFilter: 'blur(12px)',
-          borderBottom: '1px solid var(--border)',
-          boxShadow: '0 6px 20px var(--neu-dark), 0 -1px 0 var(--neu-light)',
           padding: '16px 28px',
+          borderBottom: '1px solid var(--border)',
+          background: 'var(--surface-2)',
           display: 'flex',
-          gap: '12px',
+          justifyContent: 'space-between',
+          alignItems: 'center',
           flexWrap: 'wrap',
-          alignItems: 'flex-end',
-          animation: 'filter-bar-slide-down 0.4s cubic-bezier(0.16, 1, 0.3, 1) both',
-          willChange: 'transform, opacity, box-shadow'
+          gap: '12px'
         }}>
-          <Label text="From">
-            <input type="date" value={filters.dateFrom}
-              onChange={e => setFilters(f => ({ ...f, dateFrom: e.target.value }))}
-              style={inputStyle} />
-          </Label>
+          <div>
+            <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: 'var(--text)' }}>
+              Data &amp; System Logs
+            </h2>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: '2px' }}>
+              Worker detection events, audit history, and real-time application process logs.
+            </div>
+          </div>
+
+          <SegmentedControl
+            value={activeLogSection}
+            onChange={setActiveLogSection}
+            options={[
+              { value: 'detections', label: 'Face / Worker Detections' },
+              { value: 'system', label: 'System & PM2 Logs' }
+            ]}
+          />
+        </div>
+
+        {activeLogSection === 'system' ? (
+          <div style={{ padding: '20px 28px', flex: 1 }}>
+            <SystemLogManager />
+          </div>
+        ) : (
+          <>
+            {/* ── Sticky filter bar ──────────────────────────────────────────── */}
+            <div style={{
+              position: 'sticky',
+              top: '0px',
+              zIndex: 40,
+              background: 'var(--surface)',
+              backdropFilter: 'blur(12px)',
+              borderBottom: '1px solid var(--border)',
+              boxShadow: '0 6px 20px var(--neu-dark), 0 -1px 0 var(--neu-light)',
+              padding: '16px 28px',
+              display: 'flex',
+              gap: '12px',
+              flexWrap: 'wrap',
+              alignItems: 'flex-end',
+              animation: 'filter-bar-slide-down 0.4s cubic-bezier(0.16, 1, 0.3, 1) both',
+              willChange: 'transform, opacity, box-shadow'
+            }}>
+              <Label text="From">
+                <input type="date" value={filters.dateFrom}
+                  onChange={e => setFilters(f => ({ ...f, dateFrom: e.target.value }))}
+                  style={inputStyle} />
+              </Label>
           <Label text="To">
             <input type="date" value={filters.dateTo}
               onChange={e => setFilters(f => ({ ...f, dateTo: e.target.value }))}
@@ -655,8 +693,8 @@ export default function DataLog({ role }) {
               onChange={e => setFilters(f => ({ ...f, personType: e.target.value, category: '', armService: '', groupHq: '', rank: '', unit: '', trade: '', appointment: '' }))}
               style={inputStyle}>
               <option value=''>All types</option>
-              <option value='military'>Military</option>
-              <option value='civilian'>Civilian</option>
+              <option value='military'>Employee</option>
+              <option value='civilian'>Worker</option>
             </select>
           </Label>
           {filters.personType !== 'civilian' && (
@@ -764,10 +802,10 @@ export default function DataLog({ role }) {
             animation: 'table-fade-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both',
             willChange: 'opacity'
           }}>
-            <StatCard label="Detections Today"  value={stats?.total_today}          sub="total events"       accent="#3d7a2e" />
-            <StatCard label="Unique Persons"     value={stats?.unique_persons_today} sub="recognised today"   accent="#7eb85a" />
+            <StatCard label="Detections Today"  value={stats?.total_today}          sub="total events"       accent="var(--accent-strong)" />
+            <StatCard label="Unique Persons"     value={stats?.unique_persons_today} sub="recognised today"   accent="var(--accent)" />
             <StatCard label="Unknown Faces"      value={stats?.unknown_today}        sub="unrecognised today" accent="#ef4444" />
-            <StatCard label="Most Active Camera" value={stats?.most_active_camera ?? '—'} sub="highest traffic" accent="#d4aa50" />
+            <StatCard label="Most Active Camera" value={stats?.most_active_camera ?? '—'} sub="highest traffic" accent="var(--gold)" />
           </div>
 
           {/* ── Table ──────────────────────────────────────────────────── */}
@@ -998,6 +1036,8 @@ export default function DataLog({ role }) {
             )}
           </div>
         </div>
+        </>
+        )}
       </div>
 
       {detail && (
@@ -1061,7 +1101,7 @@ const inputStyle = {
 }
 
 const btnPrimary = {
-  background: 'linear-gradient(135deg, #3d7a2e 0%, #5a9a3e 100%)',
+  background: 'linear-gradient(135deg, var(--accent-strong) 0%, var(--accent-strong) 100%)',
   border: 'none',
   color: '#fff',
   padding: '8px 18px',

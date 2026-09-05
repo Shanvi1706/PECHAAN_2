@@ -1,0 +1,200 @@
+import csv
+import json
+from pathlib import Path
+from typing import Dict, List, Any
+import numpy as np
+
+from .config import VideoAnalysisConfig
+from .track import PersonTrack
+
+
+class ArtifactWriter:
+    """
+    Writes all analytical artifacts to disk in storage/analyses/<analysis_id>/
+    """
+
+    def __init__(self, analysis_dir: Path, config: VideoAnalysisConfig):
+        self.analysis_dir = analysis_dir
+        self.config = config
+        self.data_dir = analysis_dir / "data"
+        self.report_dir = analysis_dir / "report"
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.report_dir.mkdir(parents=True, exist_ok=True)
+
+        self.timeline_file = self.data_dir / "timeline.csv"
+        self._timeline_fp = None
+        self._csv_writer = None
+
+    def open_timeline(self):
+        """Initializes the CSV timeline file with headers."""
+        if not self.config.output.timeline_csv:
+            return
+        self._timeline_fp = open(self.timeline_file, "w", newline="", encoding="utf-8")
+        self._csv_writer = csv.writer(self._timeline_fp)
+        self._csv_writer.writerow([
+            "frame", "timestamp", "track_id",
+            "x1", "y1", "x2", "y2", "det_conf",
+            "posture", "posture_source", "state",
+            "speed", "limb_activity", "stability", "quiet_seconds"
+        ])
+
+    def write_timeline_row(
+        self,
+        frame_idx: int,
+        timestamp: float,
+        track: PersonTrack,
+        bbox: List[float],
+        det_conf: float,
+    ):
+        """Appends one timeline row for one person in one frame."""
+        if self._csv_writer is None:
+            return
+        x1, y1, x2, y2 = [round(c, 1) for c in bbox]
+        self._csv_writer.writerow([
+            frame_idx,
+            round(timestamp, 2),
+            track.track_id,
+            x1, y1, x2, y2,
+            round(det_conf, 2),
+            track.posture,
+            track.posture_source,
+            track.state,
+            round(track.speed_ema, 4),
+            round(track.limb_ema, 4),
+            round(track.stability, 4),
+            round(track.quiet_seconds, 1),
+        ])
+
+    def close_timeline(self):
+        if self._timeline_fp is not None:
+            try:
+                self._timeline_fp.flush()
+                self._timeline_fp.close()
+            except Exception:
+                pass
+            self._timeline_fp = None
+
+    def write_all(
+        self,
+        summary: Dict[str, Any],
+        tracks: List[Dict[str, Any]],
+        events: List[Dict[str, Any]],
+    ):
+        """Saves summary.json, tracks.json, events.json, and report.md."""
+        self.close_timeline()
+
+        # 1. summary.json
+        summary_path = self.data_dir / "summary.json"
+        with open(summary_path, "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2)
+
+        # 2. tracks.json
+        tracks_path = self.data_dir / "tracks.json"
+        with open(tracks_path, "w", encoding="utf-8") as f:
+            json.dump(tracks, f, indent=2)
+
+        # 3. events.json
+        events_path = self.data_dir / "events.json"
+        with open(events_path, "w", encoding="utf-8") as f:
+            json.dump(events, f, indent=2)
+
+        # 4. report/report.md
+        report_path = self.report_dir / "report.md"
+        report_md = self.generate_markdown_report(summary, events)
+        with open(report_path, "w", encoding="utf-8") as f:
+            f.write(report_md)
+
+    def generate_markdown_report(self, summary: Dict[str, Any], events: List[Dict[str, Any]]) -> str:
+        """Generates structured human-readable markdown report."""
+        filename = summary.get("source_filename", "video")
+        dur_s = summary.get("duration_seconds", 0.0)
+        dur_m, dur_sec = int(dur_s // 60), int(dur_s % 60)
+        num_persons = summary.get("unique_persons", 0)
+
+        agg = summary.get("aggregate", {})
+        active_s = agg.get("active_seconds", 0.0)
+        idle_s = agg.get("idle_seconds", 0.0)
+        rate = agg.get("activity_rate", 0.0)
+
+        act_m, act_sec = int(active_s // 60), int(active_s % 60)
+        idl_m, idl_sec = int(idle_s // 60), int(idle_s % 60)
+
+        persons = summary.get("persons", [])
+
+        # Find longest idle episode
+        longest_idle_person = "N/A"
+        longest_idle_val = 0.0
+        for p in persons:
+            if p.get("longest_idle_seconds", 0) > longest_idle_val:
+                longest_idle_val = p["longest_idle_seconds"]
+                longest_idle_person = f"Person #{p['track_id']}"
+
+        lim_m, lim_sec = int(longest_idle_val // 60), int(longest_idle_val % 60)
+
+        lines = [
+            f"# Video Analysis Report — {filename}",
+            f"**Analysed duration:** {dur_m}m {dur_sec:02d}s · **People detected:** {num_persons}",
+            "",
+            "## Overall Summary",
+            f"- **Combined active time:** {act_m}m {act_sec:02d}s ({int(rate * 100)}%)",
+            f"- **Combined idle time:** {idl_m}m {idl_sec:02d}s",
+            f"- **Longest single idle episode:** {lim_m}m {lim_sec:02d}s ({longest_idle_person})",
+            "",
+            "## Posture Breakdown",
+        ]
+
+        postures = summary.get("posture_seconds", {})
+        for post_name, post_sec in postures.items():
+            pm, ps = int(post_sec // 60), int(post_sec % 60)
+            lines.append(f"- **{post_name}:** {pm}m {ps:02d}s")
+
+        lines.extend([
+            "",
+            "## Per-Person Breakdown",
+        ])
+
+        for p in persons:
+            tid = p["track_id"]
+            dom_post = p.get("dominant_posture", "UNKNOWN")
+            vis_s = p.get("visible_seconds", 0.0)
+            vm, vs = int(vis_s // 60), int(vis_s % 60)
+
+            p_act_s = p.get("active_seconds", 0.0)
+            pam, pas = int(p_act_s // 60), int(p_act_s % 60)
+            p_rate = int(p.get("activity_rate", 0.0) * 100)
+
+            p_idl_s = p.get("idle_seconds", 0.0)
+            pim, pis = int(p_idl_s // 60), int(p_idl_s % 60)
+            episodes = p.get("idle_episodes", 0)
+            final_st = p.get("final_state", "UNKNOWN")
+
+            lines.append(f"### Person #{tid:02d} — mostly {dom_post}")
+            lines.append(
+                f"Visible {vm}m {vs:02d}s. Active {pam}m {pas:02d}s ({p_rate}%). "
+                f"Idle {pim}m {pis:02d}s across {episodes} episode(s). "
+                f"Final state: {final_st}."
+            )
+            lines.append("")
+
+        lines.extend([
+            "## Debounced Events",
+            "| # | Person | Type | Start | Duration | Posture |",
+            "|---|---|---|---|---|---|",
+        ])
+
+        if not events:
+            lines.append("| — | — | No idle or prolonged events detected | — | — | — |")
+        else:
+            for idx, ev in enumerate(events, 1):
+                eid = ev.get("event_id", f"EVT-{idx:04d}")
+                tid = ev.get("track_id", 0)
+                etype = ev.get("type", "")
+                st_s = ev.get("start_ts", 0.0)
+                stm, sts = int(st_s // 60), int(st_s % 60)
+                dur_ev = ev.get("duration_seconds", 0.0)
+                dm, ds = int(dur_ev // 60), int(dur_ev % 60)
+                dur_str = f"{dm}m {ds:02d}s" if dm > 0 else f"{ds}s"
+                post = ev.get("posture_during", "")
+                lines.append(f"| {eid} | #{tid:02d} | {etype} | {stm:02d}:{sts:02d} | {dur_str} | {post} |")
+
+        return "\n".join(lines)

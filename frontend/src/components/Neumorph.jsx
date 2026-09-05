@@ -143,21 +143,89 @@ export function Toast({ message, type = 'success', onDismiss, duration = 3500 })
   )
 }
 
-/* ── Neumorph Modal ─────────────────────────────────────────────────────── */
-export function NeuModal({ children, onClose, maxWidth = '480px' }) {
+/* ── macOS Traffic Lights Window Controls ───────────────────────────────── */
+export function TrafficLights({ onClose, onMinimize, onMaximize, className = '', style = {} }) {
+  return (
+    <div className={`traffic-lights ${className}`} style={style}>
+      <button
+        type="button"
+        className="tl-dot tl-close"
+        onClick={onClose}
+        title="Close"
+        aria-label="Close"
+      />
+      <button
+        type="button"
+        className="tl-dot tl-min"
+        onClick={onMinimize}
+        title="Minimize"
+        aria-label="Minimize"
+      />
+      <button
+        type="button"
+        className="tl-dot tl-max"
+        onClick={onMaximize}
+        title="Zoom / Expand"
+        aria-label="Zoom"
+      />
+    </div>
+  )
+}
+
+/* ── macOS Segmented Control ────────────────────────────────────────────── */
+export function SegmentedControl({ options = [], value, onChange, className = '', style = {} }) {
+  return (
+    <div className={`mac-segmented ${className}`} style={style}>
+      {options.map((opt) => {
+        const optVal = typeof opt === 'object' ? opt.value : opt
+        const optLabel = typeof opt === 'object' ? opt.label : opt
+        const isSelected = value === optVal
+        return (
+          <button
+            key={optVal}
+            type="button"
+            className={`mac-segment-btn ${isSelected ? 'active' : ''}`}
+            onClick={() => onChange(optVal)}
+          >
+            {optLabel}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/* ── Neumorph / Liquid Glass Modal ─────────────────────────────────────── */
+export function NeuModal({ children, title, onClose, maxWidth = '480px' }) {
   return createPortal(
     <div onClick={e => e.target === e.currentTarget && onClose?.()} style={{
       position: 'fixed', inset: 0, zIndex: 1000,
-      background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)',
+      background: 'var(--overlay)', backdropFilter: 'blur(12px) saturate(140%)',
+      WebkitBackdropFilter: 'blur(12px) saturate(140%)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px',
-      animation: 'fadeIn 0.2s ease',
+      animation: 'fadeIn 0.22s ease',
     }}>
-      <div className="recording-card" style={{
+      <div className="glass-panel" style={{
         width: '100%', maxWidth, maxHeight: '90vh', overflow: 'auto',
-        padding: '24px',
+        padding: '20px 24px',
         borderTop: '2px solid var(--accent)',
-        animation: 'scaleIn 0.25s cubic-bezier(0.16,1,0.3,1)',
+        animation: 'scaleIn 0.26s cubic-bezier(0.16,1,0.3,1)',
+        position: 'relative',
       }}>
+        {onClose && (
+          <div style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            marginBottom: title ? '14px' : '8px',
+          }}>
+            <TrafficLights onClose={onClose} />
+            {title && (
+              <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+                {title}
+              </span>
+            )}
+            <div style={{ width: 40 }} />
+          </div>
+        )}
         {children}
       </div>
     </div>,

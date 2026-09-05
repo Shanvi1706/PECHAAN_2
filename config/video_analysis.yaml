@@ -1,0 +1,54 @@
+model:
+  pose_weights: "models/yolov8m-pose.pt"
+  pose_weights_fallback: "models/yolov8n-pose.pt"
+  device: "auto"            # auto | cpu | cuda:0 | mps
+  imgsz: 960
+  imgsz_cpu: 640
+  conf: 0.30
+  iou: 0.50
+  max_det: 50
+  tracker: "bytetrack.yaml"
+
+pose:
+  keypoint_confidence: 0.35
+  min_valid_keypoints: 4
+
+sampling:
+  analysis_fps: 10          # inference rate; output video stays at source fps
+  window_seconds: 3.0       # rolling feature window
+  ema_alpha: 0.30
+
+movement:
+  stationary_speed: 0.08    # body-heights / second  (below this = body not moving)
+  walk_speed: 0.25          # body-heights / second  (above this = walking)
+  low_activity_limb: 0.12   # torso-lengths / second (below this = hands not working)
+
+posture:
+  torso_upright_max_deg: 30
+  torso_bending_max_deg: 65
+  lying_aspect_ratio: 1.20
+  sitting_knee_angle_max_deg: 120
+  standing_knee_angle_min_deg: 150
+  vote_window: 7
+  min_dwell_seconds: 0.8
+
+state_machine:
+  active_min_seconds: 0.7
+  low_movement_seconds: 10.0
+  idle_seconds: 30.0
+  prolonged_idle_seconds: 90.0
+  track_timeout_seconds: 2.0
+
+events:
+  min_event_seconds: 5.0          # discard shorter episodes
+  merge_gap_seconds: 3.0          # merge two idle episodes separated by a blip
+  snapshot_on: ["IDLE", "PROLONGED_IDLE", "LYING"]
+
+output:
+  root: "storage/analyses"
+  write_annotated_video: true
+  annotated_codec: "avc1"        # avc1 / mp4v
+  save_snapshots: true
+  timeline_csv: true
+  max_concurrent_jobs: 1
+  max_upload_bytes: 2147483648   # 2 GB

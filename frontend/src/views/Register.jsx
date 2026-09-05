@@ -35,13 +35,13 @@ export default function Register({ onPersonCreated }) {
 }
 
 function Connector({ on }) {
-  return <div style={{ flex: 1, height: '3px', maxWidth: '80px', background: on ? 'linear-gradient(90deg, #3d7a2e, #7eb85a)' : 'var(--border)', transition: 'background 0.4s', borderRadius: '2px' }} />
+  return <div style={{ flex: 1, height: '3px', maxWidth: '80px', background: on ? 'linear-gradient(90deg, var(--accent-strong), var(--accent))' : 'var(--border)', transition: 'background 0.4s', borderRadius: '2px' }} />
 }
 
 function StepDot({ n, active, label }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-      <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: active ? 'linear-gradient(135deg, #3d7a2e, #7eb85a)' : 'var(--surface-3)', border: `2px solid ${active ? 'var(--accent)' : 'var(--border)'}`, color: active ? '#fff' : 'var(--text-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.9rem', boxShadow: active ? '0 0 0 6px rgba(61,122,46,0.15)' : 'none' }}>{n}</div>
+      <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: active ? 'linear-gradient(135deg, var(--accent-strong), var(--accent))' : 'var(--surface-3)', border: `2px solid ${active ? 'var(--accent)' : 'var(--border)'}`, color: active ? '#fff' : 'var(--text-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.9rem', boxShadow: active ? '0 0 0 6px rgba(61,122,46,0.15)' : 'none' }}>{n}</div>
       <span style={{ fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.08em', color: active ? 'var(--accent)' : 'var(--text-subtle)', textTransform: 'uppercase' }}>{label}</span>
     </div>
   )
@@ -163,7 +163,7 @@ function Step1({ personData, onSaved, onBack }) {
     <div style={{ display: 'flex', gap: '28px', alignItems: 'flex-start', animation: 'slide-in-up 0.5s ease-out' }}>
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '20px' }}>
         <div>
-          <h2 style={{ fontSize: '1.3rem', fontWeight: 700, marginBottom: '6px' }}>Face Registration — <span style={{ background: 'linear-gradient(135deg,#3d7a2e,#7eb85a)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text' }}>{personData?.name}</span></h2>
+          <h2 style={{ fontSize: '1.3rem', fontWeight: 700, marginBottom: '6px' }}>Face Registration — <span style={{ background: 'linear-gradient(135deg,var(--accent-strong),var(--accent))', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text' }}>{personData?.name}</span></h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Add photos, webcam captures, or skip — face can be added later.</p>
         </div>
 
@@ -205,7 +205,7 @@ function Step1({ personData, onSaved, onBack }) {
         </div>
 
         <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px', marginTop: '16px' }}>
-          <p style={{ color: '#3d7a2e', fontSize: '0.72rem', fontWeight: 800, margin: '0 0 5px', textTransform: 'uppercase' }}>Photo optional</p>
+          <p style={{ color: 'var(--accent-strong)', fontSize: '0.72rem', fontWeight: 800, margin: '0 0 5px', textTransform: 'uppercase' }}>Photo optional</p>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.73rem', lineHeight: 1.5, margin: 0 }}>Save now and capture the face later from the directory or live at the gate.</p>
         </div>
       </div>
@@ -220,7 +220,7 @@ function SuccessState({ person, acceptedCount, onRegisterAnother, onViewPersons 
       <svg viewBox="0 0 52 52" style={{ width: '92px', height: '92px' }}>
         <circle cx="26" cy="26" r="24" fill="none" stroke="url(#sg)" strokeWidth="2.5" style={{ strokeDasharray: 160 }} />
         <polyline points="14,27 22,35 38,19" fill="none" stroke="url(#sg)" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
-        <defs><linearGradient id="sg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stopColor="#3d7a2e" /><stop offset="100%" stopColor="#7eb85a" /></linearGradient></defs>
+        <defs><linearGradient id="sg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stopColor="var(--accent-strong)" /><stop offset="100%" stopColor="var(--accent)" /></linearGradient></defs>
       </svg>
       <div>
         <h2 style={{ fontSize: '1.7rem', fontWeight: 700, marginBottom: '8px' }}>Person Registered</h2>
@@ -245,7 +245,7 @@ function Field({ label, children }) {
 function ErrorBox({ msg }) { return <div style={{ padding: '10px 14px', background: '#fee2e2', border: '1.5px solid #fca5a5', borderRadius: '8px', color: '#dc2626', fontSize: '0.82rem', fontWeight: 600 }}>{msg}</div> }
 
 const inputStyle = { width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1.5px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: '0.88rem', fontWeight: 600, fontFamily: 'inherit', outline: 'none', transition: 'border-color 0.2s, box-shadow 0.2s' }
-const btnPrimary = { background: 'linear-gradient(135deg, #3d7a2e, #7eb85a)', color: '#fff', border: 'none' }
+const btnPrimary = { background: 'linear-gradient(135deg, var(--accent-strong), var(--accent))', color: '#fff', border: 'none' }
 const btnGhost = { background: 'var(--surface-2)', color: 'var(--text-muted)', border: '1px solid var(--border)' }
 
 const REGISTER_CSS = `

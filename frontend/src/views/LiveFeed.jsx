@@ -277,7 +277,7 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
   const [name,       setName]       = useState('')
   const [personType, setPersonType] = useState('military')
   const [number,     setNumber]     = useState('')
-  const [detail,     setDetail]     = useState('')   // VIP notes / Suspect reason (optional)
+  const [detail,     setDetail]     = useState('')   // Visit notes / Restriction reason (optional)
   const [busy,       setBusy]       = useState(false)
   const [error,      setError]      = useState('')
   const [done,       setDone]       = useState(null)
@@ -328,17 +328,17 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
     fontFamily: 'inherit', outline: 'none', transition: 'border-color 0.2s ease',
   }
   const TYPE_OPTS = [
-    { id: 'military', label: 'Military', color: '#16a34a', icon: '🎖️' },
-    { id: 'civilian', label: 'Civilian', color: '#7eb85a', icon: '👔' },
-    { id: 'vip',      label: 'VIP',      color: '#9333ea', icon: '👑' },
-    { id: 'suspect',  label: 'Suspect',  color: '#dc2626', icon: '⚠️' },
+    { id: 'military', label: 'Employee',   color: '#0ea5e9' },
+    { id: 'civilian', label: 'Worker',     color: '#22c55e' },
+    { id: 'vip',      label: 'Visitor',    color: '#a855f7' },
+    { id: 'suspect',  label: 'Restricted', color: '#ef4444' },
   ]
   const numberLabel = {
-    military: 'Regimental Number', civilian: 'Personal Number',
-    vip: 'VIP Reference Number', suspect: 'Suspect / Case Number',
+    military: 'Employee ID No.', civilian: 'Worker ID No.',
+    vip: 'Visitor Pass No.', suspect: 'Restricted Ref. No.',
   }[personType]
-  const detailLabel = personType === 'vip' ? 'VIP notes (optional)'
-    : personType === 'suspect' ? 'Reason (optional)' : null
+  const detailLabel = personType === 'vip' ? 'Visit notes (optional)'
+    : personType === 'suspect' ? 'Reason for restriction (optional)' : null
 
   return (
     <div onClick={e => e.target === e.currentTarget && onClose()} style={{
@@ -456,8 +456,8 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
                   value={number}
                   onChange={e => setNumber(e.target.value)}
                   onKeyDown={e => e.key === 'Enter' && submit()}
-                  placeholder={personType === 'civilian' ? 'e.g. C-204517' : personType === 'vip' ? 'e.g. VIP-2026-014'
-                    : personType === 'suspect' ? 'e.g. SUS-2026-009' : 'e.g. 14827634L'}
+                  placeholder={personType === 'civilian' ? 'e.g. W-204517' : personType === 'vip' ? 'e.g. VIS-2026-014'
+                    : personType === 'suspect' ? 'e.g. RST-2026-009' : 'e.g. EMP-14827'}
                   style={INPUT_STYLE}
                   onFocus={e => { e.target.style.borderColor = 'var(--accent)'; e.target.style.boxShadow = '0 0 0 3px var(--accent-ring)' }}
                   onBlur={e => { e.target.style.borderColor = 'var(--border)'; e.target.style.boxShadow = 'none' }}
@@ -477,7 +477,7 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
                     value={detail}
                     onChange={e => setDetail(e.target.value)}
                     onKeyDown={e => e.key === 'Enter' && submit()}
-                    placeholder={personType === 'vip' ? 'e.g. requires escort' : 'Why this person is flagged'}
+                    placeholder={personType === 'vip' ? 'e.g. escorted visit, gate 2' : 'Why this person is restricted'}
                     style={INPUT_STYLE}
                   />
                 </div>
@@ -501,7 +501,7 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
                   letterSpacing: '0.4px', textTransform: 'uppercase',
                   background: busy
                     ? 'var(--border)'
-                    : 'linear-gradient(135deg, #3d7a2e 0%, #5a9a3e 100%)',
+                    : 'linear-gradient(135deg, var(--accent-strong) 0%, var(--accent-strong) 100%)',
                   color: busy ? 'var(--text-subtle)' : '#fff',
                   border: 'none',
                   boxShadow: busy ? 'none' : '0 4px 12px rgba(61,122,46,0.3)',
@@ -1046,9 +1046,9 @@ export default function LiveFeed({ role = 'public' }) {
         }
 
         .snap-btn:hover:not(:disabled) {
-          background: linear-gradient(135deg, #3d7a2e 0%, #5a9a3e 100%) !important;
+          background: linear-gradient(135deg, var(--accent-strong) 0%, var(--accent-strong) 100%) !important;
           color: #fff !important;
-          border-color: #3d7a2e !important;
+          border-color: var(--accent-strong) !important;
           box-shadow: 0 4px 12px rgba(61, 122, 46, 0.3) !important;
           transform: translateY(-2px) !important;
         }
@@ -1136,7 +1136,7 @@ export default function LiveFeed({ role = 'public' }) {
             <CardRaised style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, padding: '10px 14px' }}>
               <div style={{
                 width: '32px', height: '32px', borderRadius: '8px',
-                background: 'linear-gradient(135deg, #3d7a2e 0%, #7eb85a 100%)',
+                background: 'linear-gradient(135deg, var(--accent-strong) 0%, var(--accent) 100%)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 flexShrink: 0,
               }}>
@@ -1210,9 +1210,9 @@ export default function LiveFeed({ role = 'public' }) {
                     <Button3D key={c.id} onClick={() => handleCamSwitch(c.id)}
                       style={{
                         padding: '6px 13px', fontSize: '0.79rem', borderRadius: '7px',
-                        background: isSelected ? 'linear-gradient(135deg, #3d7a2e, #5a9a3e)' : undefined,
+                        background: isSelected ? 'linear-gradient(135deg, var(--accent-strong), var(--accent-strong))' : undefined,
                         color: isSelected ? '#fff' : undefined,
-                        border: isSelected ? '1px solid #3d7a2e' : undefined,
+                        border: isSelected ? '1px solid var(--accent-strong)' : undefined,
                         animation: `camera-switch-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) ${idx * 0.04}s both`,
                       }}>
                       <span style={{
@@ -1618,7 +1618,7 @@ export default function LiveFeed({ role = 'public' }) {
                     animation: 'live-pulse 0.8s ease-in-out infinite',
                     willChange: 'opacity'
                   }} />
-                  {alerts.some(a => a.person_type === 'scammer') ? 'SCAMMER' : 'SUSPECT'}
+                  {alerts.some(a => a.person_type === 'scammer') ? 'FLAGGED PERSON' : 'RESTRICTED'}
                 </div>
                 {alerts.map((f, i) => (
                   <div key={i} style={{
@@ -1909,7 +1909,7 @@ export default function LiveFeed({ role = 'public' }) {
                             textTransform: 'uppercase',
                             letterSpacing: '0.3px'
                           }}>
-                            {isScammer ? '' : ''} {d.person_type}
+                            {isScammer ? 'FLAGGED' : 'RESTRICTED'}
                           </span>
                         )}
                       </div>

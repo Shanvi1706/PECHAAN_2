@@ -11,7 +11,7 @@ from collections import deque, Counter
 from dataclasses import dataclass, field
 from typing import Optional, Dict, List, Tuple
 
-from ..config import IDLE_GRACE_SECONDS, logger
+from ..config import IDLE_GRACE_SECONDS, MINOR_MOVEMENT_THRESHOLD, LONG_IDLE_THRESHOLD_SECONDS, logger
 
 
 # COCO-17 keypoint indices
@@ -42,8 +42,12 @@ def torso_len(kp: np.ndarray) -> float:
 def angle(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> float:
     """Angle at point b (in degrees). a-b-c are 2D points."""
     ba, bc = a - b, c - b
-    cos = np.dot(ba, bc) / (np.linalg.norm(ba) * np.linalg.norm(bc) + 1e-6)
-    return np.degrees(np.arccos(np.clip(cos, -1, 1)))
+    norm_ba = np.linalg.norm(ba)
+    norm_bc = np.linalg.norm(bc)
+    if norm_ba < 1e-5 or norm_bc < 1e-5:
+        return 180.0
+    cos = np.dot(ba, bc) / (norm_ba * norm_bc + 1e-6)
+    return float(np.degrees(np.arccos(np.clip(cos, -1.0, 1.0))))
 
 
 @dataclass
@@ -68,6 +72,8 @@ class Track:
             return None
         
         kps = [k for k, _, _ in kps_valid]
+        scs = [s for _, s, _ in kps_valid]
+        vals = [v for _, _, v in kps_valid]
         T = torso_len(kps[-1])
         
         # 1. Motion energy: mean per-joint velocity normalised by torso
@@ -80,112 +86,233 @@ class Track:
         
         # 3. Elbow angle (last frame) - min of both arms
         k = kps[-1]
+        s = scs[-1]
+        v = vals[-1]
         elbow = min(angle(k[L_SH], k[L_EL], k[L_WR]), angle(k[R_SH], k[R_EL], k[R_WR]))
         
-        # 4. Knee angle (last frame) - min of both legs
-        knee = min(angle(k[L_HIP], k[L_KN], k[L_AN]), angle(k[R_HIP], k[R_KN], k[R_AN]))
+        # 4. Knee angles (last frame)
+        knee_l = angle(k[L_HIP], k[L_KN], k[L_AN]) if (v[L_HIP] and v[L_KN] and v[L_AN]) else None
+        knee_r = angle(k[R_HIP], k[R_KN], k[R_AN]) if (v[R_HIP] and v[R_KN] and v[R_AN]) else None
+        if knee_l is not None and knee_r is not None:
+            knee = min(knee_l, knee_r)
+        elif knee_l is not None:
+            knee = knee_l
+        elif knee_r is not None:
+            knee = knee_r
+        else:
+            knee = 180.0
+            
+        # 5. Hip angles (torso to thigh flexion)
+        hip_l = angle(k[L_SH], k[L_HIP], k[L_KN]) if (v[L_SH] and v[L_HIP] and v[L_KN]) else None
+        hip_r = angle(k[R_SH], k[R_HIP], k[R_KN]) if (v[R_SH] and v[R_HIP] and v[R_KN]) else None
+        if hip_l is not None and hip_r is not None:
+            hip_flex = min(hip_l, hip_r)
+        elif hip_l is not None:
+            hip_flex = hip_l
+        elif hip_r is not None:
+            hip_flex = hip_r
+        else:
+            hip_flex = 180.0
         
-        # 5. Torso lean from vertical
+        # 6. Torso lean from vertical
         sh = (k[L_SH] + k[R_SH]) / 2
         hip = (k[L_HIP] + k[R_HIP]) / 2
         lean = angle(sh + np.array([0, -1.0]), hip, sh)
         
-        # 6. Vertical hip displacement (lifting, bending)
+        # 7. Vertical hip displacement (lifting, bending)
         hip_y = np.array([(k2[L_HIP][1] + k2[R_HIP][1]) / 2 for k2 in kps])
         hip_disp = float(hip_y.max() - hip_y.min()) / T
         
-        # 7. Centroid displacement (walking, patrolling)
+        # 8. Centroid displacement (walking, patrolling)
         cen = np.array([k2[[L_HIP, R_HIP, L_SH, R_SH]].mean(0) for k2 in kps])
         centroid_disp = float(np.linalg.norm(cen[-1] - cen[0])) / T
         
+        # 9. Lower body keypoint visibility & confidence check
+        leg_pts = [L_HIP, R_HIP, L_KN, R_KN, L_AN, R_AN]
+        leg_conf = float(np.mean([np.mean(s_i[leg_pts]) for s_i in scs]))
+        leg_valid_ratio = float(np.mean([np.mean(v_i[leg_pts]) for v_i in vals]))
+        
         return dict(
             motion=motion, wrist_osc=wrist_osc, elbow=elbow,
-            knee=knee, lean=lean, hip_disp=hip_disp, centroid=centroid_disp
+            knee=knee, hip_flex=hip_flex, lean=lean,
+            hip_disp=hip_disp, centroid=centroid_disp,
+            leg_conf=leg_conf, leg_valid_ratio=leg_valid_ratio
         )
     
-    def classify(self) -> str:
-        """Rule-based activity classification per role."""
+    def classify_posture(self) -> str:
+        """Classify posture: standing | sitting | unclear."""
+        f = self.features()
+        if f is None:
+            return "unclear"
+        
+        # If lower body keypoints are largely occluded or low confidence, return unclear
+        if f["leg_valid_ratio"] < 0.40 or f["leg_conf"] < 0.25:
+            return "unclear"
+        
+        knee = f["knee"]
+        hip_flex = f["hip_flex"]
+        lean = f["lean"]
+        
+        # Sitting: knee bent (~<110-115°) and hip flexed
+        if knee < 115.0 or (hip_flex < 125.0 and knee < 130.0):
+            return "sitting"
+        
+        # Standing: straight knee (>=135°), upright torso (lean < 35°), open hip
+        if knee >= 135.0 and lean < 35.0 and hip_flex >= 130.0:
+            return "standing"
+        
+        # Intermediate / edge cases
+        if knee >= 128.0 and lean < 30.0:
+            return "standing"
+        elif knee < 120.0:
+            return "sitting"
+            
+        return "unclear"
+    
+    def classify(self, posture: Optional[str] = None) -> str:
+        """Rule-based activity classification per role with minor-movement filtering."""
         f = self.features()
         if f is None:
             return "unknown"
         
+        if posture is None:
+            posture = self.classify_posture()
+            
         role = self.role
+        motion = f["motion"]
+        thresh = MINOR_MOVEMENT_THRESHOLD  # default 0.035
         
+        # ── Role-specific activity rules ──────────────────────────────────────
         if role == "carpenter":
-            if f["wrist_osc"] > 0.08 and f["motion"] > 0.05:
-                return "working"   # hammer / saw
-            if f["lean"] > 25 and f["motion"] > 0.03:
-                return "working"   # measuring / fitting
-            if f["motion"] < 0.015:
+            # Hammering / sawing produces distinct wrist oscillation and motion
+            if f["wrist_osc"] > 0.08 and motion > 0.04:
+                return "working"
+            # Planing / fitting involves torso lean with sustained motion
+            if f["lean"] > 25 and motion > 0.035:
+                return "working"
+            # Minor fidgeting / standing/sitting idle
+            if motion < thresh:
                 return "idle"
-            return "working"
+            return "working" if motion > 0.055 else "idle"
         
         if role == "welder":
-            if f["knee"] < 140 and f["motion"] < 0.03 and f["lean"] > 15:
-                return "working"   # steady crouch, torch
-            if f["motion"] < 0.012:
+            # Steady welding crouch: bent knee or lean with subtle torch movement
+            if (f["knee"] < 140 or f["lean"] > 15) and 0.015 <= motion <= 0.065:
+                return "working"
+            # Minor fidgeting / not in welding pose
+            if motion < thresh:
                 return "idle"
-            return "working"
+            return "idle"
         
         if role == "security":
-            if f["centroid"] > 0.6:
-                return "working"   # patrolling
-            if f["lean"] < 15 and f["motion"] < 0.02:
-                return "working"   # standing watch (alert)
-            if f["motion"] < 0.01:
-                return "idle"      # slouched / phone
+            # Active patrolling / walking across frame
+            if f["centroid"] > 0.45:
+                return "working"
+            # Alert standing guard (upright, standing posture, very low motion)
+            if posture == "standing" and f["lean"] < 15 and motion < 0.025:
+                return "working"
+            # Sitting, slouched, or looking at phone while stationary = idle
+            if posture == "sitting" or f["lean"] >= 20 or motion < thresh:
+                return "idle"
             return "idle"
         
         if role == "laborer":
-            if f["hip_disp"] > 0.15 or f["lean"] > 30:
-                return "working"   # lifting / bending
-            if f["centroid"] > 0.5:
-                return "working"   # carrying
-            if f["motion"] < 0.015:
+            # Lifting / bending (hip vertical displacement)
+            if f["hip_disp"] > 0.15:
+                return "working"
+            # Carrying / moving
+            if f["centroid"] > 0.40:
+                return "working"
+            # Sustained active work (e.g. sweeping, shoveling)
+            if f["lean"] > 30 and motion > 0.035:
+                return "working"
+            # Minor fidgeting / standing/sitting around
+            if motion < thresh:
                 return "idle"
-            return "working"
+            return "working" if motion > 0.055 else "idle"
         
-        return "unknown"
+        # Generic role fallback: requires sustained motion or centroid shift
+        if f["centroid"] > 0.45 or f["hip_disp"] > 0.15 or motion > 0.055:
+            return "working"
+        return "idle"
 
 
 class ActivityFSM:
-    """State machine with N-of-M voting, minimum dwell, and idle grace period."""
+    """State machine with N-of-M voting, minimum dwell, idle grace period, posture tracking, and long-idle derivation."""
     
-    def __init__(self, n: int = 6, m: int = 10, min_dwell: float = 3.0, idle_grace: float = IDLE_GRACE_SECONDS):
+    def __init__(self, n: int = 6, m: int = 10, min_dwell: float = 3.0,
+                 idle_grace: float = IDLE_GRACE_SECONDS,
+                 long_idle_thresh: float = LONG_IDLE_THRESHOLD_SECONDS):
         self.window = deque(maxlen=m)
+        self.posture_window = deque(maxlen=m)
         self.n = n
         self.m = m
         self.min_dwell = min_dwell
         self.idle_grace = idle_grace
+        self.long_idle_thresh = long_idle_thresh
         self.state = "unknown"
+        self.posture = "unclear"
         self.since = time.time()
-        self.idle_start = None
+        self.idle_start: Optional[float] = None
+        self.long_idle: bool = False
     
-    def update(self, raw: str) -> str:
-        """Feed raw classification, return smoothed state."""
-        self.window.append(raw)
+    def update(self, raw_activity: str, raw_posture: str = "unclear") -> Tuple[str, str, bool, int]:
+        """Feed raw classification & posture, return (smoothed_state, posture, is_long_idle, idle_seconds)."""
+        self.window.append(raw_activity)
+        self.posture_window.append(raw_posture)
+        
         cand, cnt = Counter(self.window).most_common(1)[0]
+        # Smooth posture over window (most frequent valid posture)
+        posture_counts = Counter(self.posture_window)
+        # Prefer specific posture over unclear if count >= 3
+        if posture_counts.get("sitting", 0) >= 3 and posture_counts.get("sitting", 0) >= posture_counts.get("standing", 0):
+            self.posture = "sitting"
+        elif posture_counts.get("standing", 0) >= 3:
+            self.posture = "standing"
+        else:
+            self.posture = posture_counts.most_common(1)[0][0]
+            
         now = time.time()
         
         if cand != self.state and cnt >= self.n and (now - self.since) >= self.min_dwell:
             if cand == "idle":
                 self.idle_start = self.idle_start or now
                 if now - self.idle_start < self.idle_grace:
-                    return self.state  # within grace — keep prior state
+                    # Within grace — keep prior state
+                    pass
+                else:
+                    self.state, self.since = cand, now
             else:
                 self.idle_start = None
-            self.state, self.since = cand, now
+                self.long_idle = False
+                self.state, self.since = cand, now
         
         if cand != "idle":
             self.idle_start = None
-        return self.state
+            self.long_idle = False
+            
+        # Compute idle duration and long_idle flag
+        idle_seconds = 0
+        if self.state == "idle":
+            effective_start = self.idle_start or self.since
+            duration = max(0.0, now - effective_start)
+            idle_seconds = int(duration)
+            if duration >= self.long_idle_thresh:
+                self.long_idle = True
+        else:
+            self.long_idle = False
+            
+        return self.state, self.posture, self.long_idle, idle_seconds
     
     def force_state(self, state: str):
         """Force state (e.g., on role change)."""
         self.state = state
+        self.posture = "unclear"
         self.since = time.time()
         self.idle_start = None
+        self.long_idle = False
         self.window.clear()
+        self.posture_window.clear()
 
 
 def match_face_to_skeleton(face_boxes: List[List[float]], skeletons: List[Tuple]) -> Dict[int, int]:
@@ -287,17 +414,21 @@ class ActivityManager:
                     track.person_id = pid
                     track.role = self.get_person_role(pid)
             
-            # Classify and smooth
-            raw = track.classify()
-            smoothed = track.fsm.update(raw)
+            # Classify posture and activity, then smooth via FSM
+            raw_posture = track.classify_posture()
+            raw = track.classify(posture=raw_posture)
+            smoothed_state, smoothed_posture, is_long_idle, idle_sec = track.fsm.update(raw, raw_posture)
             
             results.append({
                 "track_id": best_tid,
                 "person_id": track.person_id,
                 "role": track.role,
                 "raw": raw,
-                "state": smoothed,
-                "confidence": 0.8 if raw != "unknown" else 0.3,  # placeholder
+                "state": smoothed_state,
+                "posture": smoothed_posture,
+                "long_idle": is_long_idle,
+                "idle_seconds": idle_sec,
+                "confidence": 0.85 if raw != "unknown" else 0.3,
                 "bbox": bbox,
                 "keypoints": kpts,
                 "scores": sc,

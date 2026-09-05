@@ -14,14 +14,14 @@ export const GUIDE_SECTIONS = [
 THE CORE FLOW, END TO END
 1. REGISTER a person once (Register page) — enter their details and capture a few face photos. This creates their PEHCHAAN ID and stores a face embedding (a mathematical fingerprint of their face).
 2. DETECT — every camera you add (Camera Controls page) continuously watches for faces. When a registered face is seen, it is matched against stored embeddings and logged automatically. There is no manual check-in/check-out button anywhere — the cameras are the only input.
-3. Detections become ATTENDANCE — the Attendance Report page groups each person's detections for the day into sessions and works out PRESENT / LATE ARRIVAL / LATE (After 10 AM) / ABSENT / SHORT ATTENDANCE, plus any civilian fine, fully automatically (see the Attendance Report section for the exact rules and a worked example).
+3. Detections become ATTENDANCE — the Attendance Report page groups each person's detections for the day into sessions and works out PRESENT / LATE ARRIVAL / LATE (After 10 AM) / ABSENT / SHORT ATTENDANCE, plus any worker late deduction, fully automatically (see the Attendance Report section for the exact rules and a worked example).
 4. Detections also drive PREMISES — the Premises page shows who is inside the building right now, using the same camera Entry/Exit tagging (see the Premises and Camera Controls sections).
 5. Everything is exportable — Data Log, Personnel Directory, and Attendance Report can each be downloaded as CSV / Excel / PDF at any time, and old data is auto-archived by Data Retention so the database never grows without limit.
 
 PAGES AT A GLANCE
 • Live Feed — watch cameras in real time; register unknown faces on the spot.
 • Data Log — full detection history, with filters and export.
-• Register — add a new person (Military or Civilian).
+• Register — add a new person (Employee or Worker).
 • Personnel Directory — manage everyone already registered (edit, transfer, archive, add more photos).
 • Archived Personnel — retired / transferred-out people; record kept, hidden from active reports.
 • Attendance Report — daily status and fines, per person, per day.
@@ -52,7 +52,7 @@ The system works 100% offline — no internet connection is needed once installe
 पेज एक नज़र में
 • Live Feed — कैमरे रीयल-टाइम में देखें; अज्ञात चेहरों को वहीं पंजीकृत करें।
 • Data Log — पूरा डिटेक्शन इतिहास, फ़िल्टर और निर्यात के साथ।
-• Register — नया व्यक्ति जोड़ें (Military या Civilian)।
+• Register — नया व्यक्ति जोड़ें (Employee या Worker)।
 • Personnel Directory — पंजीकृत सभी व्यक्तियों को प्रबंधित करें (edit, transfer, archive, फ़ोटो जोड़ें)।
 • Archived Personnel — सेवानिवृत्त/स्थानांतरित व्यक्ति; रिकॉर्ड रहता है, सक्रिय रिपोर्ट से छुपा रहता है।
 • Attendance Report — हर व्यक्ति की रोज़ की स्थिति और फाइन।
@@ -98,7 +98,7 @@ How to use:
 1. Open the Live Feed page — the camera starts automatically.
 2. Registered persons are identified with their name and similarity score.
 3. Click any face card to open a detailed snapshot (photo + confidence + camera info).
-4. For an unknown person, click "+ Register". Choose Military or Civilian and enter the person's number (Regimental / Personal No.):
+4. For an unknown person, click "+ Register". Choose Employee or Worker and enter the person's ID number:
    • If that number is already registered (details entered but no photo yet), the captured face is LINKED to that record — completing it.
    • If the number is new, a record is created with the face, and you fill in the remaining details later from the Personnel directory.`,
       hi: `लाइव फीड पेज सभी सक्रिय कैमरों से रीयल-टाइम वीडियो दिखाता है। पहचाने गए चेहरों को रंगीन बॉक्स के साथ दिखाया जाता है:
@@ -121,7 +121,7 @@ How to use:
 1. लाइव फीड पेज खोलें — कैमरा स्वचालित रूप से शुरू होता है।
 2. पंजीकृत व्यक्तियों को उनके नाम और समानता स्कोर के साथ पहचाना जाएगा।
 3. विस्तृत स्नैपशॉट खोलने के लिए किसी भी चेहरे के कार्ड पर क्लिक करें।
-4. अज्ञात व्यक्ति के लिए "+ Register" दबाएं। Military या Civilian चुनें और व्यक्ति का नंबर (Regimental / Personal No.) दर्ज करें:
+4. अज्ञात व्यक्ति के लिए "+ Register" दबाएं। Employee या Worker चुनें और व्यक्ति की ID संख्या दर्ज करें:
    • यदि वह नंबर पहले से पंजीकृत है (विवरण दर्ज लेकिन अभी तक फ़ोटो नहीं), तो कैप्चर किया गया चेहरा उस रिकॉर्ड से LINK हो जाता है।
    • यदि नंबर नया है, तो चेहरे के साथ एक रिकॉर्ड बनता है, और शेष विवरण आप बाद में Personnel directory से भरते हैं।`,
     },
@@ -146,7 +146,7 @@ How to filter:
 2. Pick a specific person from the "Person" dropdown.
 3. Choose a status (Known / Uncertain / Unknown).
 4. Choose a camera.
-5. Filter by personnel category: pick Type (Military / Civilian) — this reveals Category and Arm/Service (military) or Group (civilian). For example: Military → Officer → EME.
+5. Filter by personnel category: pick Type (Employee / Worker) — this reveals Grade/Department (Employee) or Group/Class (Worker). For example: Employee → Manager → Production.
 6. Click "▶ Apply" to run the filter. Click "Reset" to clear all filters (shows last 7 days by default).
 
 Note: category filters (Type / Category / Arm / Group) only match known registered persons, since unknown faces have no category.
@@ -170,7 +170,7 @@ How to export data (honours all active filters):
 2. "Person" ड्रॉपडाउन से किसी विशिष्ट व्यक्ति को चुनें।
 3. स्थिति चुनें (Known / Uncertain / Unknown)।
 4. कैमरा चुनें।
-5. श्रेणी के अनुसार फ़िल्टर करें: Type (Military / Civilian) चुनें — इससे Category और Arm/Service (military) या Group (civilian) दिखते हैं। उदाहरण: Military → Officer → EME।
+5. श्रेणी के अनुसार फ़िल्टर करें: Type (Employee / Worker) चुनें — इससे Grade/Department (Employee) या Group/Class (Worker) दिखते हैं।
 6. फ़िल्टर चलाने के लिए "▶ Apply" पर क्लिक करें। साफ़ करने के लिए "Reset"।
 
 नोट: श्रेणी फ़िल्टर केवल ज्ञात पंजीकृत व्यक्तियों से मेल खाते हैं, क्योंकि अज्ञात चेहरों की कोई श्रेणी नहीं होती।
@@ -186,13 +186,13 @@ How to export data (honours all active filters):
     icon: '👤',
     title: { en: 'Register Person', hi: 'व्यक्ति पंजीकरण' },
     content: {
-      en: `The Register page adds new personnel in two tracks — Military and Civilian.
+      en: `The Register page adds new people in two tracks — Employee and Worker.
 
 Step-by-step:
-1. SELECT TYPE — Choose Military or Civilian.
+1. SELECT TYPE — Choose Employee or Worker.
 2. ENTER DETAILS —
-   • Military: Full Name, Regimental Number, Category (Officer / JCO / OR) → Rank, Arm/Service, Unit, Appointment. (Optional: service number, dates.)
-   • Civilian: Full Name, Personal Number, Group (HQ / WM / PM), Class (NIP / IP), Trade, Section.
+   • Employee: Full Name, Employee ID, Grade (Manager / Supervisor / Operator) → Designation, Department, Unit. (Optional: service number, dates.)
+   • Worker: Full Name, Worker ID, Group, Class (NIP / IP / Apprentice / Outsourcing / Intern), Trade, Section.
    As you type, a preview of the person's unique PEHCHAAN ID is shown.
 3. FACE PHOTOS (optional) — Upload photos, capture from the webcam, or upload a short 360° video. You may also click "Skip & Save" to register the details now and add the face later.
 4. DONE — The success screen shows the assigned PEHCHAAN ID and status.
@@ -208,13 +208,13 @@ Registration status:
 • Details pending — face captured live by number, details still to be filled in.
 
 Duplicate check: a Regimental / Personal Number that already exists is blocked, so the same person is never registered twice.`,
-      hi: `रजिस्टर पेज दो ट्रैक में नए कर्मियों को जोड़ता है — Military और Civilian।
+      hi: `रजिस्टर पेज दो ट्रैक में नए लोगों को जोड़ता है — Employee और Worker।
 
 चरण-दर-चरण:
-1. TYPE चुनें — Military या Civilian चुनें।
+1. TYPE चुनें — Employee या Worker चुनें।
 2. विवरण दर्ज करें —
-   • Military: पूरा नाम, Regimental Number, Category (Officer / JCO / OR) → Rank, Arm/Service, Unit, Appointment। (वैकल्पिक: service number, तिथियाँ।)
-   • Civilian: पूरा नाम, Personal Number, Group (HQ / WM / PM), Class (NIP / IP), Trade, Section।
+   • Employee: पूरा नाम, Employee ID, Grade (Manager / Supervisor / Operator) → Designation, Department, Unit।
+   • Worker: पूरा नाम, Worker ID, Group, Class (NIP / IP / Apprentice / Outsourcing / Intern), Trade, Section।
    टाइप करते समय व्यक्ति की अद्वितीय PEHCHAAN ID का पूर्वावलोकन दिखता है।
 3. फ़ोटो (वैकल्पिक) — फ़ोटो अपलोड करें, वेबकैम से कैप्चर करें, या छोटा 360° वीडियो अपलोड करें। आप "Skip & Save" दबाकर अभी विवरण सहेज सकते हैं और चेहरा बाद में जोड़ सकते हैं।
 4. पूर्ण — सफलता स्क्रीन असाइन की गई PEHCHAAN ID और स्थिति दिखाती है।
@@ -241,7 +241,7 @@ PEHCHAAN ID के बारे में:
 
 Search & filter:
 • Search by PEHCHAAN ID, name, or number.
-• Filter by Type (Military / Civilian), then Category / Arm / Rank / Unit (military) or Group (civilian).
+• Filter by Type (Employee / Worker), then Grade / Department / Unit (Employee) or Group / Class (Worker).
 
 What you can do on each card:
 • + Photos — Add more face samples for better recognition.
@@ -262,7 +262,7 @@ Status badges:
 
 खोज और फ़िल्टर:
 • PEHCHAAN ID, नाम, या नंबर से खोजें।
-• Type (Military / Civilian) से फ़िल्टर करें, फिर Category / Arm / Rank / Unit (military) या Group (civilian)।
+• Type (Employee / Worker) से फ़िल्टर करें, फिर Grade / Department / Unit (Employee) या Group / Class (Worker)।
 
 प्रत्येक कार्ड पर आप क्या कर सकते हैं:
 • + Photos — बेहतर पहचान के लिए अधिक चेहरे के नमूने जोड़ें।
@@ -334,13 +334,13 @@ STEP 1 — Sessions (grouping detections into presence blocks)
      Example: seen at the gate at 9:38 AM, not seen again until 3:55 PM, no exit-camera sighting in between → the whole 9:38 AM–3:55 PM span counts as one working session.
      This rule only applies once at least one camera in the system is set to "Exit" — with no exit camera configured, gaps still behave as plain breaks (the older, conservative behaviour).
 
-STEP 2 — Late arrival & civilian fine
+STEP 2 — Late arrival & worker late deduction
 • Grace Period (default 15 min) — arriving within this many minutes of the shift start is never late.
-• After the grace period, a civilian is fined per 15-minute block: ₹50 for the first block, another ₹50 for each further block, capped at 4 blocks — ₹200 is the maximum possible fine for one day, however much later the person actually arrives:
+• After the grace period, a late-fee deduction applies per 15-minute block: ₹50 for the first block, another ₹50 for each further block, capped at 4 blocks — ₹200 is the maximum possible fine for one day, however much later the person actually arrives:
      09:15 → ₹50    09:30 → +₹50 (₹100)    09:45 → +₹50 (₹150)    10:00 → +₹50 (₹200, capped)
-• Military personnel are never fined — their lateness is still shown, just with ₹0 deduction.
+• On-roll employees are never deducted — their lateness is still shown, just with ₹0.
 • Late Cutoff (default 60 minutes after shift start, i.e. 10:00 for a 09:00 shift) — arriving after this time additionally marks the day LATE (After 10 AM) and highlights the whole row RED in every report (CSV / Excel / PDF and the on-screen table), with a "Came after 10 AM" note.
-• Grace Period, Late Cutoff, Entry Start Time, and the Civilian Late Deduction amount are all adjustable from System Settings → Attendance (Superadmin only).
+• Grace Period, Late Cutoff, Entry Start Time, and the Late Deduction amount are all adjustable from System Settings → Attendance (Superadmin only).
 
 STEP 3 — Status (what gets shown)
 • ✓ PRESENT — a real session was recorded (2 or more detections) and the person was on time.
@@ -361,7 +361,7 @@ How to export attendance:
 3. Every export includes a dedicated Fine (₹) column — not just buried inside the notes text — with all times in 12-hour AM/PM format and all dates as dd-mm-yyyy. Civilian rows for arrivals after the cutoff are shown in red in the PDF.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-FULL WORKED EXAMPLE — CIVILIAN "RAMESH" (shift 09:00, Grace 15 min, Cutoff 60 min, Break Gap 12 min)
+FULL WORKED EXAMPLE — WORKER "RAMESH" (shift 09:00, Grace 15 min, Cutoff 60 min, Break Gap 12 min)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Cameras: Gate-1/Gate-2/Gate-3 = Entry, Corridor-1 = Exit.
 
@@ -740,305 +740,203 @@ Note: Face embeddings (the recognition data for registered persons) are NEVER de
   },
   {
     id: 'hierarchy',
-    icon: '🎖️',
-    title: { en: 'Personnel Hierarchy & Ranks/Arms Reference', hi: 'कार्मिक पदानुक्रम और रैंक/आर्म्स संदर्भ' },
+    icon: '🏭',
+    title: { en: 'People Types & Field Reference', hi: 'लोगों के प्रकार और फ़ील्ड संदर्भ' },
     content: {
-      en: `One combined reference: PART 1 is a visual map of exactly what the Register form asks for on each track (Military / Civilian) — this mirrors the live dropdowns in personnelData.js, not an illustrative example. PART 2 below it spells out what every rank, arm, and abbreviation actually means. Fields marked (free text) accept any value you type (with autocomplete suggestions from past entries); everything else is a fixed dropdown. Rank shows the short form (in brackets) next to the full name — the short form is what appears in front of the name everywhere in reports.
+      en: `One combined reference: PART 1 maps exactly what the directory filters and quick-register ask for on each people type — this mirrors the live dropdowns in personnelData.js, not an illustrative example. PART 2 spells out every term and abbreviation. Fields marked (free text) accept any value you type (with autocomplete suggestions from past entries); everything else is a fixed dropdown.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-PART 1 — REGISTER FORM FIELD MAP
+PART 1 — PEOPLE TYPES & FIELD MAP
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-PEHCHAAN registers two tracks:
-  → Military (MIL)
-  → Civilian (CIV)
+PECHAAN registers four people types:
 
-Military (MIL)
+  → Employee (EMP) — on-roll staff
+  → Worker (WRK) — floor workers
+  → Visitor (VIS) — plant visitors
+  → Restricted (RST) — flagged individuals
+
+Employee (EMP)
 │
-├── Category *  (dropdown — also drives which Ranks are offered)
-│   ├── Officer  → Rank *: General Officer (Gen) · Colonel (Col) · Lieutenant Colonel (Lt Col) ·
-│   │                      Major (Maj) · Captain (Capt) · Lieutenant (Lt)
-│   ├── JCO      → Rank *: Subedar Major (Sub Maj) · Subedar (Sub) · Naib Subedar (Nb Sub)
-│   └── OR       → Rank *: Havildar (Hav) · Naik (Nk) · Lance Naik (L/NK) · Sepoy (Sep)
+├── Grade *  (dropdown — also drives which Designations are offered)
+│   ├── Manager    → Designation *: Plant Manager (Plant Mgr) · Production Manager (Prod Mgr) ·
+│   │                       Quality Manager (Quality Mgr) · Floor Manager (Floor Mgr)
+│   ├── Supervisor → Designation *: Shift Supervisor (Shift Sup) · Line Supervisor (Line Sup) ·
+│   │                       Quality Supervisor (Quality Sup) · Maintenance Supervisor (Maint Sup)
+│   └── Operator   → Designation *: Machine Operator (Mach Op) · Assembly Operator (Assy Op) ·
+│                           Packing Operator (Pack Op) · Material Handler (Mat Handler)
 │
-├── Arm / Service *  (dropdown + "Other…" free text)
-│   └── Infantry · Armoured Corps · Artillery · Engineers · Signals · Army Aviation ·
-│       Army Air Defence · ASC · AOC · EME · AMC · Military Intelligence · AEC · MP ·
-│       JAT · RAJ RIF · SIKH
-│
-├── Unit *          (free text, e.g. "509 Army Base Wksp EME")
-├── Appointment *   (free text, e.g. "OC", "2IC", "MTO")
+├── Department *  (dropdown): Production · Maintenance · Quality Control · Warehouse & Stores ·
+│                   Dispatch & Logistics · Electrical · Mechanical · Instrumentation ·
+│                   Safety · Administration
+├── Unit *          (free text, e.g. "Unit 1")
+├── Appointment *   (free text, optional role note)
 ├── Section         (free text, optional)
-└── Regimental Number *  (free text, must end in a capital check-letter, e.g. "14827634L" —
-                          typed lowercase letters are auto-capitalised as you type)
+└── Employee ID No. *  (free text, must end in a capital check-letter, e.g. "EMP14827A" —
+                        typed lowercase letters are auto-capitalised as you type)
 
-Civilian (CIV)
+Worker (WRK)
 │
-├── Group *      (dropdown): HQ · WM · PM
-├── Category *   (dropdown): NIP (Non-Industrial Personnel) · IP (Industrial Personnel)
+├── Group *      (dropdown): HQ · WM · PM · ADM
+├── Class *      (dropdown): NIP (staff/designation track) · IP (skilled trade) ·
+│                  Apprentice · Outsourcing · Intern
 │
-├── If Category = IP (Industrial) →
-│   └── Trade *  (dropdown + "Other…"): TCM · Fitter Mech · Arm Mech · Blacksmith · VMAA/FV ·
-│                 Welder · Electrician · RPM/Upholster · Paint Buffer · Attendant · Machinist ·
-│                 Instrument Maker · Electroplater · VMM · Grinder · Moulder · Turner · TCS ·
-│                 PTA/BDEC · Others
+├── If Class = IP (Industrial) →
+│   └── Trade *  (dropdown + "Other…"): Fitter · Fitter Mech · Welder · Electrician · Machinist ·
+│                 Turner · Grinder · Moulder · Instrument Mechanic · Electroplater · Boiler Attendant ·
+│                 Carpenter & Joiner · Pattern Maker · Tradesman Mate · Vehicle Mechanic (MV/AFV) · Others
 │
-├── If Category = NIP (Non-Industrial) →
+├── If Class = Apprentice → Trade from the apprentice trade list (Fitter, Electrician,
+│   COPA, MMV, Welder, Diploma/B.Tech branches…) + Contract End Date
+├── If Class = Outsourcing → Contract Type (Security Staff, Canteen Staff, Housekeeping…) +
+│   Contractor Name
+├── If Class = Intern → Branch (ME / ECE / CSE…) + College
+│
+├── If Class = NIP (Non-Industrial) →
 │   ├── Designation Group *  (dropdown, pick first): Administrative Staff · Technical Staff ·
 │   │                          Multi Tasking Staff (MTS) · NCUE Staff · Contract / Outsourced
 │   └── Designation *  (dropdown, filtered by the group above), e.g.:
-│         Administrative Staff → Office Superintendent · Clerk · Stenographer Grade-II ·
-│           Foreman · Chargeman · Lab Assistant · Civilian Motor Driver · Store Superintendent ·
-│           Store Keeper · Storeman · SNT · IHNT · Telephone Operator
-│         Technical Staff → Draughtsman · Draughtsman Grade · Surveyor · Fire Engine Driver ·
-│           Fireman · LHFire · MTS (Messenger)
-│         Multi Tasking Staff (MTS) → Messenger · Orderly · Searcher · Safaiwala (Hospital) ·
-│           Safaiwala (Workshop) · Chowkidar · Gardener (MTS)
+│         Administrative Staff → Office Superintendent · Clerk · LDC · UDC · Stenographer ·
+│           Foreman · Chargeman · Lab Assistant · Store Keeper · Telephone Operator
+│         Technical Staff → Draughtsman · Surveyor · Fire Engine Driver · Fireman · Pharmacist
+│         Multi Tasking Staff (MTS) → Messenger · Orderly · Searcher · Watchman · Gardener (MTS)
 │         NCUE Staff → Safaiwala · Mali · Cook · Barber · Tailor
 │         Contract / Outsourced → Canteen Supervisor · Tea Vendor
 │
-├── Section  (free text, optional — e.g. workshop/department)
-└── Personal Number *  (free text, e.g. "C-204517")
+├── Section  (free text, optional — e.g. shop floor / department)
+└── Worker ID No. *  (free text, e.g. "W-204517")
+
+Visitor (VIS)
+│
+├── Visitor Pass No. *  (free text, e.g. "VIS-2026-014")
+└── Visitor Type        (dropdown): Client / Customer · Vendor / Supplier ·
+                        Auditor / Inspector · Government Official · Other
+
+Restricted (RST)
+│
+├── Restricted Ref. No. *  (free text, e.g. "RST-2026-009")
+├── Alert Level            (dropdown): Low · Medium · High · Critical
+└── Reason for restriction (free text, optional)
 
 Notes:
 • "* " marks a required field. "Other…" lets you type a value not in the list — it's still
   saved and searchable, just not pre-suggested next time.
-• Designation Group and Designation are stored on the same underlying columns military uses
-  for Category/Appointment — this is an internal detail, invisible in the UI.
+• Designation Group and Designation are stored on the same underlying columns the Employee
+  track uses for Grade/Appointment — this is an internal detail, invisible in the UI.
 • Unit, Appointment and Section are deliberately free text with autocomplete, not a locked
-  dropdown — real establishments have far more unit/department names than any fixed list could
-  cover, and locking them would block registering someone whose exact title isn't pre-listed.
-• The Ranks, Arms & Abbreviations reference for every term above follows directly below (Part 2).
+  dropdown — real plants have far more unit/department names than any fixed list could cover.
+• Legacy records registered under older category names keep their stored values; the
+  dropdowns above are what new registrations offer.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-PART 2 — RANKS, ARMS & ABBREVIATIONS
+PART 2 — TERMS & ABBREVIATIONS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Complete reference for every rank, arm, and term used in PEHCHAAN.
+Complete reference for every term used above.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-OFFICER RANKS  (highest → lowest)
+GRADES  (Employee track)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Gen       — General Officer
-Col       — Colonel
-Lt Col    — Lieutenant Colonel
-Maj       — Major
-Capt      — Captain
-Lt        — Lieutenant
+MGR       — Manager (Plant / Production / Quality / Floor)
+SUP       — Supervisor (Shift / Line / Quality / Maintenance)
+OPR       — Operator (Machine / Assembly / Packing / Material Handling)
+
+(These short forms appear in PEHCHAAN IDs; report Designation columns show
+the short form in brackets next to the full name.)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-JCO RANKS  (Junior Commissioned Officers)  (highest → lowest)
+DEPARTMENTS  (Employee track)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Sub Maj   — Subedar Major
-Sub       — Subedar
-Nb Sub    — Naib Subedar
+Production · Maintenance · Quality Control · Warehouse & Stores · Dispatch &
+Logistics · Electrical · Mechanical · Instrumentation · Safety · Administration
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-OR RANKS  (Other Ranks)  (highest → lowest)
+WORKER CLASSES
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Hav       — Havildar
-Nk        — Naik
-L/NK      — Lance Naik
-Sep       — Sepoy
-
-(These short forms are what shows in front of the name on cards and in
-report Rank columns — the Register form stores and shows the full name.)
+NIP       — Non-Industrial Personnel (staff with a Designation instead of a Trade)
+IP        — Industrial Personnel (skilled trade workers with a Trade)
+APPR      — Apprentice (trainee under a trade scheme)
+OUT       — Outsourcing (deployed via a contractor)
+INT       — Intern (student trainee — tracked by Branch + College)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-ARMS & SERVICES
+GROUPS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Infantry               — Infantry
-Armoured Corps         — Armoured Corps
-Artillery               — Regiment of Artillery
-Engineers               — Corps of Engineers (Sappers & Miners)
-Signals                 — Corps of Signals
-Army Aviation           — Army Aviation Corps
-Army Air Defence        — Army Air Defence (AAD)
-ASC                      — Army Service Corps
-AOC                      — Army Ordnance Corps
-EME                      — Corps of Electronics and Mechanical Engineers
-AMC                      — Army Medical Corps
-Military Intelligence   — Corps of Military Intelligence
-AEC                      — Army Education Corps
-MP                       — Corps of Military Police
-JAT                      — Jat Regiment
-RAJ RIF                 — Rajputana Rifles
-SIKH                     — Sikh Regiment
-(+ "Other…" — type any arm/service not in this list)
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CATEGORIES
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Officer   — Commissioned Officers (Lt to Gen)
-JCO       — Junior Commissioned Officers (Nb Sub to Sub Maj)
-OR        — Other Ranks (Sep to Hav)
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-CIVILIAN TERMS
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-NIP       — Non-Industrial Personnel
-              (Administrative / technical / support staff — has a Designation
-              Group + Designation instead of a Trade; see Part 1 above)
-IP        — Industrial Personnel
-              (Skilled trade workers — has a Trade instead of a Designation)
 HQ        — Headquarters
-WM        — Workshop Manager
-PM        — Production Manager (or Pay Master, depending on establishment)
-MTS       — Multi Tasking Staff (an NIP Designation Group: Messenger, Orderly, Chowkidar, etc.)
-NCUE      — An NIP Designation Group covering Safaiwala, Mali, Cook, Barber, Tailor
+WM        — Works / Workshop
+PM        — Production
+ADM       — Administration
+MTS       — Multi Tasking Staff (an NIP Designation Group)
+NCUE      — An NIP Designation Group (Safaiwala, Mali, Cook, Barber, Tailor)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 SYSTEM TERMS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 PEHCHAAN  — "Identity / Recognition" (Hindi: पहचान)
-              Personnel Entries through Holistic Computer-Aided Attendance and Networking
 PEHCHAAN ID — Unique role-path identifier auto-generated for every person.
-              Format: PEH / ARM / UNIT / CATEGORY / SEQ
-              Example (Military): PEH/EME/509-ABW/OFFR/0042
-              Example (Civilian, IP/Trade): PEH/HQ/IP/WELDER/0007
-              Example (Civilian, NIP/Designation): PEH/HQ/NIP/CLERK/0008
-Regimental No. — Unique service number for military personnel
-Personal No.   — Unique number for civilian defence employees
+              Format: PEH / DEPARTMENT / UNIT / GRADE / SEQ
+              Example (Employee): PEH/PRODUCTION/UNIT-1/MGR/0042
+              Example (Worker, IP/Trade): PEH/HQ/IP/WELDER/0007
+              Example (Worker, NIP/Designation): PEH/HQ/NIP/CLERK/0008
+              Example (Visitor): PEH/VIS/VENDOR/0011
+              Example (Restricted): PEH/RST/HIGH/0013
 Embedding      — Mathematical face fingerprint stored for recognition (512-dimensional vector)
 Similarity %   — How closely a detected face matches a stored embedding (higher = more certain)`,
-      hi: `यह ठीक वही दिखाता है जो Register फॉर्म हर ट्रैक में माँगता है — यह personnelData.js की असली dropdown लिस्ट को दर्शाता है, कोई काल्पनिक उदाहरण नहीं। "(free text)" लिखे फ़ील्ड में आप कुछ भी टाइप कर सकते हैं (पुरानी एंट्री से autocomplete सुझाव के साथ); बाकी सभी फ़िक्स्ड dropdown हैं। Rank में पूरा नाम और साथ में (कोष्ठक में) छोटा रूप दिखता है — यही छोटा रूप हर रिपोर्ट में नाम के आगे दिखता है।
+      hi: `यह personnelData.js की असली dropdown लिस्ट को दर्शाता है — कोई काल्पनिक उदाहरण नहीं। "(free text)" फ़ील्ड में कुछ भी टाइप कर सकते हैं; बाकी सभी fixed dropdown हैं।
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-भाग 1 — REGISTER फॉर्म फ़ील्ड मैप
+भाग 1 — लोगों के प्रकार व फ़ील्ड मैप
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-PEHCHAAN दो ट्रैक में पंजीकरण करता है:
-  → Military (MIL)
-  → Civilian (CIV)
+PECHAAN में चार प्रकार के लोग रजिस्टर होते हैं:
 
-Military (MIL)
+  → Employee (EMP) — रोल-आधारित स्टाफ
+  → Worker (WRK) — फ़्लोर वर्कर
+  → Visitor (VIS) — प्लांट विज़िटर
+  → Restricted (RST) — प्रतिबंधित व्यक्ति
+
+Employee (EMP)
 │
-├── Category *  (dropdown — इसी से तय होता है कि कौन-सी Rank लिस्ट दिखेगी)
-│   ├── Officer  → Rank *: General Officer (Gen) · Colonel (Col) · Lieutenant Colonel (Lt Col) ·
-│   │                      Major (Maj) · Captain (Capt) · Lieutenant (Lt)
-│   ├── JCO      → Rank *: Subedar Major (Sub Maj) · Subedar (Sub) · Naib Subedar (Nb Sub)
-│   └── OR       → Rank *: Havildar (Hav) · Naik (Nk) · Lance Naik (L/NK) · Sepoy (Sep)
+├── Grade *  (dropdown — इसी से Designation लिस्ट तय होती है)
+│   ├── Manager    → Plant Manager · Production Manager · Quality Manager · Floor Manager
+│   ├── Supervisor → Shift Supervisor · Line Supervisor · Quality Supervisor · Maintenance Supervisor
+│   └── Operator   → Machine Operator · Assembly Operator · Packing Operator · Material Handler
 │
-├── Arm / Service *  (dropdown + "Other…" फ्री टेक्स्ट)
-│   └── Infantry · Armoured Corps · Artillery · Engineers · Signals · Army Aviation ·
-│       Army Air Defence · ASC · AOC · EME · AMC · Military Intelligence · AEC · MP ·
-│       JAT · RAJ RIF · SIKH
-│
-├── Unit *          (फ्री टेक्स्ट, जैसे "509 Army Base Wksp EME")
-├── Appointment *   (फ्री टेक्स्ट, जैसे "OC", "2IC", "MTO")
+├── Department *  (dropdown): Production · Maintenance · Quality Control · Warehouse & Stores ·
+│                   Dispatch & Logistics · Electrical · Mechanical · Instrumentation · Safety · Administration
+├── Unit *          (फ्री टेक्स्ट, जैसे "Unit 1")
 ├── Section         (फ्री टेक्स्ट, वैकल्पिक)
-└── Regimental Number *  (फ्री टेक्स्ट, आख़िर में capital check-letter अनिवार्य, जैसे "14827634L" —
-                          छोटे अक्षर टाइप करने पर वे अपने-आप capital हो जाते हैं)
+└── Employee ID No. *  (फ्री टेक्स्ट, आख़िर में capital letter अनिवार्य, जैसे "EMP14827A")
 
-Civilian (CIV)
+Worker (WRK)
 │
-├── Group *     (dropdown): HQ · WM · PM
-├── Category *  (dropdown): NIP (Non-Industrial Personnel) · IP (Industrial Personnel)
-│
-├── अगर Category = IP (Industrial) →
-│   └── Trade *  (dropdown + "Other…"): TCM · Fitter Mech · Arm Mech · Blacksmith · VMAA/FV ·
-│                 Welder · Electrician · RPM/Upholster · Paint Buffer · Attendant · Machinist ·
-│                 Instrument Maker · Electroplater · VMM · Grinder · Moulder · Turner · TCS ·
-│                 PTA/BDEC · Others
-│
-├── अगर Category = NIP (Non-Industrial) →
-│   ├── Designation Group *  (dropdown, पहले चुनें): Administrative Staff · Technical Staff ·
-│   │                          Multi Tasking Staff (MTS) · NCUE Staff · Contract / Outsourced
-│   └── Designation *  (dropdown, ऊपर वाले group से filter होता है)
-│
-├── Section  (फ्री टेक्स्ट, वैकल्पिक — जैसे workshop/department)
-└── Personal Number *  (फ्री टेक्स्ट, जैसे "C-204517")
+├── Group *     (dropdown): HQ · WM · PM · ADM
+├── Class *     (dropdown): NIP · IP · Apprentice · Outsourcing · Intern
+├── अगर Class = IP → Trade * (Fitter · Welder · Electrician · Machinist · Turner · Others…)
+├── अगर Class = Apprentice → Apprentice Trade + Contract End Date
+├── अगर Class = Outsourcing → Contract Type + Contractor Name
+├── अगर Class = Intern → Branch + College
+├── अगर Class = NIP → Designation Group * → Designation *
+└── Worker ID No. *  (फ्री टेक्स्ट, जैसे "W-204517")
 
-नोट:
-• "* " का मतलब है ज़रूरी फ़ील्ड। "Other…" चुनकर लिस्ट से बाहर का कोई भी मान टाइप कर सकते हैं — वह भी
-  सेव और खोजने योग्य रहेगा, बस अगली बार पहले से सुझाया नहीं जाएगा।
-• Designation Group और Designation असल में उन्हीं columns में सेव होते हैं जो military के
-  Category/Appointment के लिए उपयोग होते हैं — यह सिर्फ़ internal detail है, UI में नहीं दिखता।
-• Unit, Appointment और Section जान-बूझकर फ्री टेक्स्ट (autocomplete के साथ) रखे गए हैं, फ़िक्स्ड
-  dropdown नहीं — असली इकाइयों में इतने सारे unit/department नाम होते हैं कि कोई भी फ़िक्स्ड लिस्ट पूरी
-  नहीं पड़ेगी, और लॉक करने से किसी ऐसे व्यक्ति का पंजीकरण रुक सकता है जिसका सही title लिस्ट में नहीं है।
-• हर संक्षेपाक्षर का पूरा अर्थ ठीक नीचे भाग 2 में दिया गया है।
+Visitor (VIS): Visitor Pass No. * + Visitor Type (Client · Vendor · Auditor · Government Official · Other)
+Restricted (RST): Restricted Ref. No. * + Alert Level (Low · Medium · High · Critical) + Reason
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-भाग 2 — रैंक, आर्म्स और संक्षेपाक्षर
+भाग 2 — शब्द व संक्षेपाक्षर
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-PEHCHAAN में उपयोग किए गए सभी संक्षेपाक्षरों, रैंकों और शर्तों का पूर्ण संदर्भ।
+MGR/SUP/OPR — Manager / Supervisor / Operator (Grade codes, PEHCHAAN ID में दिखते हैं)
+NIP         — गैर-औद्योगिक कर्मी (Trade की जगह Designation)
+IP          — औद्योगिक कर्मी (कुशल ट्रेड वर्कर)
+APPR        — Apprentice (प्रशिक्षु)
+OUT         — Outsourcing (ठेकेदार के माध्यम से)
+INT         — Intern (छात्र प्रशिक्षु)
+HQ/WM/PM/ADM — Headquarters · Works · Production · Administration
+MTS         — Multi Tasking Staff (एक NIP Designation Group)
+NCUE        — एक NIP Designation Group (Safaiwala, Mali, Cook, Barber, Tailor)
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-अधिकारी रैंक  (उच्चतम → निम्नतम)
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Gen       — जनरल ऑफिसर
-Col       — कर्नल
-Lt Col    — लेफ्टिनेंट कर्नल
-Maj       — मेजर
-Capt      — कैप्टन
-Lt        — लेफ्टिनेंट
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-JCO रैंक  (जूनियर कमीशन अधिकारी)  (उच्चतम → निम्नतम)
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Sub Maj   — सूबेदार मेजर
-Sub       — सूबेदार
-Nb Sub    — नायब सूबेदार
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-OR रैंक  (अन्य रैंक)  (उच्चतम → निम्नतम)
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Hav       — हवलदार
-Nk        — नायक
-L/NK      — लांस नायक
-Sep       — सिपाही
-
-(यही छोटे रूप कार्ड और रिपोर्ट के Rank कॉलम में नाम के आगे दिखते हैं — Register फॉर्म पूरा नाम सेव और दिखाता है।)
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-आर्म्स और सेवाएं
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Infantry               — इन्फेंट्री
-Armoured Corps         — आर्मर्ड कोर
-Artillery               — आर्टिलरी रेजिमेंट
-Engineers               — इंजीनियर्स कोर (सैपर्स एवं माइनर्स)
-Signals                 — सिग्नल कोर
-Army Aviation           — आर्मी एविएशन कोर
-Army Air Defence        — आर्मी एयर डिफेंस (AAD)
-ASC                      — आर्मी सर्विस कोर
-AOC                      — आर्मी ऑर्डिनेंस कोर
-EME                      — इलेक्ट्रॉनिक्स और मैकेनिकल इंजीनियर्स कोर
-AMC                      — आर्मी मेडिकल कोर
-Military Intelligence   — मिलिटरी इंटेलिजेंस कोर
-AEC                      — आर्मी एजुकेशन कोर
-MP                       — मिलिटरी पुलिस कोर
-JAT                      — जाट रेजिमेंट
-RAJ RIF                 — राजपूताना राइफल्स
-SIKH                     — सिख रेजिमेंट
-(+ "Other…" — लिस्ट में न होने वाला कोई भी arm/service टाइप करें)
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-श्रेणियां
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Officer   — कमीशन अधिकारी (Lt से Gen)
-JCO       — जूनियर कमीशन अधिकारी (Nb Sub से Sub Maj)
-OR        — अन्य रैंक (Sep से Hav)
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-नागरिक शर्तें
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-NIP       — गैर-औद्योगिक कर्मी (प्रशासनिक/तकनीकी/सपोर्ट स्टाफ — Trade की जगह
-              Designation Group + Designation होता है; देखें ऊपर भाग 1)
-IP        — औद्योगिक कर्मी (कुशल ट्रेड कर्मचारी — Designation की जगह Trade होता है)
-HQ        — मुख्यालय
-WM        — वर्कशॉप मैनेजर
-PM        — प्रोडक्शन मैनेजर / पे मास्टर
-MTS       — Multi Tasking Staff (एक NIP Designation Group)
-NCUE      — एक NIP Designation Group (Safaiwala, Mali, Cook, Barber, Tailor)
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-सिस्टम शर्तें
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-PEHCHAAN  — "पहचान" — Personnel Entries through Holistic Computer-Aided Attendance and Networking
-PEHCHAAN ID — प्रत्येक व्यक्ति के लिए स्वतः-बनाई गई अद्वितीय role-path पहचान।
-              प्रारूप: PEH / ARM / UNIT / CATEGORY / SEQ
-Regimental No. — सैन्य कर्मियों के लिए अद्वितीय सेवा संख्या
-Personal No.   — नागरिक रक्षा कर्मचारियों के लिए अद्वितीय संख्या
-Embedding      — पहचान के लिए संग्रहीत गणितीय चेहरा फिंगरप्रिंट
-Similarity %   — पहचाने गए चेहरे और संग्रहीत embedding के बीच मिलान प्रतिशत`,
+PEHCHAAN ID — हर व्यक्ति के लिए स्वतः-बनी अद्वितीय role-path पहचान।
+              प्रारूप: PEH / DEPARTMENT / UNIT / GRADE / SEQ
+              उदाहरण (Worker, IP/Trade): PEH/HQ/IP/WELDER/0007
+Embedding    — पहचान के लिए संग्रहीत गणितीय चेहरा फिंगरप्रिंट
+Similarity % — पहचाने गए चेहरे और संग्रहीत embedding के बीच मिलान प्रतिशत`,
     },
   },
   {

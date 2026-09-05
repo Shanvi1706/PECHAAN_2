@@ -1,0 +1,386 @@
+import logging
+import os
+import time
+from pathlib import Path
+from typing import Callable, Optional, Dict, Any, List
+import cv2
+import numpy as np
+
+from .config import VideoAnalysisConfig
+from .detector import MultiPersonPoseDetector
+from .events import EventManager
+from .renderer import VideoOverlayRenderer
+from .track import TrackManager, PersonTrack
+from .writer import ArtifactWriter
+
+logger = logging.getLogger("pechaan.video_analysis.pipeline")
+
+
+class VideoAnalysisPipeline:
+    """
+    Complete video analysis pipeline orchestrator.
+    Handles video decoding, stride sampling, multi-person pose tracking,
+    feature extraction, posture classification, state machine updating,
+    OpenCV video rendering, snapshot capture, and artifact generation.
+    """
+
+    def __init__(
+        self,
+        config: VideoAnalysisConfig,
+        analysis_id: str,
+        video_input_path: Path,
+        analysis_dir: Path,
+    ):
+        self.config = config
+        self.analysis_id = analysis_id
+        self.video_input_path = video_input_path
+        self.analysis_dir = analysis_dir
+
+        self.output_dir = analysis_dir / "output"
+        self.snapshots_dir = analysis_dir / "snapshots"
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.snapshots_dir.mkdir(parents=True, exist_ok=True)
+
+        self.annotated_video_path = self.output_dir / "annotated.mp4"
+
+        self.detector = MultiPersonPoseDetector(config)
+        self.track_manager = TrackManager(config)
+        self.event_manager = EventManager(config, self.snapshots_dir)
+        self.renderer = VideoOverlayRenderer(keypoint_conf=config.pose.keypoint_confidence)
+        self.writer = ArtifactWriter(analysis_dir, config)
+
+    def run(
+        self,
+        progress_callback: Optional[Callable[[float, str, int, int, Optional[float]], None]] = None,
+        is_cancelled: Optional[Callable[[], bool]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Executes the full pipeline on the input video.
+        """
+        start_time = time.time()
+        logger.info("Starting video analysis pipeline for %s (ID: %s)", self.video_input_path.name, self.analysis_id)
+
+        if not self.video_input_path.is_file():
+            raise FileNotFoundError(f"Input video not found: {self.video_input_path}")
+
+        cap = cv2.VideoCapture(str(self.video_input_path))
+        if not cap.isOpened():
+            raise ValueError(f"Could not open video file: {self.video_input_path}")
+
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        source_fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        if total_frames <= 0:
+            total_frames = 1
+        duration_s = total_frames / source_fps if source_fps > 0 else 0.0
+
+        analysis_fps = float(self.config.sampling.analysis_fps)
+        stride = max(1, int(round(source_fps / analysis_fps)))
+
+        # Initialize Video Writer for annotated video
+        writer_obj = None
+        if self.config.output.write_annotated_video:
+            fourcc_codes = [self.config.output.annotated_codec, "avc1", "mp4v", "XVID"]
+            for code in fourcc_codes:
+                try:
+                    fourcc = cv2.VideoWriter_fourcc(*code)
+                    writer_obj = cv2.VideoWriter(
+                        str(self.annotated_video_path),
+                        fourcc,
+                        source_fps,
+                        (width, height),
+                    )
+                    if writer_obj.isOpened():
+                        logger.info("VideoWriter opened with codec: %s", code)
+                        break
+                except Exception:
+                    writer_obj = None
+
+        self.writer.open_timeline()
+
+        frame_idx = 0
+        analysed_frames_count = 0
+        simultaneous_person_counts: List[int] = []
+        current_active_tracks: List[PersonTrack] = []
+        last_analysis_ts = 0.0
+
+        if progress_callback:
+            progress_callback(0.02, "Reading video & initializing", 0, total_frames, None)
+
+        try:
+            while True:
+                if is_cancelled and is_cancelled():
+                    logger.info("Video analysis cancelled for %s", self.analysis_id)
+                    raise InterruptedError("Analysis cancelled by user")
+
+                ret, frame = cap.read()
+                if not ret:
+                    break
+
+                current_time_s = frame_idx / source_fps
+                should_analyse = (frame_idx % stride == 0)
+
+                if should_analyse:
+                    dt = max(1e-4, current_time_s - last_analysis_ts) if last_analysis_ts > 0 else (1.0 / analysis_fps)
+                    last_analysis_ts = current_time_s
+
+                    # Run YOLO Multi-Person Pose & ByteTrack
+                    detections = self.detector.track(frame, persist=True)
+
+                    # Update Tracks
+                    current_active_tracks = self.track_manager.update(
+                        frame_idx=frame_idx,
+                        timestamp=current_time_s,
+                        detections=detections,
+                        dt=dt,
+                    )
+                    analysed_frames_count += 1
+                    simultaneous_person_counts.append(len(current_active_tracks))
+
+                    # Update Events & Timeline
+                    det_map = {d["track_id"]: d for d in detections}
+                    for track in current_active_tracks:
+                        d_info = det_map.get(track.track_id)
+                        bbox = d_info["bbox"] if d_info else (track.bbox_history[-1][1] if track.bbox_history else [0,0,0,0])
+                        det_conf = d_info["conf"] if d_info else 0.8
+
+                        # Timeline row
+                        self.writer.write_timeline_row(
+                            frame_idx=frame_idx,
+                            timestamp=current_time_s,
+                            track=track,
+                            bbox=bbox,
+                            det_conf=det_conf,
+                        )
+
+                        # Event Manager update
+                        self.event_manager.update_track(
+                            track_id=track.track_id,
+                            state=track.state,
+                            posture=track.posture,
+                            timestamp=current_time_s,
+                            speed=track.speed_ema,
+                            limb=track.limb_ema,
+                            frame=frame,
+                            bbox=bbox,
+                        )
+
+                # Render Annotations onto frame
+                if writer_obj is not None:
+                    total_unique = len(self.track_manager.all_tracks)
+                    annotated_frame = self.renderer.render_frame(
+                        frame=frame,
+                        tracks=current_active_tracks,
+                        frame_idx=frame_idx,
+                        total_frames=total_frames,
+                        current_time_s=current_time_s,
+                        duration_s=duration_s,
+                        source_filename=self.video_input_path.name,
+                        total_unique_persons=total_unique,
+                    )
+                    writer_obj.write(annotated_frame)
+
+                frame_idx += 1
+
+                # Update progress periodically
+                if progress_callback and (frame_idx % 15 == 0 or frame_idx == total_frames):
+                    progress = min(0.95, 0.05 + 0.90 * (frame_idx / total_frames))
+                    elapsed = time.time() - start_time
+                    fps_proc = frame_idx / elapsed if elapsed > 0 else 1.0
+                    eta_seconds = (total_frames - frame_idx) / fps_proc if fps_proc > 0 else 0.0
+                    progress_callback(
+                        progress,
+                        f"Analysing frame {frame_idx}/{total_frames}",
+                        frame_idx,
+                        total_frames,
+                        eta_seconds,
+                    )
+
+        finally:
+            cap.release()
+            if writer_obj is not None:
+                writer_obj.release()
+                self._optimize_video_for_web(self.annotated_video_path)
+
+        # Finalize Events & Metrics
+        final_ts = frame_idx / source_fps if source_fps > 0 else duration_s
+        events_list = self.event_manager.finalize(final_ts)
+
+        summary, tracks_list = self._compile_results(
+            total_frames=total_frames,
+            analysed_frames=analysed_frames_count,
+            source_fps=source_fps,
+            analysis_fps=analysis_fps,
+            resolution=[width, height],
+            duration_seconds=duration_s,
+            processing_seconds=time.time() - start_time,
+            simultaneous_counts=simultaneous_person_counts,
+            events_list=events_list,
+        )
+
+        # Write all artifacts to disk
+        self.writer.write_all(
+            summary=summary,
+            tracks=tracks_list,
+            events=events_list,
+        )
+
+        if progress_callback:
+            progress_callback(1.0, "Analysis complete", total_frames, total_frames, 0.0)
+
+        logger.info("Pipeline completed successfully for %s in %.2fs", self.analysis_id, time.time() - start_time)
+        return summary
+
+    def _compile_results(
+        self,
+        total_frames: int,
+        analysed_frames: int,
+        source_fps: float,
+        analysis_fps: float,
+        resolution: List[int],
+        duration_seconds: float,
+        processing_seconds: float,
+        simultaneous_counts: List[int],
+        events_list: List[Dict[str, Any]],
+    ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+        all_tracks = self.track_manager.all_tracks.values()
+        unique_persons = len(all_tracks)
+
+        max_simultaneous = max(simultaneous_counts) if simultaneous_counts else 0
+        avg_simultaneous = float(np.mean(simultaneous_counts)) if simultaneous_counts else 0.0
+
+        # Aggregate totals
+        agg_active = sum(t.total_active_s for t in all_tracks)
+        agg_low = sum(t.total_low_movement_s for t in all_tracks)
+        agg_idle = sum(t.total_idle_s for t in all_tracks)
+        agg_prolonged = sum(t.total_prolonged_idle_s for t in all_tracks)
+        total_person_time = agg_active + agg_low + agg_idle + agg_prolonged
+
+        activity_rate = (agg_active / total_person_time) if total_person_time > 0 else 0.0
+
+        # Posture totals
+        posture_seconds = {
+            "STANDING": round(sum(t.total_standing_s for t in all_tracks), 1),
+            "SITTING": round(sum(t.total_sitting_s for t in all_tracks), 1),
+            "WALKING": round(sum(t.total_walking_s for t in all_tracks), 1),
+            "BENDING": round(sum(t.total_bending_s for t in all_tracks), 1),
+            "LYING": round(sum(t.total_lying_s for t in all_tracks), 1),
+            "UNKNOWN": round(sum(t.total_unknown_s for t in all_tracks), 1),
+        }
+
+        # Per-person summary
+        persons_summary = []
+        tracks_detail = []
+
+        for t in all_tracks:
+            visible_s = max(0.1, t.last_ts - t.first_ts)
+            dom_posture = t.posture_counts.most_common(1)[0][0] if t.posture_counts else "UNKNOWN"
+            p_total = t.total_active_s + t.total_low_movement_s + t.total_idle_s + t.total_prolonged_idle_s
+            p_rate = (t.total_active_s / p_total) if p_total > 0 else 0.0
+
+            # Count idle episodes for this track
+            t_events = [e for e in events_list if e.get("track_id") == t.track_id and e.get("type") in ("IDLE", "PROLONGED_IDLE")]
+            t_longest_idle = max([e.get("duration_seconds", 0) for e in t_events], default=0.0)
+
+            avg_spd = float(np.mean(t.all_speeds)) if t.all_speeds else 0.0
+            avg_lmb = float(np.mean(t.all_limbs)) if t.all_limbs else 0.0
+
+            p_entry = {
+                "track_id": t.track_id,
+                "first_seen": round(t.first_ts, 2),
+                "last_seen": round(t.last_ts, 2),
+                "visible_seconds": round(visible_s, 2),
+                "dominant_posture": dom_posture,
+                "final_state": t.state,
+                "active_seconds": round(t.total_active_s, 2),
+                "idle_seconds": round(t.total_idle_s + t.total_prolonged_idle_s, 2),
+                "activity_rate": round(p_rate, 2),
+                "longest_idle_seconds": round(t_longest_idle, 2),
+                "idle_episodes": len(t_events),
+                "avg_speed": round(avg_spd, 4),
+                "avg_limb_activity": round(avg_lmb, 4),
+            }
+            persons_summary.append(p_entry)
+
+            tracks_detail.append({
+                **p_entry,
+                "posture_counts": dict(t.posture_counts),
+                "state_counts": dict(t.state_counts),
+                "total_walking_s": round(t.total_walking_s, 2),
+                "total_sitting_s": round(t.total_sitting_s, 2),
+                "total_standing_s": round(t.total_standing_s, 2),
+                "total_bending_s": round(t.total_bending_s, 2),
+                "total_lying_s": round(t.total_lying_s, 2),
+            })
+
+        summary = {
+            "analysis_id": self.analysis_id,
+            "source_filename": self.video_input_path.name,
+            "duration_seconds": round(duration_seconds, 2),
+            "source_fps": round(source_fps, 2),
+            "analysis_fps": int(round(analysis_fps)),
+            "resolution": resolution,
+            "frames_total": total_frames,
+            "frames_analysed": analysed_frames,
+            "processing_seconds": round(processing_seconds, 2),
+            "unique_persons": unique_persons,
+            "max_simultaneous_persons": max_simultaneous,
+            "avg_simultaneous_persons": round(avg_simultaneous, 2),
+            "aggregate": {
+                "active_seconds": round(agg_active, 1),
+                "low_movement_seconds": round(agg_low, 1),
+                "idle_seconds": round(agg_idle, 1),
+                "prolonged_idle_seconds": round(agg_prolonged, 1),
+                "activity_rate": round(activity_rate, 2),
+            },
+            "posture_seconds": posture_seconds,
+            "persons": persons_summary,
+            "model_versions": {
+                "pose": "yolov8m-pose",
+                "tracker": "bytetrack",
+                "activity_engine": "v1",
+                "config": f"video_analysis.yaml@{self.config.config_sha1}",
+            },
+        }
+
+        return summary, tracks_detail
+
+    def _optimize_video_for_web(self, video_path: Path):
+        """
+        Transcodes the video to web-compatible H.264 (yuv420p, faststart)
+        so HTML5 <video> elements in Chrome/Safari/Firefox/Edge play smoothly.
+        """
+        if not video_path.is_file() or video_path.stat().st_size == 0:
+            return
+
+        try:
+            import subprocess
+            import imageio_ffmpeg
+            ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+            temp_out = video_path.parent / f"web_{video_path.name}"
+
+            cmd = [
+                ffmpeg_exe, "-y",
+                "-i", str(video_path),
+                "-c:v", "libx264",
+                "-preset", "veryfast",
+                "-crf", "23",
+                "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart",
+                "-an",
+                str(temp_out)
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+            if res.returncode == 0 and temp_out.is_file() and temp_out.stat().st_size > 0:
+                os.replace(temp_out, video_path)
+                logger.info("Video %s successfully web-optimized (H.264 +faststart)", video_path.name)
+            else:
+                if temp_out.is_file():
+                    try:
+                        os.remove(temp_out)
+                    except Exception:
+                        pass
+        except Exception as e:
+            logger.warning("Web video optimization error: %s", e)
+

@@ -157,5 +157,7 @@ class ActivityLog(Base):
     state           = Column(String, nullable=False)  # smoothed FSM state
     confidence      = Column(Float, nullable=True)
     camera_source   = Column(String, nullable=False)
+    posture         = Column(String, nullable=True)  # standing | sitting | unclear
+    long_idle       = Column(Integer, nullable=False, default=0)  # 1 when idle > LONG_IDLE_THRESHOLD_SECONDS
     started_at      = Column(DateTime, default=datetime.datetime.utcnow, index=True)
     ended_at        = Column(DateTime, nullable=True)

@@ -75,7 +75,7 @@ export default function SuspectAlertModal({ alert, onClose }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <span style={{ fontSize: '1.1rem' }}>⚠</span>
               <span style={{ fontWeight: 800, fontSize: '0.95rem', color: '#fff', letterSpacing: '0.3px' }}>
-                SUSPECT DETECTED
+                RESTRICTED PERSON DETECTED
               </span>
             </div>
             <button onClick={onClose} style={{
@@ -101,7 +101,7 @@ export default function SuspectAlertModal({ alert, onClose }) {
               <InfoChip label="Camera" value={alert.camera_source} />
               {dt && <InfoChip label="Date" value={dt.toLocaleDateString()} />}
               {dt && <InfoChip label="Time" value={dt.toLocaleTimeString()} />}
-              {alert.threat_level && <InfoChip label="Threat" value={alert.threat_level} danger />}
+              {alert.threat_level && <InfoChip label="Alert Level" value={alert.threat_level} danger />}
             </div>
 
             {alert.suspect_reason && (

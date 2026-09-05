@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import func, and_, or_
 
-from ..config import logger
+from ..config import LONG_IDLE_THRESHOLD_SECONDS, logger
 from ..database import get_session
 from ..models import Person, WorkerRole, ActivityLog
 from ..services.export_service import persons_to_csv, persons_to_xlsx, persons_to_pdf
@@ -39,10 +39,17 @@ class LiveActivity(BaseModel):
     confidence: float
     camera_source: str
     state: str
+    posture: Optional[str] = "unclear"
+    idle_seconds: Optional[int] = 0
+    long_idle: Optional[bool] = False
+    started_at: Optional[str] = None
 
 
 class TimelineItem(BaseModel):
     activity: str
+    state: Optional[str] = None
+    posture: Optional[str] = "unclear"
+    long_idle: Optional[bool] = False
     started_at: str
     ended_at: Optional[str]
     confidence: float
@@ -56,6 +63,9 @@ class ProductivitySummary(BaseModel):
     working_seconds: int
     idle_seconds: int
     working_pct: float
+    standing_idle_seconds: Optional[int] = 0
+    sitting_idle_seconds: Optional[int] = 0
+    long_idle_count: Optional[int] = 0
 
 
 class RoleAssign(BaseModel):
@@ -95,7 +105,7 @@ def _parse_date(date_str: str) -> datetime.datetime:
 
 @router.get("/live", response_model=List[LiveActivity])
 def live_activity(db: Session = Depends(get_session)):
-    """Current activity state for all tracked persons."""
+    """Current activity and posture state for all tracked persons."""
     # Get latest activity per person from activity_logs (most recent state)
     subq = db.query(
         ActivityLog.person_id,
@@ -110,19 +120,33 @@ def live_activity(db: Session = Depends(get_session)):
         )
     ).all()
     
+    now_utc = datetime.datetime.utcnow()
+    
     # Join with persons for names
     result = []
     for log in latest:
         person = db.query(Person).filter(Person.id == log.person_id).first()
         if person:
+            is_active = (log.ended_at is None)
+            if log.state == "idle":
+                duration = int((now_utc - log.started_at).total_seconds()) if is_active else int((log.ended_at - log.started_at).total_seconds())
+                is_long = bool(log.long_idle) or (duration >= LONG_IDLE_THRESHOLD_SECONDS)
+            else:
+                duration = 0
+                is_long = False
+                
             result.append(LiveActivity(
                 person_id=log.person_id,
                 person_name=person.name,
                 role=log.role,
                 activity=log.activity,
                 confidence=log.confidence or 0.0,
-                camera_source=log.camera_source,
-                state=log.state
+                camera_source=log.camera_source or "",
+                state=log.state,
+                posture=log.posture or "unclear",
+                idle_seconds=max(0, duration),
+                long_idle=is_long,
+                started_at=log.started_at.isoformat() if log.started_at else None
             ))
     return result
 
@@ -147,6 +171,9 @@ def timeline(
     return [
         TimelineItem(
             activity=log.activity,
+            state=log.state,
+            posture=log.posture or "unclear",
+            long_idle=bool(log.long_idle),
             started_at=log.started_at.isoformat(),
             ended_at=log.ended_at.isoformat() if log.ended_at else None,
             confidence=log.confidence or 0.0,
@@ -163,7 +190,7 @@ def summary(
     role: Optional[str] = Query(None, description="Filter by role"),
     db: Session = Depends(get_session),
 ):
-    """Working/idle summary per person for a date range."""
+    """Working/idle summary per person for a date range with posture and long-idle breakdown."""
     start_dt = _parse_date(start)
     end_dt = _parse_date(end) + datetime.timedelta(days=1)
     
@@ -173,7 +200,7 @@ def summary(
         ActivityLog.started_at < end_dt
     )
     
-    if role:
+    if isinstance(role, str) and role:
         role = _validate_role(role)
         query = query.filter(ActivityLog.role == role)
     
@@ -181,7 +208,14 @@ def summary(
     
     # Aggregate by person
     from collections import defaultdict
-    agg = defaultdict(lambda: {"working": 0.0, "idle": 0.0, "name": "", "role": ""})
+    agg = defaultdict(lambda: {
+        "working": 0.0, "idle": 0.0,
+        "standing_idle": 0.0, "sitting_idle": 0.0,
+        "long_idle_count": 0,
+        "name": "", "role": ""
+    })
+    
+    now_utc = datetime.datetime.utcnow()
     
     for log in logs:
         if log.person_id is None:
@@ -195,12 +229,19 @@ def summary(
             duration = (log.ended_at - log.started_at).total_seconds()
         else:
             # Ongoing — cap at now
-            duration = (datetime.datetime.utcnow() - log.started_at).total_seconds()
+            duration = (now_utc - log.started_at).total_seconds()
+        duration = max(0.0, duration)
         
-        if log.activity == "working":
+        if log.activity == "working" or log.state == "working":
             agg[key]["working"] += duration
         else:
             agg[key]["idle"] += duration
+            if log.posture == "standing":
+                agg[key]["standing_idle"] += duration
+            elif log.posture == "sitting":
+                agg[key]["sitting_idle"] += duration
+            if log.long_idle or duration >= LONG_IDLE_THRESHOLD_SECONDS:
+                agg[key]["long_idle_count"] += 1
     
     result = []
     for pid, data in agg.items():
@@ -212,7 +253,10 @@ def summary(
             role=data["role"],
             working_seconds=int(data["working"]),
             idle_seconds=int(data["idle"]),
-            working_pct=round(pct, 1)
+            working_pct=round(pct, 1),
+            standing_idle_seconds=int(data["standing_idle"]),
+            sitting_idle_seconds=int(data["sitting_idle"]),
+            long_idle_count=int(data["long_idle_count"])
         ))
     
     return sorted(result, key=lambda x: x.person_name)
@@ -293,7 +337,7 @@ def export(
     role: Optional[str] = Query(None, description="Filter by role"),
     db: Session = Depends(get_session),
 ):
-    """Export activity logs as CSV, Excel, or PDF."""
+    """Export activity logs as CSV, Excel, or PDF with posture and long-idle annotations."""
     start_dt = _parse_date(start)
     end_dt = _parse_date(end) + datetime.timedelta(days=1)
     
@@ -302,7 +346,7 @@ def export(
         ActivityLog.started_at < end_dt
     )
     
-    if role:
+    if isinstance(role, str) and role:
         role = _validate_role(role)
         query = query.filter(ActivityLog.role == role)
     
@@ -316,6 +360,8 @@ def export(
             "role": log.role or "",
             "activity": log.activity or "",
             "state": log.state or "",
+            "posture": log.posture or "unclear",
+            "long_idle": "YES (>5m)" if log.long_idle else "NO",
             "confidence": round(log.confidence or 0, 3),
             "camera_source": log.camera_source or "",
             "started_at": log.started_at.strftime("%d-%m-%Y %I:%M:%S %p") if log.started_at else "",

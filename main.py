@@ -46,6 +46,7 @@ from .routers.system    import router as system_router
 from .routers.reports   import router as reports_router
 from .routers.retention import router as retention_router
 from .routers.late_permissions import router as late_permissions_router
+from .backend.video_analysis.router import router as video_analysis_router
 
 # ── DB tables ─────────────────────────────────────────────────────────────────
 Base.metadata.create_all(bind=engine)
@@ -64,6 +65,7 @@ app.include_router(system_router)
 app.include_router(reports_router)
 app.include_router(retention_router)
 app.include_router(late_permissions_router)
+app.include_router(video_analysis_router)
 
 # Static: face snapshots
 if STORAGE_DIR.is_dir():

@@ -12,21 +12,21 @@ import { PulseDot }   from './components/Neumorph.jsx'
 
 /* ── Navigation structure ─────────────────────────────────────────────────── */
 const PUBLIC_ITEMS = [
-  { id: 'live',     label: 'Live Feed',   icon: 'live'     },
-  { id: 'datalog',  label: 'Data Log',    icon: 'datalog'  },
-  { id: 'register', label: 'Register',    icon: 'register' },
+  { id: 'live',     label: 'Live Monitoring', icon: 'live'     },
+  { id: 'datalog',  label: 'Data Log',        icon: 'datalog'  },
+  { id: 'register', label: 'Register',        icon: 'register' },
 ]
 const ADMIN_ITEMS = [
-  { id: 'persons',  label: 'Personnel',     icon: 'persons'  },
+  { id: 'persons',  label: 'Workers',       icon: 'persons'  },
   { id: 'archived', label: 'Archived',      icon: 'archived' },
   { id: 'report',   label: 'Attendance',    icon: 'report'   },
   { id: 'premises', label: 'Premises',      icon: 'premises' },
   { id: 'cameras',  label: 'Cameras',       icon: 'cameras'  },
-  { id: 'analyze',  label: 'Video Analyze', icon: 'analyze'  },
+  { id: 'analyze',  label: 'Analyse Video', icon: 'analyze'  },
   { id: 'activity', label: 'Activity',      icon: 'activity' },
 ]
 const SUPERADMIN_ITEMS = [
-  { id: 'system', label: 'System Settings', icon: 'system' },
+  { id: 'system', label: 'Settings', icon: 'system' },
 ]
 
 const ADMIN_VIEWS    = new Set([...ADMIN_ITEMS, ...SUPERADMIN_ITEMS].map(i => i.id))
@@ -46,16 +46,16 @@ function navItemsForRole(role, features) {
 }
 
 /* ════════════════════════════════════════════════════════════════════════════
-   SVG Icon library
+   Icon library — modern line icons (no military imagery)
    ════════════════════════════════════════════════════════════════════════════ */
 function Icon({ name, size = 18 }) {
   const p = {
     width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
-    stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+    stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round',
   }
   switch (name) {
-    case 'live':     return <svg {...p}><path d="M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4"/><circle cx="12" cy="12" r="2"/></svg>
-    case 'datalog':  return <svg {...p}><path d="M3 3v18h18"/><rect x="7" y="11" width="3" height="6"/><rect x="12" y="7" width="3" height="10"/><rect x="17" y="13" width="3" height="4"/></svg>
+    case 'live':     return <svg {...p}><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+    case 'datalog':  return <svg {...p}><path d="M3 3v18h18"/><rect x="7" y="11" width="3" height="6" rx="0.5"/><rect x="12" y="7" width="3" height="10" rx="0.5"/><rect x="17" y="13" width="3" height="4" rx="0.5"/></svg>
     case 'register': return <svg {...p}><circle cx="9" cy="8" r="3.5"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M19 8v6M22 11h-6"/></svg>
     case 'guide':    return <svg {...p}><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2V5z"/><path d="M9 7h6M9 11h4"/></svg>
     case 'persons':  return <svg {...p}><circle cx="9" cy="7" r="3.2"/><path d="M2 20a7 7 0 0 1 14 0"/><path d="M16 3.5a3.2 3.2 0 0 1 0 7M22 20a7 7 0 0 0-5-6.7"/></svg>
@@ -64,8 +64,8 @@ function Icon({ name, size = 18 }) {
     case 'premises': return <svg {...p}><path d="M3 21h18M5 21V7l8-4v18M19 21V11l-6-3"/><path d="M9 9v.01M9 13v.01M9 17v.01"/></svg>
     case 'cameras':  return <svg {...p}><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
     case 'analyze':  return <svg {...p}><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M7 3v18M17 3v18M2 9h5M2 15h5M17 9h5M17 15h5"/></svg>
-    case 'activity': return <svg {...p}><path d="M22 12h-4l-3 9L9 3l-3 9H2"/><path d="M22 21H2"/><path d="M12 17V7"/><path d="M8 12h8"/></svg>
-    case 'system':   return <svg {...p}><circle cx="12" cy="12" r="3"/><path d="M20 12h2M2 12h2M12 2v2M12 20v2M6.3 6.3l-1.4-1.4M19.1 4.9l-1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4"/></svg>
+    case 'activity': return <svg {...p}><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
+    case 'system':   return <svg {...p}><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     case 'login':    return <svg {...p}><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>
     case 'sun':      return <svg {...p}><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M19 5l-1.4 1.4M6.4 17.6L5 19"/></svg>
     case 'moon':     return <svg {...p}><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
@@ -84,7 +84,9 @@ function Icon({ name, size = 18 }) {
    ════════════════════════════════════════════════════════════════════════════ */
 
 const SideLabel = memo(function SideLabel({ text, expanded }) {
-  if (!expanded) return <div style={{ height: '1px', background: 'rgba(126,184,90,0.2)', margin: '6px 6px' }} />
+  if (!expanded) return (
+    <div style={{ height: '1px', background: 'var(--glass-border)', margin: '8px 10px' }} />
+  )
   return (
     <div style={{
       padding: '10px 14px 3px',
@@ -92,9 +94,9 @@ const SideLabel = memo(function SideLabel({ text, expanded }) {
       fontWeight: 700,
       letterSpacing: '0.16em',
       textTransform: 'uppercase',
-      color: 'rgba(126,184,90,0.45)',
+      color: 'var(--text-subtle)',
       userSelect: 'none',
-      fontFamily: "'Rajdhani', sans-serif",
+      fontFamily: "'Inter', sans-serif",
     }}>
       {text}
     </div>
@@ -185,43 +187,42 @@ export default function App() {
   const sysItems       = navItems.filter(i => i.id === 'system')
 
   return (
-    <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--bg)' }}>
+    <div style={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
 
       {isMobile && sidebarOpen && (
         <div onClick={() => setSidebarOpen(false)}
-          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.62)', backdropFilter: 'blur(4px)', zIndex: 40 }} />
+          style={{ position: 'fixed', inset: 0, background: 'var(--overlay)', backdropFilter: 'blur(4px)', zIndex: 40 }} />
       )}
 
-      {/* ═══ SIDEBAR ═══════════════════════════════════════════════ */}
+      {/* ═══ SIDEBAR — floating glass rail ═════════════════════════ */}
       <aside style={{
-        width: expanded ? '230px' : '62px',
+        width: expanded ? '232px' : '62px',
         flexShrink: 0,
+        margin: expanded ? '10px 0 10px 10px' : '10px 0 10px 10px',
+        borderRadius: '18px',
         background: 'var(--sidebar-bg)',
+        backdropFilter: 'blur(22px) saturate(150%)',
+        WebkitBackdropFilter: 'blur(22px) saturate(150%)',
+        border: '1px solid var(--glass-border)',
         display: 'flex', flexDirection: 'column',
-        transition: 'width 0.24s cubic-bezier(0.16,1,0.3,1)',
+        transition: 'width 0.24s cubic-bezier(0.16,1,0.3,1), margin 0.24s cubic-bezier(0.16,1,0.3,1)',
         overflow: 'hidden',
-        boxShadow: '3px 0 20px rgba(0,0,0,0.45)',
+        boxShadow: 'var(--shadow)',
         zIndex: isMobile ? 50 : 'auto',
         position: 'relative',
         ...(isMobile ? {
-          position: 'fixed', top: 0, bottom: 0, left: 0,
+          position: 'fixed', top: 0, bottom: 0, left: 0, margin: 0,
+          borderRadius: 0,
           transform: sidebarOpen ? 'translateX(0)' : 'translateX(-100%)',
           transition: 'transform 0.24s cubic-bezier(0.16,1,0.3,1)',
         } : {}),
       }}>
-        {/* Vertical line texture */}
+        {/* Top accent hairline */}
         <div style={{
-          position: 'absolute',
-          top: 0,
-          right: 0,
-          bottom: 0,
-          width: '1px',
-          background: 'repeating-linear-gradient(0deg, rgba(126,184,90,0.08), rgba(126,184,90,0.08) 4px, transparent 4px, transparent 8px)',
-          pointerEvents: 'none',
+          height: '2px', flexShrink: 0,
+          background: 'linear-gradient(90deg, transparent, var(--accent), var(--secondary), transparent)',
+          opacity: 0.8,
         }} />
-
-        {/* India tricolor */}
-        <div style={{ height: '3px', background: 'linear-gradient(90deg,#f97316 33.33%,rgba(255,255,255,0.88) 33.33% 66.66%,#138808 66.66%)', flexShrink: 0 }} />
 
         {/* Brand */}
         <div style={{
@@ -229,37 +230,37 @@ export default function App() {
           padding: expanded ? '14px 16px' : '14px 0',
           justifyContent: expanded ? 'flex-start' : 'center',
           minHeight: '60px',
-          borderBottom: '1px solid rgba(126,184,90,0.15)',
+          borderBottom: '1px solid var(--glass-border-soft)',
           flexShrink: 0,
         }}>
-          <div className="pch-emblem" style={{ width: '46px', height: '46px' }}>
-              <img src={logo} alt="CyberJoar AI" draggable="false" style={{ width: '46px', height: '46px', objectFit: 'contain', userSelect: 'none' }} />
+          <div className="pch-emblem" style={{ width: '44px', height: '44px' }}>
+              <img src={logo} alt="PECHAAN" draggable="false" style={{ width: '40px', height: '40px', objectFit: 'contain', userSelect: 'none' }} />
             </div>
           {expanded && (
             <div>
               <div style={{
-                fontSize: '0.88rem',
-                fontWeight: 700,
-                letterSpacing: '0.15em',
+                fontSize: '0.92rem',
+                fontWeight: 800,
+                letterSpacing: '0.08em',
                 lineHeight: 1,
-                fontFamily: "'Rajdhani', sans-serif",
-                background: 'linear-gradient(135deg,#7eb85a 0%,#5a9a3e 55%,#3d7a2e 100%)',
+                fontFamily: "'Inter', sans-serif",
+                background: 'linear-gradient(120deg, var(--accent) 0%, var(--accent-bright) 55%, var(--secondary) 100%)',
                 WebkitBackgroundClip: 'text',
                 WebkitTextFillColor: 'transparent',
                 backgroundClip: 'text',
               }}>
-                PEHCHAAN
+                PECHAAN&thinsp;2.0
               </div>
               <div style={{
-                fontSize: '0.55rem',
+                fontSize: '0.54rem',
                 fontWeight: 600,
-                color: 'var(--text-muted)',
-                letterSpacing: '0.10em',
-                marginTop: '3px',
-                fontFamily: "'Rajdhani', sans-serif",
+                color: 'var(--text-subtle)',
+                letterSpacing: '0.12em',
+                marginTop: '4px',
+                fontFamily: "'Inter', sans-serif",
                 textTransform: 'uppercase',
               }}>
-                CyberJoar AI · Defence
+                Factory Intelligence
               </div>
             </div>
           )}
@@ -274,14 +275,14 @@ export default function App() {
           gap: '4px',
           overflowY: 'auto',
           overflowX: 'hidden',
-          scrollbarColor: 'rgba(126,184,90,0.15) transparent',
+          scrollbarColor: 'var(--border-strong) transparent',
         }}>
           <SideLabel text="Operations" expanded={expanded} />
           {opsItems.map(item => (
             <NavBtn key={item.id} item={item} expanded={expanded} active={view === item.id || (item.id === 'login' && showLogin)} onNavigate={navigate} />
           ))}
           {role !== 'public' && adminItemsList.length > 0 && <>
-            <SideLabel text="Admin" expanded={expanded} />
+            <SideLabel text="Management" expanded={expanded} />
             {adminItemsList.map(item => <NavBtn key={item.id} item={item} expanded={expanded} active={view === item.id} onNavigate={navigate} />)}
           </>}
           {sysItems.length > 0 && <>
@@ -292,7 +293,7 @@ export default function App() {
 
         {/* Bottom */}
         <div style={{
-          borderTop: '1px solid rgba(126,184,90,0.15)',
+          borderTop: '1px solid var(--glass-border-soft)',
           padding: '8px 6px',
           display: 'flex',
           flexDirection: 'column',
@@ -300,40 +301,31 @@ export default function App() {
           flexShrink: 0,
         }}>
           <SideBtn icon="guide" label="User Guide" onClick={() => navigate('guide')} active={view === 'guide'} expanded={expanded} />
-          <SideBtn icon={isDark ? 'sun' : 'moon'} label={isDark ? 'Light Mode' : 'Dark Mode'} onClick={toggle} expanded={expanded} />
-          <div style={{ height: '1px', background: 'rgba(126,184,90,0.15)', margin: '4px 0' }} />
+          <SideBtn icon={isDark ? 'sun' : 'moon'} label={isDark ? 'Light Glass' : 'Dark Glass'} onClick={toggle} expanded={expanded} />
+          <div style={{ height: '1px', background: 'var(--glass-border-soft)', margin: '4px 0' }} />
 
           {/* Status + Role */}
           <div className="sidebar-surface-bg" style={{
             display: 'flex', alignItems: 'center',
             justifyContent: expanded ? 'space-between' : 'center',
             padding: expanded ? '7px 14px' : '7px 4px',
-            borderRadius: '8px',
+            borderRadius: '10px',
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-              <PulseDot color={online ? 'var(--accent)' : 'var(--danger)'} size={7} pulse={online} />
+              <PulseDot color={online ? 'var(--success)' : 'var(--danger)'} size={7} pulse={online} />
               {expanded && <span className="sidebar-bottom-text" style={{
                 fontSize: '0.68rem',
                 fontWeight: 700,
-                color: online ? 'var(--accent)' : 'var(--danger)',
+                color: online ? 'var(--success)' : 'var(--danger)',
                 letterSpacing: '0.06em',
                 textTransform: 'uppercase',
-                fontFamily: "'Rajdhani', sans-serif",
+                fontFamily: "'Inter', sans-serif",
               }}>
                 {online ? 'Online' : 'Offline'}
               </span>}
             </div>
             {expanded && role !== 'public' && (
-              <span style={{
-                display: 'inline-flex', alignItems: 'center', gap: '4px',
-                fontSize: '0.58rem', fontWeight: 700,
-                letterSpacing: '0.07em', textTransform: 'uppercase',
-                padding: '3px 8px', borderRadius: '999px',
-                fontFamily: "'Rajdhani', sans-serif",
-                background: role === 'superadmin' ? 'var(--gold-soft)' : 'var(--accent-soft)',
-                color: role === 'superadmin' ? 'var(--gold)' : 'var(--accent)',
-                border: `1px solid ${role === 'superadmin' ? 'color-mix(in srgb, var(--gold) 40%, transparent)' : 'color-mix(in srgb, var(--accent) 30%, transparent)'}`,
-              }}>
+              <span className={`badge-pill ${role === 'superadmin' ? 'badge-pill-gold' : 'badge-pill-green'}`}>
                 {role === 'superadmin' ? <><Icon name="star" size={9} /> Superadmin</> : <><Icon name="shield" size={9} /> Admin</>}
               </span>
             )}
@@ -349,40 +341,41 @@ export default function App() {
       </aside>
 
       {/* ═══ MAIN CONTENT ══════════════════════════════════════════ */}
-      <main style={{ flex: 1, overflow: 'hidden', background: 'var(--bg)', display: 'flex', flexDirection: 'column' }}>
+      <main style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         {isMobile && (
           <div style={{
             display: 'flex', alignItems: 'center', gap: '12px',
             padding: '10px 16px', position: 'relative',
-        background: 'var(--sidebar-bg)',
-            borderBottom: '1px solid rgba(126,184,90,0.15)',
+            background: 'var(--sidebar-bg)',
+            backdropFilter: 'blur(20px)',
+            WebkitBackdropFilter: 'blur(20px)',
+            borderBottom: '1px solid var(--glass-border)',
             flexShrink: 0,
-            boxShadow: '0 2px 10px rgba(0,0,0,0.32)',
           }}>
             <div style={{
-              position: 'absolute', top: 0, left: 0, right: 0, height: '3px',
-              background: 'linear-gradient(90deg,#f97316 33.33%,rgba(255,255,255,0.88) 33.33% 66.66%,#138808 66.66%)',
+              position: 'absolute', top: 0, left: 0, right: 0, height: '2px',
+              background: 'linear-gradient(90deg, transparent, var(--accent), var(--secondary), transparent)',
             }} />
             <button onClick={() => setSidebarOpen(true)} style={{
-              background: 'rgba(126,184,90,0.12)', border: 'none', borderRadius: '8px',
-              padding: '7px', cursor: 'pointer', color: '#7eb85a', display: 'flex',
+              background: 'var(--surface-2)', border: '1px solid var(--glass-border)', borderRadius: '8px',
+              padding: '7px', cursor: 'pointer', color: 'var(--accent)', display: 'flex',
             }}>
               <Icon name="menu" size={20} />
             </button>
             <div className="pch-emblem" style={{ width: '40px', height: '40px' }}>
-              <img src={logo} alt="CyberJoar AI" draggable="false" style={{ width: '34px', height: '34px', objectFit: 'contain', userSelect: 'none' }} />
+              <img src={logo} alt="PECHAAN" draggable="false" style={{ width: '32px', height: '32px', objectFit: 'contain', userSelect: 'none' }} />
             </div>
             <span style={{
-              fontWeight: 700,
-              letterSpacing: '0.15em',
-              fontSize: '0.85rem',
-              fontFamily: "'Rajdhani', sans-serif",
-              background: 'linear-gradient(135deg,#7eb85a,#5a9a3e)',
+              fontWeight: 800,
+              letterSpacing: '0.08em',
+              fontSize: '0.88rem',
+              fontFamily: "'Inter', sans-serif",
+              background: 'linear-gradient(120deg, var(--accent), var(--secondary))',
               WebkitBackgroundClip: 'text',
               WebkitTextFillColor: 'transparent',
               backgroundClip: 'text',
             }}>
-              PEHCHAAN
+              PECHAAN&thinsp;2.0
             </span>
           </div>
         )}

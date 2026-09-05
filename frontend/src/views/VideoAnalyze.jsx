@@ -1,534 +1,1219 @@
-import { useState, useRef } from 'react'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
 import {
-  CardWithIcon, CardRaised, StatCard, EmptyState, ErrorState,
-  Button3D, BtnTxt,
+  CardRaised, Button3D, BtnTxt, Text3D, PulseDot
 } from '../components/Neumorph.jsx'
 import {
-  Upload, FileVideo, Play, X, RotateCcw, Clock, Users, UserX, Scan,
-  User, AlertTriangle, HelpCircle, BadgeCheck, VideoOff, List,
+  Upload, FileVideo, Play, Pause, X, RotateCcw, Clock, Users, Activity,
+  Download, Trash2, CheckCircle2, AlertTriangle, RefreshCw, FileText,
+  Eye, CornerDownRight, ChevronRight, BarChart2, ShieldAlert, FastForward,
+  Rewind, Maximize2, Check, Copy
 } from 'lucide-react'
 
-const API = ''
+const API_BASE = '/api/video-analysis'
 
-const ICON_SIZE = 18
-const ICON_STROKE = 1.5
-
-function nameColor(n) {
-  let h = 0
-  for (let i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) & 0xffff
-  return `hsl(${h % 360},55%,45%)`
+const STATE_COLORS = {
+  ACTIVE: '#22c55e',
+  LOW_MOVEMENT: '#f59e0b',
+  IDLE: '#f97316',
+  PROLONGED_IDLE: '#ef4444',
+  LYING: '#d946ef',
+  UNKNOWN: '#94a3b8',
 }
 
-function initials(n) {
-  return n.trim().split(/\s+/).map(w => w[0] || '').join('').slice(0, 2).toUpperCase()
+function fmtDuration(seconds) {
+  if (seconds == null || isNaN(seconds)) return '0:00'
+  const m = Math.floor(seconds / 60)
+  const s = Math.floor(seconds % 60)
+  return `${m}:${s.toString().padStart(2, '0')}`
 }
 
-function fmtDuration(s) {
-  if (s == null) return '\u2014'
-  const m = Math.floor(s / 60)
-  const sec = Math.floor(s % 60)
-  return `${m}:${sec.toString().padStart(2, '0')}`
+function fmtDate(isoStr) {
+  if (!isoStr) return '—'
+  try {
+    const d = new Date(isoStr)
+    return d.toLocaleString(undefined, {
+      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+    })
+  } catch {
+    return isoStr
+  }
 }
 
-function statusColor(s) {
-  if (s === 'known')     return 'var(--accent)'
-  if (s === 'uncertain') return 'var(--warning)'
-  return 'var(--danger)'
-}
-
-function statusBg(s) {
-  if (s === 'known')     return { bg: 'var(--accent-soft)', border: 'var(--accent)', color: 'var(--accent)' }
-  if (s === 'uncertain') return { bg: 'var(--warning-soft)', border: '#fde68a', color: 'var(--warning)' }
-  return { bg: 'var(--danger-soft)', border: '#fca5a5', color: 'var(--danger)' }
-}
-
-function statusIcon(s) {
-  if (s === 'known')     return <BadgeCheck size={12} strokeWidth={2.5} />
-  if (s === 'uncertain') return <HelpCircle size={12} strokeWidth={2.5} />
-  return <X size={12} strokeWidth={2.5} />
+function formatTrackName(id) {
+  if (id >= 10000) return `P-${id - 9990}`
+  return `#${id.toString().padStart(2, '0')}`
 }
 
 export default function VideoAnalyze() {
-  const [file,      setFile]      = useState(null)
-  const [dragging,  setDragging]  = useState(false)
-  const [analyzing, setAnalyzing] = useState(false)
-  const [progress,  setProgress]  = useState(0)
-  const [result,    setResult]    = useState(null)
-  const [error,     setError]     = useState(null)
-  const [filter,    setFilter]    = useState('all')
-  const fileInput = useRef()
+  const [currentAnalysisId, setCurrentAnalysisId] = useState(null)
+  const [activeView, setActiveView] = useState('upload') // 'upload' | 'processing' | 'results' | 'history'
+  const [isDragging, setIsDragging] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [error, setError] = useState(null)
 
-  const accept = files => {
-    const f = Array.from(files).find(f => /\.(mp4|avi|mov|mkv|webm|m4v)$/i.test(f.name))
-    if (f) { setFile(f); setResult(null); setError(null) }
-  }
+  // Polling State for Processing
+  const [statusData, setStatusData] = useState(null)
 
-  const analyze = async () => {
-    if (!file || analyzing) return
-    setAnalyzing(true)
-    setResult(null)
-    setError(null)
-    setProgress(5)
+  // Full Details State for Results
+  const [analysisDetails, setAnalysisDetails] = useState(null)
+  const [timelineRows, setTimelineRows] = useState([])
+  const [historyList, setHistoryList] = useState([])
+  const [historyLoading, setHistoryLoading] = useState(false)
 
-    const fd = new FormData()
-    fd.append('file', file)
+  // Video Player State
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [videoDuration, setVideoDuration] = useState(0)
+  const [playbackRate, setPlaybackRate] = useState(1.0)
+  const [videoError, setVideoError] = useState(false)
+  const [copiedReport, setCopiedReport] = useState(false)
 
-    let p = 5
-    const tick = setInterval(() => {
-      p = Math.min(88, p + (p < 50 ? 1.8 : 0.4))
-      setProgress(p)
-    }, 350)
+  // Snapshot modal
+  const [previewSnapshot, setPreviewSnapshot] = useState(null)
 
+  const videoRef = useRef(null)
+  const fileInputRef = useRef(null)
+
+  // ── Load History ─────────────────────────────────────────────────────────────
+  const loadHistory = useCallback(async () => {
+    setHistoryLoading(true)
     try {
-      const r = await fetch(`${API}/analyze-video`, { method: 'POST', body: fd })
-      clearInterval(tick)
-      if (!r.ok) {
-        const err = await r.json().catch(() => ({ detail: 'Analysis failed' }))
-        throw new Error(err.detail || 'Analysis failed')
+      const res = await fetch(API_BASE)
+      if (res.ok) {
+        const data = await res.json()
+        setHistoryList(data)
       }
-      setProgress(100)
-      setResult(await r.json())
     } catch (e) {
-      clearInterval(tick)
-      setError(e.message)
-      setProgress(0)
+      console.error('Failed to load history:', e)
     } finally {
-      setAnalyzing(false)
+      setHistoryLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadHistory()
+  }, [loadHistory])
+
+  // ── Polling Progress during Processing ────────────────────────────────────────
+  useEffect(() => {
+    if (activeView !== 'processing' || !currentAnalysisId) return
+
+    let isMounted = true
+    const pollInterval = setInterval(async () => {
+      try {
+        const res = await fetch(`${API_BASE}/${currentAnalysisId}/status`)
+        if (!res.ok) return
+        const data = await res.json()
+        if (!isMounted) return
+
+        setStatusData(data)
+
+        if (data.status === 'COMPLETED') {
+          clearInterval(pollInterval)
+          loadAnalysisDetails(currentAnalysisId)
+        } else if (data.status === 'FAILED') {
+          clearInterval(pollInterval)
+          setError(data.error || 'Video analysis failed')
+        } else if (data.status === 'CANCELLED') {
+          clearInterval(pollInterval)
+          setError('Analysis was cancelled')
+        }
+      } catch (e) {
+        console.error('Status poll error:', e)
+      }
+    }, 1500)
+
+    return () => {
+      isMounted = false
+      clearInterval(pollInterval)
+    }
+  }, [activeView, currentAnalysisId])
+
+  // ── Fetch Completed Analysis Details ─────────────────────────────────────────
+  const loadAnalysisDetails = async (id) => {
+    try {
+      const res = await fetch(`${API_BASE}/${id}`)
+      if (!res.ok) throw new Error('Could not load analysis details')
+      const data = await res.json()
+
+      // Fetch timeline rows for visualization
+      const timelineRes = await fetch(`${API_BASE}/${id}/timeline?limit=3000`)
+      let rows = []
+      if (timelineRes.ok) {
+        const timelineJson = await timelineRes.json()
+        rows = timelineJson.rows || []
+      }
+
+      setAnalysisDetails(data)
+      setTimelineRows(rows)
+      setCurrentAnalysisId(id)
+      setVideoError(false)
+      setActiveView('results')
+      loadHistory()
+    } catch (e) {
+      setError(e.message)
     }
   }
 
-  const reset = () => {
-    setFile(null)
-    setResult(null)
+  // ── Upload & Auto-start ───────────────────────────────────────────────────────
+  const handleUploadFiles = async (files) => {
+    if (!files || files.length === 0) return
+    const file = files[0]
+    const ext = '.' + file.name.split('.').pop().toLowerCase()
+    if (!['.mp4', '.avi', '.mov', '.mkv', '.webm', '.m4v'].includes(ext)) {
+      setError(`Unsupported format ${ext}. Please upload MP4, AVI, MOV, or MKV.`)
+      return
+    }
+
+    setUploading(true)
     setError(null)
-    setProgress(0)
-    setFilter('all')
+    setStatusData({ status: 'UPLOADING', stage: 'Uploading video...', progress: 0.0 })
+    setActiveView('processing')
+
+    const formData = new FormData()
+    formData.append('file', file)
+
+    try {
+      const res = await fetch(`${API_BASE}/upload`, {
+        method: 'POST',
+        body: formData,
+      })
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.detail || 'Upload failed')
+      }
+      const data = await res.json()
+      setCurrentAnalysisId(data.analysis_id)
+      setStatusData({ status: 'PROCESSING', stage: 'Initializing analysis...', progress: 0.02 })
+    } catch (e) {
+      setError(e.message)
+      setActiveView('upload')
+    } finally {
+      setUploading(false)
+    }
   }
 
-  const filteredDets = result?.detections?.filter(d =>
-    filter === 'all'       ? true :
-    filter === 'known'     ? d.status === 'known' :
-    filter === 'uncertain' ? d.status === 'uncertain' :
-                             d.status === 'unknown'
-  ) || []
-
-  const statusLabel = p => {
-    if (p < 30) return 'Reading video frames\u2026'
-    if (p < 65) return 'Detecting faces\u2026'
-    if (p < 88) return 'Recognising persons\u2026'
-    return 'Finalising results\u2026'
+  // ── Cancel Active Analysis ───────────────────────────────────────────────────
+  const handleCancel = async () => {
+    if (!currentAnalysisId) return
+    try {
+      await fetch(`${API_BASE}/${currentAnalysisId}/cancel`, { method: 'POST' })
+      setActiveView('upload')
+      setCurrentAnalysisId(null)
+    } catch (e) {
+      console.error('Failed to cancel:', e)
+    }
   }
+
+  // ── Delete Analysis ──────────────────────────────────────────────────────────
+  const handleDelete = async (id, e) => {
+    if (e) e.stopPropagation()
+    if (!confirm('Are you sure you want to delete this analysis record and all video artifacts?')) return
+    try {
+      await fetch(`${API_BASE}/${id}`, { method: 'DELETE' })
+      if (currentAnalysisId === id) {
+        setCurrentAnalysisId(null)
+        setAnalysisDetails(null)
+        setActiveView('upload')
+      }
+      loadHistory()
+    } catch (err) {
+      console.error('Delete failed:', err)
+    }
+  }
+
+  // ── Video Controls ───────────────────────────────────────────────────────────
+  const togglePlay = () => {
+    if (!videoRef.current) return
+    if (videoRef.current.paused) {
+      videoRef.current.play().then(() => setIsPlaying(true)).catch(() => {})
+    } else {
+      videoRef.current.pause()
+      setIsPlaying(false)
+    }
+  }
+
+  const seekVideo = (seconds) => {
+    if (videoRef.current) {
+      videoRef.current.currentTime = Math.max(0, seconds)
+      videoRef.current.play().then(() => setIsPlaying(true)).catch(() => {})
+    }
+  }
+
+  const skipTime = (delta) => {
+    if (videoRef.current) {
+      videoRef.current.currentTime = Math.max(0, Math.min(videoRef.current.duration || 9999, videoRef.current.currentTime + delta))
+    }
+  }
+
+  const changePlaybackRate = (rate) => {
+    setPlaybackRate(rate)
+    if (videoRef.current) {
+      videoRef.current.playbackRate = rate
+    }
+  }
+
+  const copyReportText = () => {
+    if (analysisDetails?.report_md) {
+      navigator.clipboard.writeText(analysisDetails.report_md)
+      setCopiedReport(true)
+      setTimeout(() => setCopiedReport(false), 2000)
+    }
+  }
+
+  const dur = analysisDetails?.summary?.duration_seconds || videoDuration || 1.0
 
   return (
-    <div style={{ padding: '32px', maxWidth: '1050px', margin: '0 auto' }}>
-      <style>{`
-        @keyframes spin { to { transform: rotate(360deg); } }
-        @keyframes va-fade-in {
-          from { opacity: 0; transform: translateY(10px); }
-          to   { opacity: 1; transform: translateY(0); }
-        }
-        .det-row-va:hover { background: var(--surface-3) !important; }
-        .person-card-va:hover {
-          border-color: var(--accent) !important;
-          transform: translateY(-2px);
-          box-shadow: 0 6px 20px rgba(0,0,0,0.1) !important;
-        }
-      `}</style>
-
-      {/* Page header */}
-      <div style={{ marginBottom: '28px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
-          <div style={{
-            width: 30, height: 30, borderRadius: 8,
-            background: 'var(--accent-soft)', color: 'var(--accent)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            flexShrink: 0,
-          }}>
-            <VideoOff size={16} strokeWidth={2} />
+    <div style={{ padding: '24px', maxWidth: '1440px', margin: '0 auto', color: 'var(--text)' }}>
+      {/* Top Header & Navigation Bar */}
+      <div style={{
+        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+        marginBottom: '20px', flexWrap: 'wrap', gap: '12px'
+      }}>
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <Activity size={26} color="var(--accent)" />
+            <h1 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 800, letterSpacing: '-0.02em' }}>
+              Offline Video Movement & Posture Analysis
+            </h1>
           </div>
-          <h1 style={{ fontSize: '1.1rem', fontWeight: 700, letterSpacing: '0.07em', color: 'var(--text)', margin: 0 }}>
-            VIDEO ANALYSIS
-          </h1>
+          <p style={{ margin: '4px 0 0', fontSize: '0.82rem', color: 'var(--text-subtle)' }}>
+            Automated multi-person posture classification, idle tracking, and debounced episode reporting
+          </p>
         </div>
-        <p style={{ color: 'var(--text-subtle)', fontSize: '0.78rem', margin: 0, paddingLeft: '40px' }}>
-          Upload a recorded video to detect and identify registered persons across the footage
-        </p>
+
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <Button3D
+            active={activeView === 'upload'}
+            onClick={() => { setActiveView('upload'); setError(null) }}
+            style={{ padding: '8px 14px', fontSize: '0.78rem' }}
+          >
+            <Upload size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />
+            <BtnTxt>Upload & Analyze</BtnTxt>
+          </Button3D>
+
+          {analysisDetails && (
+            <Button3D
+              active={activeView === 'results'}
+              onClick={() => setActiveView('results')}
+              style={{ padding: '8px 14px', fontSize: '0.78rem' }}
+            >
+              <BarChart2 size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />
+              <BtnTxt>Current Results</BtnTxt>
+            </Button3D>
+          )}
+
+          <Button3D
+            active={activeView === 'history'}
+            onClick={() => { setActiveView('history'); loadHistory() }}
+            style={{ padding: '8px 14px', fontSize: '0.78rem' }}
+          >
+            <Clock size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />
+            <BtnTxt>History ({historyList.length})</BtnTxt>
+          </Button3D>
+        </div>
       </div>
 
-      {/* Upload / analysis section */}
-      {!result && (
-        <div style={{ animation: 'va-fade-in 0.3s ease both' }}>
-          <CardWithIcon
-            icon={<Upload size={ICON_SIZE} strokeWidth={ICON_STROKE} />}
-            title={file ? 'Video Selected' : 'Upload Video'}
-            bodyStyle={{ padding: file ? '16px 20px' : '32px 20px' }}
-          >
-            {/* Drop zone */}
+      {/* Global Error Banner */}
+      {error && (
+        <CardRaised style={{
+          padding: '14px 18px', marginBottom: '20px',
+          borderLeft: '4px solid var(--danger)',
+          background: 'rgba(239, 68, 68, 0.08)',
+          display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <AlertTriangle color="var(--danger)" size={18} />
+            <span style={{ fontSize: '0.86rem', color: 'var(--danger)', fontWeight: 600 }}>{error}</span>
+          </div>
+          <Button3D onClick={() => setError(null)} style={{ padding: '4px 8px', fontSize: '0.72rem' }}>
+            <BtnTxt>Dismiss</BtnTxt>
+          </Button3D>
+        </CardRaised>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════════
+          VIEW 1: UPLOAD (Drag & Drop Zone)
+          ═══════════════════════════════════════════════════════════════════════ */}
+      {activeView === 'upload' && (
+        <div>
+          <CardRaised style={{ padding: '48px 24px', textAlign: 'center', marginBottom: '24px' }}>
+            <input
+              type="file"
+              ref={fileInputRef}
+              accept=".mp4,.avi,.mov,.mkv,.webm,.m4v"
+              style={{ display: 'none' }}
+              onChange={(e) => handleUploadFiles(e.target.files)}
+            />
+
             <div
-              onDragOver={e => { e.preventDefault(); setDragging(true) }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={e => { e.preventDefault(); setDragging(false); accept(e.dataTransfer.files) }}
-              onClick={() => !file && !analyzing && fileInput.current?.click()}
+              onDragOver={(e) => { e.preventDefault(); setIsDragging(true) }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => { e.preventDefault(); setIsDragging(false); handleUploadFiles(e.dataTransfer.files) }}
+              onClick={() => fileInputRef.current?.click()}
               style={{
-                border: `2px dashed ${dragging ? 'var(--accent)' : file ? 'var(--accent)' : 'var(--border)'}`,
-                borderRadius: 12,
-                padding: file ? '0' : '40px 24px',
-                textAlign: 'center',
-                cursor: file ? 'default' : 'pointer',
-                background: dragging ? 'var(--accent-soft)' : file ? 'transparent' : 'var(--surface-2)',
-                transition: 'all 200ms',
-                marginBottom: file ? 0 : 0,
+                border: `2px dashed ${isDragging ? 'var(--accent)' : 'var(--glass-border)'}`,
+                borderRadius: '16px',
+                padding: '48px 20px',
+                cursor: 'pointer',
+                background: isDragging ? 'var(--accent-soft)' : 'var(--surface)',
+                transition: 'all 0.2s ease',
+                maxWidth: '680px',
+                margin: '0 auto',
               }}
             >
-              {!file ? (
-                <>
-                  <div style={{
-                    width: 56, height: 56, borderRadius: 14,
-                    background: 'var(--accent-soft)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    margin: '0 auto 16px', color: 'var(--accent)',
-                  }}>
-                    <Upload size={26} strokeWidth={1.5} />
-                  </div>
-                  <div style={{ fontSize: '0.92rem', fontWeight: 600, color: 'var(--text)', marginBottom: '6px' }}>
-                    Drop a video file here
-                  </div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-subtle)', marginBottom: '16px' }}>
-                    or <span style={{ color: 'var(--accent)', textDecoration: 'underline' }}>click to browse</span> your files
-                  </div>
-                  <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center' }}>
-                    {['MP4', 'AVI', 'MOV', 'MKV', 'WEBM', 'M4V'].map(ext => (
-                      <span key={ext} style={{
-                        fontSize: '0.65rem', fontWeight: 700, padding: '2px 9px',
-                        background: 'var(--accent-soft)', border: '1px solid var(--accent-ring)',
-                        borderRadius: 4, color: 'var(--accent)', letterSpacing: '0.05em',
-                      }}>{ext}</span>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-                  <div style={{
-                    width: 44, height: 44, borderRadius: 10,
-                    background: 'var(--accent-soft)', color: 'var(--accent)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-                  }}>
-                    <FileVideo size={20} strokeWidth={1.5} />
-                  </div>
-                  <div style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
-                    <div style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {file.name}
-                    </div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: '2px' }}>
-                      {(file.size / 1024 / 1024).toFixed(1)} MB
-                    </div>
-                  </div>
-                  {!analyzing && (
-                    <button onClick={e => { e.stopPropagation(); reset() }} style={{
-                      background: 'var(--danger-soft)', border: '1px solid var(--danger)', color: 'var(--danger)',
-                      borderRadius: 7, padding: '5px 10px', cursor: 'pointer',
-                      fontSize: '0.72rem', fontWeight: 600, flexShrink: 0,
-                      display: 'flex', alignItems: 'center', gap: 4,
-                    }}>
-                      <X size={12} strokeWidth={2.5} />
-                      Remove
-                    </button>
-                  )}
-                </div>
-              )}
-              <input ref={fileInput} type="file" accept="video/*" style={{ display: 'none' }}
-                onChange={e => accept(e.target.files)} />
+              <div style={{
+                width: '68px', height: '68px', borderRadius: '50%',
+                background: 'var(--surface-2)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                margin: '0 auto 16px',
+                boxShadow: 'var(--shadow-sm)'
+              }}>
+                <Upload size={32} color="var(--accent)" />
+              </div>
+
+              <h2 style={{ fontSize: '1.2rem', fontWeight: 700, margin: '0 0 8px' }}>
+                Drop factory or workshop footage here
+              </h2>
+              <p style={{ fontSize: '0.85rem', color: 'var(--text-subtle)', margin: '0 0 16px' }}>
+                Supports MP4, AVI, MOV, MKV · Up to 2 GB
+              </p>
+
+              <div style={{ display: 'inline-block' }}>
+                <Button3D blue style={{ padding: '10px 22px', fontSize: '0.86rem' }}>
+                  <FileVideo size={16} style={{ marginRight: '8px', verticalAlign: 'middle' }} />
+                  <BtnTxt>Select Video from Computer</BtnTxt>
+                </Button3D>
+              </div>
+
+              <p style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '16px' }}>
+                ⚡ Multi-person pose tracking, scale-invariant activity analysis, and web-ready video burn-in will begin automatically.
+              </p>
             </div>
+          </CardRaised>
 
-            {/* Progress */}
-            {analyzing && (
-              <div style={{ marginTop: '16px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '7px' }}>
-                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{statusLabel(progress)}</span>
-                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--accent)' }}>{Math.round(progress)}%</span>
-                </div>
-                <div style={{ height: 6, background: 'var(--surface-3)', borderRadius: 3, overflow: 'hidden' }}>
-                  <div style={{
-                    height: '100%', borderRadius: 3,
-                    background: 'linear-gradient(90deg, var(--accent), var(--accent-strong))',
-                    width: `${progress}%`, transition: 'width 0.35s ease',
-                  }} />
-                </div>
+          {/* Quick past runs list */}
+          {historyList.length > 0 && (
+            <CardRaised style={{ padding: '20px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>Recent Video Analyses</h3>
+                <button
+                  onClick={() => setActiveView('history')}
+                  style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}
+                >
+                  View All ({historyList.length}) →
+                </button>
               </div>
-            )}
 
-            {/* Error */}
-            {error && (
-              <div style={{ marginTop: '16px' }}>
-                <ErrorState
-                  message={error}
-                  onRetry={analyze}
-                  retryLabel="Retry Analysis"
-                />
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px' }}>
+                {historyList.slice(0, 4).map((job) => (
+                  <div
+                    key={job.analysis_id}
+                    onClick={() => loadAnalysisDetails(job.analysis_id)}
+                    style={{
+                      padding: '12px 14px', borderRadius: '10px',
+                      background: 'var(--surface-2)', border: '1px solid var(--glass-border)',
+                      cursor: 'pointer', transition: 'transform 0.15s ease',
+                      display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '2px', wordBreak: 'break-all' }}>
+                        {job.source_filename}
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)' }}>
+                        {fmtDate(job.started_at)}
+                      </div>
+                    </div>
+                    <ChevronRight size={16} color="var(--text-subtle)" />
+                  </div>
+                ))}
               </div>
-            )}
-
-            {/* Analyze button */}
-            {file && !analyzing && !error && (
-              <Button3D
-                green
-                onClick={analyze}
-                style={{ marginTop: '16px', display: 'inline-flex', alignItems: 'center', gap: 8 }}
-              >
-                <Play size={ICON_SIZE} strokeWidth={ICON_STROKE} />
-                <BtnTxt>Analyze Video</BtnTxt>
-              </Button3D>
-            )}
-
-            {/* Analyzing spinner */}
-            {analyzing && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '16px' }}>
-                <div style={{
-                  width: 16, height: 16, borderRadius: '50%',
-                  border: '2px solid var(--surface-3)', borderTopColor: 'var(--accent)',
-                  animation: 'spin 0.8s linear infinite', flexShrink: 0,
-                }} />
-                <span style={{ fontSize: '0.78rem', color: 'var(--accent)', fontWeight: 500 }}>
-                  Processing {file.name}\u2026 This may take a moment for longer videos.
-                </span>
-              </div>
-            )}
-          </CardWithIcon>
-
-          {/* Empty state when no file selected */}
-          {!file && !analyzing && !error && (
-            <EmptyState
-              icon={<VideoOff size={24} strokeWidth={1.5} />}
-              title="No Video Selected"
-              message="Drag and drop a video file above or click to browse your files to get started with face recognition analysis."
-            />
+            </CardRaised>
           )}
         </div>
       )}
 
-      {/* Results */}
-      {result && (
-        <div style={{ animation: 'va-fade-in 0.4s ease both' }}>
-          {/* Results header bar */}
-          <div style={{
-            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-            marginBottom: '18px', flexWrap: 'wrap', gap: '8px',
-          }}>
-            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
-              <FileVideo size={14} strokeWidth={1.5} />
-              <span style={{ fontWeight: 600, color: 'var(--text)' }}>{file?.name}</span>
-              <span style={{ color: 'var(--border-strong)' }}>\u00b7</span>
-              {fmtDuration(result.duration)} duration
-              <span style={{ color: 'var(--border-strong)' }}>\u00b7</span>
-              {result.fps} fps
-              <span style={{ color: 'var(--border-strong)' }}>\u00b7</span>
-              {result.processed_frames} frames sampled
-            </div>
-            <Button3D onClick={reset} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 16px', fontSize: '0.75rem' }}>
-              <RotateCcw size={14} strokeWidth={2} />
-              <BtnTxt>New Analysis</BtnTxt>
-            </Button3D>
+      {/* ═══════════════════════════════════════════════════════════════════════
+          VIEW 2: PROCESSING (Live Progress & Stage Tracker)
+          ═══════════════════════════════════════════════════════════════════════ */}
+      {activeView === 'processing' && (
+        <CardRaised style={{ padding: '48px 32px', textAlign: 'center', maxWidth: '640px', margin: '40px auto' }}>
+          <div style={{ marginBottom: '20px' }}>
+            <RefreshCw
+              size={36}
+              color="var(--accent)"
+              style={{ animation: 'spin 2s linear infinite' }}
+            />
           </div>
 
-          {/* Stats cards */}
+          <h2 style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0 0 6px' }}>
+            {statusData?.stage || 'Analyzing Video...'}
+          </h2>
+          <p style={{ fontSize: '0.82rem', color: 'var(--text-subtle)', margin: '0 0 24px' }}>
+            Analysis ID: <code style={{ fontFamily: 'monospace', color: 'var(--accent)' }}>{currentAnalysisId}</code>
+          </p>
+
+          {/* Progress Bar */}
           <div style={{
-            display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)',
-            gap: '12px', marginBottom: '24px',
+            background: 'var(--surface-2)',
+            height: '14px',
+            borderRadius: '7px',
+            overflow: 'hidden',
+            marginBottom: '16px',
+            boxShadow: 'inset 1px 1px 3px rgba(0,0,0,0.2)'
           }}>
-            {[
-              { label: 'Duration',        value: fmtDuration(result.duration),                                          icon: <Clock size={20} strokeWidth={1.5} />, color: 'var(--accent)' },
-              { label: 'Persons Found',   value: result.summary.filter(s => s.status !== 'unknown').length,              icon: <Users size={20} strokeWidth={1.5} />, color: 'var(--success)' },
-              { label: 'Unknown Faces',   value: result.summary.filter(s => s.status === 'unknown').length,              icon: <UserX size={20} strokeWidth={1.5} />, color: 'var(--warning)' },
-              { label: 'Total Detections',value: result.detections.length,                                               icon: <Scan size={20} strokeWidth={1.5} />, color: 'var(--info)' },
-            ].map(({ label, value, icon, color }) => (
-              <StatCard key={label} icon={icon} label={label} value={value} color={color} />
-            ))}
+            <div style={{
+              background: 'linear-gradient(90deg, var(--accent), #3b82f6)',
+              height: '100%',
+              width: `${Math.round((statusData?.progress || 0) * 100)}%`,
+              transition: 'width 0.4s ease',
+              borderRadius: '7px',
+            }} />
           </div>
 
-          {/* Person summary cards */}
-          <CardWithIcon
-            icon={<Users size={ICON_SIZE} strokeWidth={ICON_STROKE} />}
-            title="Persons Detected"
-            bodyStyle={{ padding: '16px 20px' }}
-            style={{ marginBottom: '24px' }}
-          >
-            {result.summary.length > 0 ? (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))', gap: '10px' }}>
-                {result.summary.map((person, i) => {
-                  const isUnknown = person.status === 'unknown'
-                  const color = isUnknown ? 'var(--text-subtle)' : nameColor(person.person_name)
-                  return (
-                    <div key={i} className="person-card-va" style={{
-                      background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 11,
-                      padding: '14px', display: 'flex', gap: '11px', alignItems: 'flex-start',
-                      boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
-                      transition: 'all 200ms',
-                    }}>
-                      <div style={{
-                        width: 40, height: 40, borderRadius: '50%',
-                        background: color, flexShrink: 0,
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        fontSize: '0.82rem', fontWeight: 700, color: '#fff',
-                      }}>
-                        {isUnknown ? <User size={16} strokeWidth={2} /> : initials(person.person_name)}
+          <div style={{
+            display: 'flex', justifyContent: 'space-between',
+            fontSize: '0.78rem', color: 'var(--text-subtle)', marginBottom: '32px'
+          }}>
+            <span>Progress: {Math.round((statusData?.progress || 0) * 100)}%</span>
+            {statusData?.frames_total > 0 && (
+              <span>Frames: {statusData?.frames_done || 0} / {statusData?.frames_total}</span>
+            )}
+            {statusData?.eta_seconds != null && (
+              <span>ETA: {fmtDuration(statusData?.eta_seconds)}</span>
+            )}
+          </div>
+
+          <Button3D danger onClick={handleCancel} style={{ padding: '8px 20px', fontSize: '0.82rem' }}>
+            <X size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />
+            <BtnTxt>Cancel Analysis</BtnTxt>
+          </Button3D>
+        </CardRaised>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════════
+          VIEW 3: RESULTS (Video Player, Stats, Cards, Timeline, Events, Report)
+          ═══════════════════════════════════════════════════════════════════════ */}
+      {activeView === 'results' && analysisDetails && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+
+          {/* Top Bar: Headline Stats */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px' }}>
+            <CardRaised style={{ padding: '14px 16px' }}>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', textTransform: 'uppercase', fontWeight: 700 }}>
+                People Detected
+              </div>
+              <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--accent)', marginTop: '4px' }}>
+                {analysisDetails.summary?.unique_persons || 0}
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                Max simultaneous: {analysisDetails.summary?.max_simultaneous_persons || 0}
+              </div>
+            </CardRaised>
+
+            <CardRaised style={{ padding: '14px 16px' }}>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', textTransform: 'uppercase', fontWeight: 700 }}>
+                Overall Activity Rate
+              </div>
+              <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#22c55e', marginTop: '4px' }}>
+                {Math.round((analysisDetails.summary?.aggregate?.activity_rate || 0) * 100)}%
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                Active: {fmtDuration(analysisDetails.summary?.aggregate?.active_seconds)}
+              </div>
+            </CardRaised>
+
+            <CardRaised style={{ padding: '14px 16px' }}>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', textTransform: 'uppercase', fontWeight: 700 }}>
+                Total Idle Time
+              </div>
+              <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#f97316', marginTop: '4px' }}>
+                {fmtDuration(
+                  (analysisDetails.summary?.aggregate?.idle_seconds || 0) +
+                  (analysisDetails.summary?.aggregate?.prolonged_idle_seconds || 0)
+                )}
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                Low movement: {fmtDuration(analysisDetails.summary?.aggregate?.low_movement_seconds)}
+              </div>
+            </CardRaised>
+
+            <CardRaised style={{ padding: '14px 16px' }}>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', textTransform: 'uppercase', fontWeight: 700 }}>
+                Video Duration
+              </div>
+              <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--text)', marginTop: '4px' }}>
+                {fmtDuration(analysisDetails.summary?.duration_seconds)}
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                {analysisDetails.summary?.frames_total} frames @ {analysisDetails.summary?.source_fps} fps
+              </div>
+            </CardRaised>
+          </div>
+
+          {/* Main Grid: Left = Video Player + Timeline; Right = Person Cards */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.35fr) minmax(0, 1fr)', gap: '20px' }}>
+
+            {/* Left Column: Annotated Video Player & Interactive Timeline Strip */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <CardRaised style={{ padding: '14px', overflow: 'hidden' }}>
+                <div style={{
+                  position: 'relative', background: '#090d16', borderRadius: '12px',
+                  overflow: 'hidden', minHeight: '340px', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  boxShadow: 'inset 0 0 20px rgba(0,0,0,0.6)'
+                }}>
+                  {videoError ? (
+                    <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)' }}>
+                      <AlertTriangle size={36} color="var(--warning)" style={{ margin: '0 auto 12px' }} />
+                      <div style={{ fontSize: '0.92rem', fontWeight: 600, color: 'var(--text)' }}>
+                        Video preview not available in this browser
                       </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{
-                          fontSize: '0.85rem', fontWeight: 600, color: 'var(--text)',
-                          whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                      <p style={{ fontSize: '0.78rem', maxWidth: '360px', margin: '6px auto 14px' }}>
+                        You can download the full annotated video below to view all boxes and skeletons in high resolution.
+                      </p>
+                      <a href={`${API_BASE}/${currentAnalysisId}/download/annotated`} download style={{ textDecoration: 'none' }}>
+                        <Button3D blue style={{ padding: '6px 14px', fontSize: '0.78rem' }}>
+                          <Download size={13} style={{ marginRight: '6px', verticalAlign: 'middle' }} />
+                          <BtnTxt>Download MP4 File</BtnTxt>
+                        </Button3D>
+                      </a>
+                    </div>
+                  ) : (
+                    <video
+                      ref={videoRef}
+                      controls
+                      playsInline
+                      preload="auto"
+                      style={{ width: '100%', maxHeight: '520px', borderRadius: '12px', display: 'block' }}
+                      src={`${API_BASE}/${currentAnalysisId}/video`}
+                      onPlay={() => setIsPlaying(true)}
+                      onPause={() => setIsPlaying(false)}
+                      onTimeUpdate={(e) => setCurrentTime(e.target.currentTime)}
+                      onLoadedMetadata={(e) => setVideoDuration(e.target.duration)}
+                      onError={() => setVideoError(true)}
+                    />
+                  )}
+                </div>
+
+                {/* Enhanced Player Control Strip */}
+                <div style={{
+                  display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                  marginTop: '12px', padding: '0 4px', flexWrap: 'wrap', gap: '8px'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Button3D
+                      onClick={togglePlay}
+                      style={{ padding: '6px 12px', fontSize: '0.76rem', minWidth: '70px' }}
+                    >
+                      {isPlaying ? (
+                        <><Pause size={13} style={{ marginRight: '4px', verticalAlign: 'middle' }} /><BtnTxt>Pause</BtnTxt></>
+                      ) : (
+                        <><Play size={13} style={{ marginRight: '4px', verticalAlign: 'middle' }} /><BtnTxt>Play</BtnTxt></>
+                      )}
+                    </Button3D>
+
+                    <Button3D onClick={() => skipTime(-5)} title="Rewind 5 seconds" style={{ padding: '6px 10px' }}>
+                      <Rewind size={13} />
+                    </Button3D>
+
+                    <Button3D onClick={() => skipTime(5)} title="Forward 5 seconds" style={{ padding: '6px 10px' }}>
+                      <FastForward size={13} />
+                    </Button3D>
+
+                    <span style={{ fontSize: '0.78rem', fontFamily: 'monospace', fontWeight: 600, marginLeft: '6px', color: 'var(--text)' }}>
+                      {fmtDuration(currentTime)} / {fmtDuration(dur)}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    {/* Playback speed selector */}
+                    <div style={{ display: 'flex', background: 'var(--surface-2)', borderRadius: '6px', padding: '2px', border: '1px solid var(--glass-border)' }}>
+                      {[0.5, 1.0, 1.5, 2.0].map((rate) => (
+                        <button
+                          key={rate}
+                          onClick={() => changePlaybackRate(rate)}
+                          style={{
+                            border: 'none',
+                            background: playbackRate === rate ? 'var(--accent)' : 'transparent',
+                            color: playbackRate === rate ? '#fff' : 'var(--text-subtle)',
+                            borderRadius: '4px',
+                            padding: '3px 7px',
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {rate}x
+                        </button>
+                      ))}
+                    </div>
+
+                    <a
+                      href={`${API_BASE}/${currentAnalysisId}/download/annotated`}
+                      download
+                      style={{ textDecoration: 'none' }}
+                    >
+                      <Button3D blue style={{ padding: '6px 12px', fontSize: '0.74rem' }}>
+                        <Download size={13} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                        <BtnTxt>Download MP4</BtnTxt>
+                      </Button3D>
+                    </a>
+                  </div>
+                </div>
+              </CardRaised>
+
+              {/* Interactive Timeline Strip with Live Playhead */}
+              <CardRaised style={{ padding: '16px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Activity size={16} color="var(--accent)" />
+                    <h3 style={{ margin: 0, fontSize: '0.88rem', fontWeight: 700 }}>Activity Timeline per Person</h3>
+                  </div>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    Current Time: <strong style={{ color: 'var(--accent)' }}>{fmtDuration(currentTime)}</strong> · Click anywhere to seek
+                  </span>
+                </div>
+
+                {/* Timeline Bands Container */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', position: 'relative' }}>
+                  {analysisDetails.summary?.persons?.map((person) => {
+                    const pRows = timelineRows.filter(r => parseInt(r.track_id) === person.track_id)
+
+                    return (
+                      <div key={person.track_id} style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                        <span style={{
+                          fontSize: '0.74rem', fontWeight: 800, width: '48px',
+                          color: STATE_COLORS[person.final_state] || 'var(--text)',
+                          fontFamily: 'monospace'
                         }}>
-                          {person.person_name}
+                          {formatTrackName(person.track_id)}
+                        </span>
+
+                        <div
+                          style={{
+                            flex: 1, height: '22px', background: 'var(--surface-2)',
+                            borderRadius: '6px', position: 'relative', overflow: 'hidden',
+                            cursor: 'pointer', border: '1px solid var(--glass-border)'
+                          }}
+                          onClick={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect()
+                            const clickPos = (e.clientX - rect.left) / rect.width
+                            seekVideo(clickPos * dur)
+                          }}
+                        >
+                          {pRows.length > 0 ? (
+                            pRows.map((r, i) => {
+                              const pos = (parseFloat(r.timestamp) / dur) * 100
+                              const col = STATE_COLORS[r.state] || '#94a3b8'
+                              return (
+                                <div
+                                  key={i}
+                                  title={`${r.timestamp}s: ${r.posture} · ${r.state}`}
+                                  style={{
+                                    position: 'absolute',
+                                    left: `${pos}%`,
+                                    width: '3.5px',
+                                    top: 0,
+                                    bottom: 0,
+                                    background: col,
+                                  }}
+                                />
+                              )
+                            })
+                          ) : (
+                            <div
+                              style={{
+                                position: 'absolute',
+                                left: `${(person.first_seen / dur) * 100}%`,
+                                width: `${Math.max(1, ((person.last_seen - person.first_seen) / dur) * 100)}%`,
+                                top: 0, bottom: 0,
+                                background: STATE_COLORS[person.final_state] || 'var(--accent)',
+                                opacity: 0.8
+                              }}
+                            />
+                          )}
+
+                          {/* Live Playhead Needle */}
+                          <div
+                            style={{
+                              position: 'absolute',
+                              left: `${(currentTime / dur) * 100}%`,
+                              top: 0,
+                              bottom: 0,
+                              width: '2px',
+                              background: '#ef4444',
+                              boxShadow: '0 0 6px #ef4444',
+                              zIndex: 10,
+                              pointerEvents: 'none',
+                            }}
+                          />
                         </div>
-                        <div style={{ fontSize: '0.67rem', color: 'var(--text-subtle)', marginTop: '3px' }}>
-                          {person.appearances}\u00d7 seen \u00b7 {fmtDuration(person.first_seen)}\u2013{fmtDuration(person.last_seen)}
-                        </div>
-                        {person.avg_similarity != null && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginTop: '6px' }}>
-                            <div style={{ flex: 1, height: 3, background: 'var(--border)', borderRadius: 2, overflow: 'hidden' }}>
-                              <div style={{
-                                height: '100%', borderRadius: 2,
-                                width: `${(person.avg_similarity * 100).toFixed(0)}%`,
-                                background: person.avg_similarity >= 0.7 ? 'var(--success)' : 'var(--warning)',
-                              }} />
-                            </div>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                {/* Timeline Time Ruler */}
+                <div style={{
+                  display: 'flex', justifyContent: 'space-between',
+                  fontSize: '0.68rem', color: 'var(--text-muted)',
+                  marginLeft: '60px', marginTop: '6px', fontFamily: 'monospace'
+                }}>
+                  <span>0:00</span>
+                  <span>{fmtDuration(dur * 0.25)}</span>
+                  <span>{fmtDuration(dur * 0.50)}</span>
+                  <span>{fmtDuration(dur * 0.75)}</span>
+                  <span>{fmtDuration(dur)}</span>
+                </div>
+
+                {/* Timeline Legend */}
+                <div style={{
+                  display: 'flex', gap: '14px', flexWrap: 'wrap',
+                  marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--glass-border)',
+                  fontSize: '0.72rem'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <div style={{ width: '10px', height: '10px', borderRadius: '2px', background: '#22c55e' }} />
+                    <span>Active / Working</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <div style={{ width: '10px', height: '10px', borderRadius: '2px', background: '#f59e0b' }} />
+                    <span>Low Movement</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <div style={{ width: '10px', height: '10px', borderRadius: '2px', background: '#f97316' }} />
+                    <span>Idle</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <div style={{ width: '10px', height: '10px', borderRadius: '2px', background: '#ef4444' }} />
+                    <span>Prolonged Idle</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <div style={{ width: '10px', height: '10px', borderRadius: '2px', background: '#d946ef' }} />
+                    <span>Lying Down</span>
+                  </div>
+                </div>
+              </CardRaised>
+            </div>
+
+            {/* Right Column: Per-Person Breakdown Cards */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>
+                  Persons Breakdown ({analysisDetails.summary?.persons?.length || 0})
+                </h3>
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Click card to jump to appearance</span>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '680px', overflowY: 'auto', paddingRight: '4px' }}>
+                {analysisDetails.summary?.persons?.map((person) => {
+                  const stateColor = STATE_COLORS[person.final_state] || '#94a3b8'
+                  const isVisibleNow = currentTime >= person.first_seen && currentTime <= person.last_seen
+
+                  return (
+                    <div
+                      key={person.track_id}
+                      onClick={() => seekVideo(person.first_seen)}
+                      style={{
+                        padding: '14px 16px', borderRadius: '12px',
+                        background: isVisibleNow ? 'rgba(34, 211, 238, 0.08)' : 'var(--surface-2)',
+                        border: `1.5px solid ${isVisibleNow ? 'var(--accent)' : 'var(--glass-border)'}`,
+                        cursor: 'pointer', transition: 'all 0.15s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        if (!isVisibleNow) e.currentTarget.style.borderColor = stateColor
+                      }}
+                      onMouseLeave={(e) => {
+                        if (!isVisibleNow) e.currentTarget.style.borderColor = 'var(--glass-border)'
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{
+                            padding: '3px 8px', borderRadius: '6px',
+                            background: stateColor, color: '#fff',
+                            fontSize: '0.78rem', fontWeight: 800, fontFamily: 'monospace'
+                          }}>
+                            {formatTrackName(person.track_id)}
+                          </span>
+                          <span style={{ fontWeight: 700, fontSize: '0.86rem' }}>
+                            {person.dominant_posture}
+                          </span>
+                          {isVisibleNow && (
                             <span style={{
-                              fontSize: '0.64rem', fontWeight: 700, flexShrink: 0,
-                              color: person.avg_similarity >= 0.7 ? 'var(--success)' : 'var(--warning)',
+                              fontSize: '0.68rem', padding: '1px 6px', borderRadius: '4px',
+                              background: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 700
                             }}>
-                              {(person.avg_similarity * 100).toFixed(0)}%
+                              IN FRAME
                             </span>
-                          </div>
-                        )}
+                          )}
+                        </div>
+
+                        <span style={{
+                          fontSize: '0.72rem', fontWeight: 700,
+                          color: stateColor, textTransform: 'uppercase'
+                        }}>
+                          {person.final_state}
+                        </span>
+                      </div>
+
+                      {/* Stats grid */}
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', fontSize: '0.74rem', color: 'var(--text-subtle)' }}>
+                        <div>Visible: <strong>{fmtDuration(person.visible_seconds)}</strong> ({fmtDuration(person.first_seen)} → {fmtDuration(person.last_seen)})</div>
+                        <div>Active: <strong style={{ color: '#22c55e' }}>{fmtDuration(person.active_seconds)}</strong></div>
+                        <div>Idle: <strong style={{ color: '#f97316' }}>{fmtDuration(person.idle_seconds)}</strong></div>
+                        <div>Longest Idle: <strong>{fmtDuration(person.longest_idle_seconds)}</strong> ({person.idle_episodes} eps)</div>
+                      </div>
+
+                      {/* Activity Rate Progress Bar */}
+                      <div style={{ marginTop: '10px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.70rem', marginBottom: '3px' }}>
+                          <span>Activity Rate</span>
+                          <strong>{Math.round(person.activity_rate * 100)}%</strong>
+                        </div>
+                        <div style={{ height: '6px', borderRadius: '3px', background: 'var(--surface)', overflow: 'hidden' }}>
+                          <div style={{
+                            height: '100%',
+                            width: `${Math.round(person.activity_rate * 100)}%`,
+                            background: '#22c55e',
+                            borderRadius: '3px'
+                          }} />
+                        </div>
                       </div>
                     </div>
                   )
                 })}
               </div>
-            ) : (
-              <EmptyState
-                icon={<UserX size={24} strokeWidth={1.5} />}
-                title="No Persons Detected"
-                message="The video analysis did not detect any faces in the footage."
-              />
-            )}
-          </CardWithIcon>
-
-          {/* Detection timeline */}
-          <CardWithIcon
-            icon={<List size={ICON_SIZE} strokeWidth={ICON_STROKE} />}
-            title="Detection Timeline"
-            bodyStyle={{ padding: '16px 20px' }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px', marginBottom: '12px' }}>
-              {[
-                { key: 'all',       label: `All (${result.detections.length})`,  icon: <List size={12} strokeWidth={2} /> },
-                { key: 'known',     label: 'Known',                              icon: <BadgeCheck size={12} strokeWidth={2} /> },
-                { key: 'uncertain', label: 'Uncertain',                           icon: <HelpCircle size={12} strokeWidth={2} /> },
-                { key: 'unknown',   label: 'Unknown',                             icon: <X size={12} strokeWidth={2} /> },
-              ].map(({ key, label, icon }) => (
-                <button key={key} onClick={() => setFilter(key)} style={{
-                  padding: '4px 12px', borderRadius: 9999, cursor: 'pointer',
-                  fontSize: '0.68rem', fontWeight: 600, fontFamily: "'Rajdhani', 'Inter', sans-serif",
-                  display: 'inline-flex', alignItems: 'center', gap: 5, textTransform: 'uppercase',
-                  letterSpacing: '0.03em',
-                  background: filter === key ? 'var(--accent)' : 'var(--surface-2)',
-                  color: filter === key ? 'var(--accent-contrast)' : 'var(--text-muted)',
-                  border: `1px solid ${filter === key ? 'var(--accent)' : 'var(--border)'}`,
-                  transition: 'all 150ms',
-                }}>{icon}{label}</button>
-              ))}
             </div>
+          </div>
 
-            <div style={{
-              background: 'var(--surface)', border: '1px solid var(--border)',
-              borderRadius: 11, overflow: 'hidden',
-              maxHeight: 420, overflowY: 'auto',
-            }}>
-              {filteredDets.length === 0 ? (
-                <EmptyState
-                  icon={<VideoOff size={22} strokeWidth={1.5} />}
-                  title="No Detections"
-                  message={`No ${filter !== 'all' ? filter + ' ' : ''}detections found in this video.`}
-                />
+          {/* Events Table & Styled Executive Report */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 1fr)', gap: '20px' }}>
+
+            {/* Debounced Events Table */}
+            <CardRaised style={{ padding: '20px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>
+                    Debounced Activity Episodes ({analysisDetails.events?.length || 0})
+                  </h3>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    Continuous stretches of idle or anomalous activity
+                  </span>
+                </div>
+              </div>
+
+              {(!analysisDetails.events || analysisDetails.events.length === 0) ? (
+                <p style={{ fontSize: '0.82rem', color: 'var(--text-subtle)', textAlign: 'center', padding: '20px 0' }}>
+                  No idle or anomalous episodes detected. All workers were active throughout their visible duration.
+                </p>
               ) : (
-                filteredDets.map((det, i) => {
-                  const sb = statusBg(det.status)
-                  return (
-                    <div key={i} className="det-row-va" style={{
-                      display: 'flex', alignItems: 'center', gap: '10px',
-                      padding: '9px 14px',
-                      borderBottom: i < filteredDets.length - 1 ? '1px solid var(--surface-2)' : 'none',
-                      background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)',
-                      transition: 'background 120ms',
-                    }}>
-                      {/* Timestamp pill */}
-                      <div style={{
-                        fontFamily: 'monospace', fontSize: '0.7rem', fontWeight: 700,
-                        color: 'var(--accent)', background: 'var(--accent-soft)',
-                        border: '1px solid var(--accent-ring)',
-                        padding: '3px 8px', borderRadius: 5, flexShrink: 0, minWidth: '46px', textAlign: 'center',
-                      }}>
-                        {fmtDuration(det.timestamp)}
-                      </div>
-
-                      {/* Face thumbnail */}
-                      {det.thumbnail ? (
-                        <div style={{
-                          width: 34, height: 34, borderRadius: 6,
-                          overflow: 'hidden', border: '1px solid var(--border)', flexShrink: 0,
-                        }}>
-                          <img src={det.thumbnail} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        </div>
-                      ) : (
-                        <div style={{
-                          width: 34, height: 34, borderRadius: 6, flexShrink: 0,
-                          background: det.status === 'unknown' ? 'var(--danger-soft)' : nameColor(det.person_name),
-                          display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          color: '#fff',
-                        }}>
-                          {det.status === 'unknown' ? <User size={14} strokeWidth={2} /> : <span style={{ fontSize: '0.7rem', fontWeight: 700 }}>{initials(det.person_name)}</span>}
-                        </div>
-                      )}
-
-                      {/* Name */}
-                      <div style={{
-                        fontSize: '0.82rem', fontWeight: 600, flex: 1, minWidth: 0,
-                        color: statusColor(det.status),
-                        whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                      }}>
-                        {det.person_name}
-                      </div>
-
-                      {/* Similarity */}
-                      {det.similarity != null && (
-                        <span style={{
-                          fontSize: '0.7rem', fontWeight: 700, flexShrink: 0,
-                          color: det.similarity >= 0.7 ? 'var(--success)' : 'var(--warning)',
-                          background: det.similarity >= 0.7 ? 'var(--success-soft)' : 'var(--warning-soft)',
-                          border: `1px solid ${det.similarity >= 0.7 ? '#bbf7d0' : '#fde68a'}`,
-                          padding: '2px 7px', borderRadius: 4,
-                        }}>
-                          {(det.similarity * 100).toFixed(1)}%
-                        </span>
-                      )}
-
-                      {/* Status badge */}
-                      <span style={{
-                        fontSize: '0.6rem', fontWeight: 700, letterSpacing: '0.07em',
-                        textTransform: 'uppercase', flexShrink: 0,
-                        padding: '2px 7px', borderRadius: 4,
-                        display: 'inline-flex', alignItems: 'center', gap: 3,
-                        background: sb.bg, color: sb.color, border: `1px solid ${sb.border}`,
-                      }}>
-                        {statusIcon(det.status)}
-                        {det.status}
-                      </span>
-                    </div>
-                  )
-                })
+                <div style={{ overflowX: 'auto', maxHeight: '420px' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid var(--glass-border)', textAlign: 'left', color: 'var(--text-muted)' }}>
+                        <th style={{ padding: '8px 6px' }}>Event</th>
+                        <th style={{ padding: '8px 6px' }}>Person</th>
+                        <th style={{ padding: '8px 6px' }}>Type</th>
+                        <th style={{ padding: '8px 6px' }}>Start</th>
+                        <th style={{ padding: '8px 6px' }}>Duration</th>
+                        <th style={{ padding: '8px 6px' }}>Posture</th>
+                        <th style={{ padding: '8px 6px' }}>Snapshot</th>
+                        <th style={{ padding: '8px 6px', textAlign: 'right' }}>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {analysisDetails.events.map((ev) => {
+                        const col = STATE_COLORS[ev.type] || 'var(--text)'
+                        return (
+                          <tr key={ev.event_id} style={{ borderBottom: '1px solid var(--glass-border-soft)' }}>
+                            <td style={{ padding: '8px 6px', fontWeight: 600 }}>{ev.event_id}</td>
+                            <td style={{ padding: '8px 6px', fontWeight: 700 }}>{formatTrackName(ev.track_id)}</td>
+                            <td style={{ padding: '8px 6px' }}>
+                              <span style={{
+                                padding: '2px 6px', borderRadius: '4px',
+                                background: `${col}22`, color: col, fontWeight: 700, fontSize: '0.70rem'
+                              }}>
+                                {ev.type}
+                              </span>
+                            </td>
+                            <td style={{ padding: '8px 6px' }}>{fmtDuration(ev.start_ts)}</td>
+                            <td style={{ padding: '8px 6px' }}>{fmtDuration(ev.duration_seconds)}</td>
+                            <td style={{ padding: '8px 6px' }}>{ev.posture_during}</td>
+                            <td style={{ padding: '8px 6px' }}>
+                              {ev.snapshot ? (
+                                <img
+                                  src={`/api/video-analysis/${currentAnalysisId}/snapshot/${ev.snapshot.split('/').pop()}`}
+                                  alt="snapshot"
+                                  onClick={() => setPreviewSnapshot(`/api/video-analysis/${currentAnalysisId}/snapshot/${ev.snapshot.split('/').pop()}`)}
+                                  style={{
+                                    width: '32px', height: '32px', objectFit: 'cover',
+                                    borderRadius: '4px', cursor: 'pointer', border: '1px solid var(--glass-border)'
+                                  }}
+                                />
+                              ) : '—'}
+                            </td>
+                            <td style={{ padding: '8px 6px', textAlign: 'right' }}>
+                              <Button3D
+                                onClick={() => seekVideo(ev.start_ts)}
+                                style={{ padding: '3px 8px', fontSize: '0.70rem' }}
+                              >
+                                <Play size={10} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                                <BtnTxt>Seek</BtnTxt>
+                              </Button3D>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               )}
+            </CardRaised>
+
+            {/* Styled Executive Markdown Report Viewer */}
+            <CardRaised style={{ padding: '20px', maxHeight: '520px', overflowY: 'auto' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <FileText size={16} color="var(--accent)" /> Written Executive Report
+                </h3>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    onClick={copyReportText}
+                    style={{
+                      background: 'none', border: 'none', color: 'var(--text-subtle)',
+                      cursor: 'pointer', fontSize: '0.72rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px'
+                    }}
+                  >
+                    {copiedReport ? <Check size={12} color="#22c55e" /> : <Copy size={12} />}
+                    {copiedReport ? 'Copied' : 'Copy'}
+                  </button>
+
+                  <a
+                    href={`${API_BASE}/${currentAnalysisId}/download/report`}
+                    download
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <button style={{
+                      background: 'none', border: 'none', color: 'var(--accent)',
+                      cursor: 'pointer', fontSize: '0.72rem', fontWeight: 600
+                    }}>
+                      Download .md ↓
+                    </button>
+                  </a>
+                </div>
+              </div>
+
+              <div style={{
+                background: 'var(--surface-2)', padding: '16px', borderRadius: '10px',
+                fontSize: '0.80rem', lineHeight: '1.65', color: 'var(--text)',
+                border: '1px solid var(--glass-border)'
+              }}>
+                <div style={{ fontWeight: 800, fontSize: '1.0rem', marginBottom: '8px', color: 'var(--accent)' }}>
+                  Video Analysis Summary Report
+                </div>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-subtle)', marginBottom: '14px' }}>
+                  Source: <strong>{analysisDetails.summary?.source_filename}</strong> · Duration: <strong>{fmtDuration(analysisDetails.summary?.duration_seconds)}</strong> · Persons: <strong>{analysisDetails.summary?.unique_persons}</strong>
+                </div>
+
+                <div style={{ marginBottom: '14px' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.84rem', marginBottom: '4px' }}>Overall Metrics</div>
+                  <ul style={{ margin: '0 0 10px 18px', padding: 0 }}>
+                    <li>Combined Active Time: <strong>{fmtDuration(analysisDetails.summary?.aggregate?.active_seconds)} ({Math.round((analysisDetails.summary?.aggregate?.activity_rate || 0) * 100)}%)</strong></li>
+                    <li>Combined Idle Time: <strong>{fmtDuration(analysisDetails.summary?.aggregate?.idle_seconds)}</strong></li>
+                  </ul>
+                </div>
+
+                <div style={{ marginBottom: '14px' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.84rem', marginBottom: '4px' }}>Posture Distribution</div>
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    {Object.entries(analysisDetails.summary?.posture_seconds || {}).map(([post, secs]) => (
+                      <span key={post} style={{
+                        padding: '2px 8px', borderRadius: '4px',
+                        background: 'var(--surface)', border: '1px solid var(--glass-border)',
+                        fontSize: '0.72rem'
+                      }}>
+                        {post}: <strong>{fmtDuration(secs)}</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '0.84rem', marginBottom: '4px' }}>Per-Person Details</div>
+                  {analysisDetails.summary?.persons?.map(p => (
+                    <div key={p.track_id} style={{ marginBottom: '6px', fontSize: '0.76rem' }}>
+                      • <strong>{formatTrackName(p.track_id)} ({p.dominant_posture}):</strong> Active {fmtDuration(p.active_seconds)} ({Math.round(p.activity_rate * 100)}%), Idle {fmtDuration(p.idle_seconds)}, Final: {p.final_state}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </CardRaised>
+          </div>
+
+          {/* Downloads Bar */}
+          <CardRaised style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+            <div style={{ fontSize: '0.84rem', fontWeight: 700 }}>
+              Export Analysis Files & Datasets:
             </div>
-          </CardWithIcon>
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <a href={`${API_BASE}/${currentAnalysisId}/download/summary`} download style={{ textDecoration: 'none' }}>
+                <Button3D style={{ padding: '6px 12px', fontSize: '0.74rem' }}>
+                  <Download size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                  <BtnTxt>summary.json</BtnTxt>
+                </Button3D>
+              </a>
+
+              <a href={`${API_BASE}/${currentAnalysisId}/download/events`} download style={{ textDecoration: 'none' }}>
+                <Button3D style={{ padding: '6px 12px', fontSize: '0.74rem' }}>
+                  <Download size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                  <BtnTxt>events.json</BtnTxt>
+                </Button3D>
+              </a>
+
+              <a href={`${API_BASE}/${currentAnalysisId}/download/timeline`} download style={{ textDecoration: 'none' }}>
+                <Button3D style={{ padding: '6px 12px', fontSize: '0.74rem' }}>
+                  <Download size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                  <BtnTxt>timeline.csv</BtnTxt>
+                </Button3D>
+              </a>
+
+              <a href={`${API_BASE}/${currentAnalysisId}/download/report`} download style={{ textDecoration: 'none' }}>
+                <Button3D style={{ padding: '6px 12px', fontSize: '0.74rem' }}>
+                  <Download size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                  <BtnTxt>report.md</BtnTxt>
+                </Button3D>
+              </a>
+            </div>
+          </CardRaised>
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════════
+          VIEW 4: HISTORY (Past Runs Table)
+          ═══════════════════════════════════════════════════════════════════════ */}
+      {activeView === 'history' && (
+        <CardRaised style={{ padding: '24px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
+            <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>Past Video Analyses</h2>
+            <Button3D onClick={loadHistory} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
+              <RefreshCw size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+              <BtnTxt>Refresh</BtnTxt>
+            </Button3D>
+          </div>
+
+          {historyList.length === 0 ? (
+            <p style={{ textAlign: 'center', padding: '40px 0', color: 'var(--text-subtle)', fontSize: '0.86rem' }}>
+              No past video analyses found. Upload a video to start your first analysis.
+            </p>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--glass-border)', textAlign: 'left', color: 'var(--text-muted)' }}>
+                    <th style={{ padding: '10px 8px' }}>File Name</th>
+                    <th style={{ padding: '10px 8px' }}>Analysis ID</th>
+                    <th style={{ padding: '10px 8px' }}>Date</th>
+                    <th style={{ padding: '10px 8px' }}>Duration</th>
+                    <th style={{ padding: '10px 8px' }}>People</th>
+                    <th style={{ padding: '10px 8px' }}>Activity Rate</th>
+                    <th style={{ padding: '10px 8px' }}>Status</th>
+                    <th style={{ padding: '10px 8px', textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historyList.map((job) => {
+                    const isDone = job.status === 'COMPLETED'
+                    return (
+                      <tr
+                        key={job.analysis_id}
+                        style={{ borderBottom: '1px solid var(--glass-border-soft)' }}
+                      >
+                        <td style={{ padding: '10px 8px', fontWeight: 600 }}>{job.source_filename}</td>
+                        <td style={{ padding: '10px 8px', fontFamily: 'monospace', fontSize: '0.74rem', color: 'var(--text-subtle)' }}>
+                          {job.analysis_id}
+                        </td>
+                        <td style={{ padding: '10px 8px', color: 'var(--text-subtle)' }}>{fmtDate(job.started_at)}</td>
+                        <td style={{ padding: '10px 8px' }}>
+                          {job.summary?.duration_seconds ? fmtDuration(job.summary.duration_seconds) : '—'}
+                        </td>
+                        <td style={{ padding: '10px 8px' }}>
+                          {job.summary?.unique_persons != null ? job.summary.unique_persons : '—'}
+                        </td>
+                        <td style={{ padding: '10px 8px' }}>
+                          {job.summary?.activity_rate != null ? `${Math.round(job.summary.activity_rate * 100)}%` : '—'}
+                        </td>
+                        <td style={{ padding: '10px 8px' }}>
+                          <span style={{
+                            padding: '2px 8px', borderRadius: '4px',
+                            background: isDone ? 'rgba(34, 197, 94, 0.15)' : 'rgba(245, 158, 11, 0.15)',
+                            color: isDone ? '#22c55e' : '#f59e0b',
+                            fontWeight: 700, fontSize: '0.72rem'
+                          }}>
+                            {job.status}
+                          </span>
+                        </td>
+                        <td style={{ padding: '10px 8px', textAlign: 'right' }}>
+                          <div style={{ display: 'inline-flex', gap: '6px' }}>
+                            {isDone && (
+                              <Button3D
+                                blue
+                                onClick={() => loadAnalysisDetails(job.analysis_id)}
+                                style={{ padding: '4px 10px', fontSize: '0.72rem' }}
+                              >
+                                <Eye size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                                <BtnTxt>Open</BtnTxt>
+                              </Button3D>
+                            )}
+                            <Button3D
+                              danger
+                              onClick={(e) => handleDelete(job.analysis_id, e)}
+                              style={{ padding: '4px 8px', fontSize: '0.72rem' }}
+                            >
+                              <Trash2 size={12} />
+                            </Button3D>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardRaised>
+      )}
+
+      {/* Snapshot Preview Modal */}
+      {previewSnapshot && (
+        <div
+          onClick={() => setPreviewSnapshot(null)}
+          style={{
+            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            zIndex: 9999, padding: '20px', backdropFilter: 'blur(4px)'
+          }}
+        >
+          <div style={{ position: 'relative', maxWidth: '640px', width: '100%' }}>
+            <img
+              src={previewSnapshot}
+              alt="Snapshot preview"
+              style={{ width: '100%', borderRadius: '12px', display: 'block', border: '1px solid var(--glass-border)' }}
+            />
+            <button
+              onClick={() => setPreviewSnapshot(null)}
+              style={{
+                position: 'absolute', top: '10px', right: '10px',
+                background: 'rgba(0,0,0,0.6)', border: 'none', color: '#fff',
+                borderRadius: '50%', width: '32px', height: '32px', cursor: 'pointer',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '16px'
+              }}
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
     </div>

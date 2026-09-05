@@ -97,7 +97,7 @@ export default function SplashScreen() {
             width: '10px',
             height: '10px',
             borderRadius: '50%',
-            background: '#7eb85a',
+            background: 'var(--accent)',
             boxShadow: '0 0 16px rgba(126,184,90,0.6)',
           }} />
         </div>

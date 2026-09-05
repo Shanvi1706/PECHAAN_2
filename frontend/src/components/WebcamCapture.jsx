@@ -300,7 +300,7 @@ export default function WebcamCapture({ onCapture, captureCount }) {
             box-shadow: 0 0 0 0 rgba(61, 122, 46, 0);
           }
           100% {
-            border-color: #3d7a2e;
+            border-color: var(--accent-strong);
             box-shadow: 0 0 0 3px rgba(61, 122, 46, 0.1);
           }
         }
@@ -550,7 +550,7 @@ export default function WebcamCapture({ onCapture, captureCount }) {
               position: 'absolute',
               top: '12px',
               right: '12px',
-              background: 'linear-gradient(135deg, #3d7a2e 0%, #2e5f22 100%)',
+              background: 'linear-gradient(135deg, var(--accent-strong) 0%, var(--accent-strong) 100%)',
               color: '#fff',
               borderRadius: '9999px',
               padding: '6px 14px',
@@ -577,7 +577,7 @@ export default function WebcamCapture({ onCapture, captureCount }) {
             background: streaming
               ? justCaptured
                 ? 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)'
-                : 'linear-gradient(135deg, #3d7a2e 0%, #2e5f22 100%)'
+                : 'linear-gradient(135deg, var(--accent-strong) 0%, var(--accent-strong) 100%)'
               : 'linear-gradient(135deg, var(--surface-3) 0%, var(--border-strong) 100%)',
             border: 'none',
             color: streaming ? '#fff' : 'var(--text-subtle)',

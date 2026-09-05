@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { CardRaised, Button3D, BtnTxt, Text3D, NeuInput, NeuToggle } from '../components/Neumorph.jsx'
+import SystemLogManager from '../components/SystemLogManager.jsx'
 
 /* ── Toggle switch ────────────────────────────────────────────────────────── */
 function Toggle({ value, onChange }) {
@@ -162,6 +163,97 @@ export default function Settings() {
   const [poseSettings, setPoseSettings] = useState(null)
   const [poseSaving, setPoseSaving] = useState(false)
   const [poseSaved, setPoseSaved] = useState(false)
+
+  /* ── Data Management (Super Export / Super Import) ────────────────────── */
+  const [exportBusy,   setExportBusy]   = useState(false)
+  const [exportStep,   setExportStep]   = useState('')
+  const [importFile,   setImportFile]   = useState(null)
+  const [previewData,  setPreviewData]  = useState(null)
+  const [importBusy,   setImportBusy]   = useState(false)
+  const [importResult, setImportResult] = useState(null)
+  const [importError,  setImportError]  = useState('')
+
+  const EXPORT_STEPS = [
+    'Collecting worker data…',
+    'Collecting attendance & activity logs…',
+    'Collecting settings…',
+    'Packing images…',
+    'Creating archive…',
+  ]
+
+  const handleSuperExport = async () => {
+    if (exportBusy) return
+    setExportBusy(true); setExportStep(EXPORT_STEPS[0])
+    // The server builds the whole ZIP in one request — cycle through friendly
+    // step messages while we wait so progress feels alive without blocking.
+    let i = 0
+    const stepper = setInterval(() => {
+      i = Math.min(i + 1, EXPORT_STEPS.length - 1)
+      setExportStep(EXPORT_STEPS[i])
+    }, 900)
+    try {
+      const r = await fetch('/api/backup/export')
+      if (!r.ok) {
+        const e = await r.json().catch(() => ({}))
+        throw new Error(e.detail || `Export failed (${r.status})`)
+      }
+      const blob = await r.blob()
+      const cd  = r.headers.get('Content-Disposition') || ''
+      const m   = cd.match(/filename="?([^"]+)"?/)
+      const name = m ? m[1] : `PECHAAN_Backup_${new Date().toISOString().slice(0,10)}.zip`
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url; a.download = name
+      document.body.appendChild(a); a.click(); a.remove()
+      URL.revokeObjectURL(url)
+      setExportStep('Backup complete.')
+    } catch (e) {
+      setExportStep(`Export failed — ${e.message}`)
+    } finally {
+      clearInterval(stepper)
+      setTimeout(() => { setExportBusy(false); setExportStep('') }, 2200)
+    }
+  }
+
+  const handleImportPick = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    setImportResult(null); setImportError(''); setPreviewData(null)
+    if (!file) return
+    if (!file.name.toLowerCase().endsWith('.zip')) {
+      setImportError('Please choose a PECHAAN backup .zip file.'); return
+    }
+    setImportFile(file)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const r = await fetch('/api/backup/preview', { method: 'POST', body: fd })
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.detail || `Preview failed (${r.status})`)
+      setPreviewData(d)
+    } catch (err) {
+      setImportFile(null)
+      setImportError(err.message)
+    }
+  }
+
+  const handleImportCommit = async () => {
+    if (!importFile || importBusy) return
+    setImportBusy(true); setImportError('')
+    try {
+      const fd = new FormData()
+      fd.append('file', importFile)
+      const r = await fetch('/api/backup/import', { method: 'POST', body: fd })
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.detail?.message || d.detail || `Import failed (${r.status})`)
+      setImportResult(d.result || d)
+      setPreviewData(null); setImportFile(null)
+    } catch (err) {
+      setImportError(typeof err.message === 'string' ? err.message : 'Import failed')
+    } finally {
+      setImportBusy(false)
+    }
+  }
 
   const loadAttendanceSettings = useCallback(async () => {
     try {
@@ -423,7 +515,7 @@ export default function Settings() {
           cursor: pointer;
           background: linear-gradient(
             to right,
-            #3d7a2e 0%, #3d7a2e ${sliderFill}%,
+            var(--accent) 0%, var(--accent) ${sliderFill}%,
             var(--border) ${sliderFill}%, var(--border) 100%
           );
           box-shadow: inset 0 1px 2px rgba(0,0,0,0.05);
@@ -435,16 +527,16 @@ export default function Settings() {
           width: 20px; 
           height: 20px; 
           border-radius: 50%;
-          background: linear-gradient(135deg, #3d7a2e, #7eb85a);
+          background: linear-gradient(135deg, var(--accent), var(--accent-strong));
           border: 3px solid #fff;
-          box-shadow: 0 2px 8px rgba(61, 122, 46, 0.5);
+          box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 50%, transparent);
           transition: all 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
           cursor: grab;
         }
 
         input[type='range'].pehchan-slider::-webkit-slider-thumb:hover {
           transform: scale(1.15);
-          box-shadow: 0 4px 12px rgba(61, 122, 46, 0.6);
+          box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 60%, transparent);
         }
 
         input[type='range'].pehchan-slider::-webkit-slider-thumb:active {
@@ -457,8 +549,8 @@ export default function Settings() {
           height: 18px; 
           border-radius: 50%; 
           border: 3px solid #fff;
-          background: linear-gradient(135deg, #3d7a2e, #7eb85a);
-          box-shadow: 0 2px 8px rgba(61, 122, 46, 0.5);
+          background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+          box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 50%, transparent);
           cursor: grab;
           transition: all 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
         }
@@ -564,7 +656,7 @@ export default function Settings() {
         {/* ── Admin Access ──────────────────────────────────────────────── */}
         <Section title="Admin Access" delay={0.08}>
           {[
-            { id: 'persons',  label: 'Personnel',     desc: 'Let admin accounts view & manage registered personnel.' },
+            { id: 'persons',  label: 'Workers',        desc: 'Let admin accounts view & manage registered workers.' },
             { id: 'archived', label: 'Archived',      desc: 'Let admin accounts view & restore archived personnel.' },
             { id: 'report',   label: 'Attendance',    desc: 'Let admin accounts view attendance reports.' },
             { id: 'premises', label: 'Premises',      desc: 'Let admin accounts view premises analytics.' },
@@ -640,12 +732,12 @@ export default function Settings() {
                 />
               </Row>
               <Row
-                label="Civilian Late Deduction (₹)"
+                label="Late Deduction (₹)"
                 description={
                   <>
-                    Flat fee deducted per late entry for civilian personnel only.<br />
+                    Flat fee deducted per late entry — applies to Worker-type records only.<br />
                     <span style={{color:'var(--text-subtle)',fontSize:'0.72rem'}}>
-                      सिविलियन कर्मियों के लेट एंट्री पर कटने वाला फ़्लैट चार्ज (₹)। केवल सिविलियन पर लागू।
+                      लेट एंट्री पर कटने वाला फ़्लैट चार्ज (₹)। केवल Worker प्रकार के रिकॉर्ड पर लागू।
                     </span>
                   </>
                 }
@@ -1032,6 +1124,96 @@ export default function Settings() {
           )}
         </Section>
 
+        {/* ── Data Management (Super Export / Super Import) ──────────────── */}
+        <Section title="Data Management" delay={0.19}>
+          <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+
+            {/* Super Export card */}
+            <div className="glass-inset glass-lift" style={{ padding: '16px', display: 'flex', gap: '14px', alignItems: 'flex-start' }}>
+              <span style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                width: 42, height: 42, borderRadius: 12, flexShrink: 0,
+                background: 'var(--accent-soft)', color: 'var(--accent)', fontSize: '1.2rem',
+              }}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: '0.92rem', marginBottom: '3px' }}>Super Export</div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-subtle)', lineHeight: 1.55 }}>
+                  Download one .zip with everything restorable: workers, face embeddings,
+                  attendance &amp; activity logs, camera configuration, system settings and
+                  snapshots. Secrets (.env keys, passwords, tokens) are never included.
+                  Importing it on another machine merges without deleting anything there.
+                </div>
+                {exportBusy && (
+                  <div style={{ marginTop: '10px', fontSize: '0.78rem', fontWeight: 600, color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ width: 12, height: 12, border: '2px solid var(--accent-ring)', borderTopColor: 'var(--accent)', borderRadius: '50%', animation: 'spin 0.7s linear infinite' }} />
+                    {exportStep}
+                  </div>
+                )}
+              </div>
+              <button onClick={handleSuperExport} disabled={exportBusy} style={{ ...btnConfirmSm, flexShrink: 0, opacity: exportBusy ? 0.6 : 1 }}>
+                {exportBusy ? 'Exporting…' : 'Export Backup'}
+              </button>
+            </div>
+
+            {/* Super Import card */}
+            <div className="glass-inset glass-lift" style={{ padding: '16px', display: 'flex', gap: '14px', alignItems: 'flex-start' }}>
+              <span style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                width: 42, height: 42, borderRadius: 12, flexShrink: 0,
+                background: 'var(--secondary-soft)', color: 'var(--secondary)', fontSize: '1.2rem',
+              }}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              </span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: '0.92rem', marginBottom: '3px' }}>Super Import</div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-subtle)', lineHeight: 1.55 }}>
+                  Restore a backup archive. Merge is non-destructive: existing workers are
+                  kept and enriched with missing fields from the backup; new workers are
+                  added; duplicates are detected by PEHCHAAN ID / ID numbers / phone.
+                  You'll see a preview before anything is written.
+                </div>
+                <label style={{ ...btnGhostSm, display: 'inline-flex', marginTop: '12px', cursor: importBusy ? 'wait' : 'pointer', opacity: importBusy ? 0.6 : 1 }}>
+                  {importBusy ? 'Importing…' : 'Choose Backup File…'}
+                  <input type="file" accept=".zip" style={{ display: 'none' }} onChange={handleImportPick} disabled={importBusy} />
+                </label>
+                {!importBusy && previewData && (
+                  <div style={{ fontSize: '0.75rem', color: 'var(--success)', fontWeight: 600, marginTop: '8px' }}>
+                    Archive validated — review the preview to continue.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Import result summary */}
+            {importResult && (
+              <div style={{ padding: '12px 16px', borderRadius: '9px', fontSize: '0.8rem', lineHeight: 1.65, background: 'var(--success-soft)', border: '1px solid var(--success)' }}>
+                <div style={{ fontWeight: 800, marginBottom: 4 }}>✓ Import complete — no existing data was deleted</div>
+                <div>Workers: <strong>{importResult.workers_added ?? 0} added</strong>, <strong>{importResult.workers_updated ?? 0} merged</strong>, <strong>{importResult.workers_skipped ?? 0} unchanged</strong></div>
+                <div>Embeddings: <strong>{importResult.embeddings_added ?? 0}</strong> · Attendance logs: <strong>{importResult.attendance_imported ?? 0}</strong> · Activity logs: <strong>{importResult.activity_imported ?? 0}</strong></div>
+                <div>History entries: <strong>{importResult.history_imported ?? 0}</strong> · Roles: <strong>{importResult.worker_roles_imported ?? 0}</strong> · Images: <strong>{importResult.images_imported ?? 0}</strong></div>
+                {(importResult.warnings?.length > 0) && (
+                  <div style={{ marginTop: 6, color: 'var(--warning)' }}>{importResult.warnings.length} warning(s): {importResult.warnings.slice(0, 3).join(' · ')}{importResult.warnings.length > 3 ? ' …' : ''}</div>
+                )}
+              </div>
+            )}
+
+            {importError && (
+              <div style={{ padding: '12px 16px', borderRadius: '9px', fontSize: '0.8rem', lineHeight: 1.6, background: 'var(--danger-soft)', border: '1px solid var(--danger)', color: 'var(--danger)', fontWeight: 600 }}>
+                ✕ {importError}
+              </div>
+            )}
+          </div>
+        </Section>
+
+        {/* ── System & Process Logs (PM2 & Auto-Download) ───────────────── */}
+        <Section title="System & Process Logs (PM2 / Auto-Download)" delay={0.18}>
+          <div style={{ padding: '18px 20px' }}>
+            <SystemLogManager />
+          </div>
+        </Section>
+
         {/* ── Hardware Info ──────────────────────────────────────────────── */}
         <Section title="Hardware" delay={0.2}>
           <div style={{ padding: '18px 20px' }}>
@@ -1204,7 +1386,7 @@ export default function Settings() {
                         <InfoCard 
                           label="VRAM Total" 
                           value={`${Math.round(hwInfo.gpu.mem_total_mb / 1024)} GB`} 
-                          accent="#3d7a2e"
+                          accent="var(--accent)"
                         />
                       )}
                       {hwInfo.gpu.mem_used_mb != null && (
@@ -1304,14 +1486,14 @@ export default function Settings() {
 
         {/* ── About ─────────────────────────────────────────────────────── */}
         <Section title="ℹAbout" delay={0.25}>
-          <Row 
-            last 
-            label="Pehchan — CyberJoar AI" 
-            description="Fully offline face detection & recognition platform."
+          <Row
+            last
+            label="PECHAAN 2.0 — Worker & Factory Intelligence"
+            description="Fully offline AI platform for worker attendance, activity and productivity intelligence."
           >
-            <span style={{ 
-              fontSize: '0.8rem', 
-              color: 'var(--text-subtle)', 
+            <span style={{
+              fontSize: '0.8rem',
+              color: 'var(--text-subtle)',
               fontWeight: 700,
               background: 'linear-gradient(135deg, var(--surface-3), var(--border))',
               border: '2px solid var(--border)',
@@ -1319,7 +1501,7 @@ export default function Settings() {
               borderRadius: '6px',
               letterSpacing: '-0.01em',
             }}>
-              v1.2.6
+              v2.0
             </span>
           </Row>
         </Section>
@@ -1432,18 +1614,64 @@ export default function Settings() {
           </div>
         </div>
       ), document.body)}
+      {/* ── Super Import preview dialog ─────────────────────────────────── */}
+      {previewData && createPortal((
+        <div
+          onClick={e => e.target === e.currentTarget && setPreviewData(null)}
+          style={{
+            position: 'fixed', inset: 0, zIndex: 9999,
+            background: 'var(--overlay)', backdropFilter: 'blur(6px)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px',
+          }}>
+          <div className="glass-panel" style={{
+            maxWidth: '460px', width: '100%', padding: '28px',
+            animation: 'slide-in-up 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)',
+          }}>
+            <div style={{ fontSize: '1.05rem', fontWeight: 800, marginBottom: '6px' }}>
+              Import this backup?
+            </div>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-subtle)', lineHeight: 1.55, marginBottom: '16px' }}>
+              Created {previewData.backup_info?.created_at ? new Date(previewData.backup_info.created_at).toLocaleString() : 'unknown'}.
+              Nothing existing will be deleted or overwritten — the backup is merged in.
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: '10px', marginBottom: '18px' }}>
+              {[
+                { label: 'New workers', value: previewData.workers?.new ?? 0, color: 'var(--success)' },
+                { label: 'Existing workers', value: previewData.workers?.existing ?? 0, color: 'var(--info)' },
+                { label: 'Conflicts', value: previewData.workers?.conflicts ?? 0, color: previewData.workers?.conflicts ? 'var(--warning)' : undefined },
+                { label: 'Embeddings', value: previewData.embeddings ?? 0 },
+                { label: 'Attendance logs', value: previewData.attendance_logs ?? 0 },
+                { label: 'Activity logs', value: previewData.activity_logs ?? 0 },
+              ].map(s => (
+                <div key={s.label} style={{ padding: '10px 12px', borderRadius: '9px', background: 'var(--surface-3)', border: '1px solid var(--glass-border-soft)' }}>
+                  <div style={{ fontSize: '0.62rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--text-subtle)', marginBottom: '3px' }}>{s.label}</div>
+                  <div style={{ fontSize: '1.15rem', fontWeight: 800, color: s.color || 'var(--text)' }}>{s.value}</div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', gap: '12px' }}>
+              <button onClick={() => setPreviewData(null)} style={{ ...btnGhostSm, flex: 1 }}>Cancel</button>
+              <button onClick={handleImportCommit} disabled={importBusy} style={{ ...btnConfirmSm, flex: 1, opacity: importBusy ? 0.6 : 1 }}>
+                {importBusy ? 'Importing…' : 'Import & Merge'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ), document.body)}
     </div>
   )
 }
 
 const btnGhostSm = {
-  background: 'linear-gradient(135deg, var(--surface-3), var(--border))', 
-  border: '2px solid var(--border)', 
+  background: 'linear-gradient(135deg, var(--surface-3), var(--border))',
+  border: '1px solid var(--border)',
   color: 'var(--text-muted)',
-  padding: '10px 18px', 
-  borderRadius: '8px', 
+  padding: '10px 18px',
+  borderRadius: '8px',
   cursor: 'pointer',
-  fontSize: '0.85rem', 
+  fontSize: '0.85rem',
   fontWeight: 700,
   transition: 'all 200ms cubic-bezier(0.34, 1.56, 0.64, 1)',
   letterSpacing: '-0.01em',

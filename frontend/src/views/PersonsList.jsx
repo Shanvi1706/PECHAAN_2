@@ -872,7 +872,7 @@ function EditModal({ person, onClose, onDone }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const set = k => e => setF(p => ({ ...p, [k]: e.target.value }))
-  // Regimental numbers end in a mandatory check-letter (e.g. "14827634L") — any
+  // Employee IDs end in a mandatory check-letter (e.g. "14827634L") — any
   // lowercase keystroke is upper-cased live, matching the Register form.
   const setRegimentalNumber = e => setF(p => ({ ...p, regimental_number: e.target.value.toUpperCase() }))
   const ranks = RANKS_BY_CATEGORY[f.category] || []
@@ -885,7 +885,7 @@ function EditModal({ person, onClose, onDone }) {
 
   const submit = async () => {
     if (isMil && f.regimental_number.trim() && !/[A-Za-z]$/.test(f.regimental_number.trim())) {
-      setErr('Regimental Number must end with a letter (e.g. 14827634L)')
+      setErr('Employee ID must end with a letter (e.g. EMP14827A)')
       return
     }
     setBusy(true); setErr('')
@@ -930,7 +930,7 @@ function EditModal({ person, onClose, onDone }) {
         <ModalField label="Phone"><input value={f.phone} onChange={set('phone')} placeholder="optional" style={modalInput} /></ModalField>
         {isMil ? (
           <>
-            <ModalField label="Regimental Number"><input value={f.regimental_number} onChange={setRegimentalNumber} style={modalInput} /></ModalField>
+            <ModalField label="Employee ID No."><input value={f.regimental_number} onChange={setRegimentalNumber} style={modalInput} /></ModalField>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
               <ModalField label="Category">
                 <select value={f.category} onChange={e => setF(p => ({ ...p, category: e.target.value, rank: '' }))} style={modalInput}>
@@ -1038,8 +1038,8 @@ function EditModal({ person, onClose, onDone }) {
           </>
         ) : isVip ? (
           <>
-            <ModalField label="VIP Reference Number"><input value={f.vip_number} onChange={set('vip_number')} style={modalInput} /></ModalField>
-            <ModalField label="VIP Category">
+            <ModalField label="Visitor Pass No."><input value={f.vip_number} onChange={set('vip_number')} style={modalInput} /></ModalField>
+            <ModalField label="Visitor Type">
               <select value={f.vip_category} onChange={set('vip_category')} style={modalInput}>
                 <option value="">—</option>{VIP_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
               </select>
@@ -1048,8 +1048,8 @@ function EditModal({ person, onClose, onDone }) {
           </>
         ) : (
           <>
-            <ModalField label="Suspect / Case Number"><input value={f.suspect_number} onChange={set('suspect_number')} style={modalInput} /></ModalField>
-            <ModalField label="Threat Level">
+            <ModalField label="Restricted Ref. No."><input value={f.suspect_number} onChange={set('suspect_number')} style={modalInput} /></ModalField>
+            <ModalField label="Alert Level">
               <select value={f.threat_level} onChange={set('threat_level')} style={modalInput}>
                 <option value="">—</option>{THREAT_LEVELS.map(t => <option key={t} value={t}>{t}</option>)}
               </select>
@@ -1086,7 +1086,7 @@ function ReportModal({ filters, onClose }) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
         <div>
           <div style={modalKicker}>Generate Report</div>
-          <div style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text)' }}>Export Personnel</div>
+          <div style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text)' }}>Export Workers</div>
         </div>
 
         <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
@@ -1140,7 +1140,7 @@ function ImportModal({ onClose, onDone }) {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
             <ImportChoiceCard icon="📄" title="Import Data" onClick={() => setMode('data')}
-              desc="Upload an Excel roster (Apprentice / Outsourcing / IP) to create or update Personnel records — no photos." />
+              desc="Upload an Excel roster (Apprentice / Outsourcing / IP) to create or update worker records — no photos." />
             <ImportChoiceCard icon="🖼️" title="Import Photos" onClick={() => setMode('photos')}
               desc="Upload a folder or ZIP file(s) of photos — filenames are scanned automatically for a phone/token/service number to find the right person." />
           </div>
@@ -1539,13 +1539,13 @@ export default function PersonsList() {
   const [error,    setError]    = useState(null)
   const [search,   setSearch]   = useState('')
   const [typeF,    setTypeF]    = useState('')
-  // Military — mirrors Register.jsx Step1's military branch (Category → Rank, Arm/Service, Unit, Appointment)
+  // Employee track — Department/Unit/Grade/Designation fields
   const [armF,     setArmF]     = useState('')
   const [catF,     setCatF]     = useState('')
   const [rankF,    setRankF]    = useState('')
   const [unitF,    setUnitF]    = useState('')
   const [milApptF, setMilApptF] = useState('')
-  // Civilian — mirrors Register.jsx Step1's civilian branch (Group, Category NIP/IP → Trade or Designation Group → Designation)
+  // Worker track — Group, Class (NIP/IP/Apprentice/etc.) → Trade or Designation
   const [grpF,     setGrpF]     = useState('')
   const [clsF,     setClsF]     = useState('')
   const [tradeF,   setTradeF]   = useState('')
@@ -1712,8 +1712,8 @@ export default function PersonsList() {
         </div>
       </div>
 
-      {/* Filter bar — mirrors the Register flow exactly: Military captures
-          Category → Rank, Arm/Service, Unit, Appointment; Civilian captures
+      {/* Filter bar — Employee captures Grade → Designation, Department, Unit;
+          Worker captures
           Group, Category (NIP/IP) → Trade (IP) or Designation Group → Designation (NIP). */}
       <div style={{ display: 'flex', gap: '8px', marginBottom: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
         <FilterSelect value={statusF} onChange={setStatusF}
@@ -1722,7 +1722,7 @@ export default function PersonsList() {
             setTypeF(v); setArmF(''); setCatF(''); setRankF(''); setUnitF(''); setMilApptF('')
             setGrpF(''); setClsF(''); setTradeF(''); setDsgGrpF(''); setApptF('')
           }}
-          options={[['', 'All types'], ['military', 'Military'], ['civilian', 'Civilian']]} />
+          options={[['', 'All types'], ['military', 'Employee'], ['civilian', 'Worker']]} />
         {typeF !== 'civilian' && (
           <>
             <FilterSelect value={catF} onChange={v => { setCatF(v); setRankF('') }} options={[['', 'All categories'], ...CATEGORIES.map(c => [c, c])]} />
@@ -1764,7 +1764,7 @@ export default function PersonsList() {
       )}
 
       {loading ? (
-        <LoadingSplash text="Loading Personnel..." />
+        <LoadingSplash text="Loading Workers..." />
       ) : error ? (
         <ErrorState message={error} onRetry={load} retryLabel="Retry" />
       ) : filtered.length === 0 ? (
@@ -1848,7 +1848,7 @@ function ArchiveModal({ person, busy, onClose, onConfirm }) {
         <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: '#fffbeb', border: '1px solid #fcd34d',
           display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.3rem', color: '#d97706' }}>⌬</div>
         <div>
-          <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text)', marginBottom: '8px' }}>Archive Personnel</div>
+          <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text)', marginBottom: '8px' }}>Archive Workers</div>
           <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
             Move <span style={{ color: 'var(--text)', fontWeight: 600 }}>{person.name}</span> to the Archived list?
             <br />Their face data is <b>kept</b> — if seen on camera they appear with an <span style={{ color: '#ea580c', fontWeight: 700 }}>orange box</span>.

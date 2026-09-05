@@ -4,10 +4,10 @@ PEHCHAAN ID generation.
 Each registered person gets a unique, human-readable role-path identifier that
 is searchable by any segment:
 
-  Military:  PEH/EME/509-ABW/OFFR/0042   (arm / unit-slug / category-code / id)
-  Civilian:  PEH/HQ/NIP/EE-MECH/0007     (group / type-code / trade-slug / id)
-  VIP:       PEH/VIP/DIGNITARY/0011      (VIP / category-slug / id)
-  Suspect:   PEH/SUS/HIGH/0013           (SUS / threat-level-slug / id)
+  Employee:  PEH/PROD/UNIT-1/MGR/0042    (dept / unit-slug / grade-code / id)
+  Worker:    PEH/HQ/NIP/EE-MECH/0007     (group / class-code / trade-slug / id)
+  Visitor:   PEH/VIS/VENDOR/0011         (VIS / visitor-category-slug / id)
+  Restricted: PEH/RST/HIGH/0013          (RST / alert-level-slug / id)
 
 The trailing segment is the zero-padded ``Person.id`` so the whole ID is always
 unique even if two people share the same role path. The ID is regenerated when a
@@ -18,9 +18,14 @@ because it is bound to the immutable primary key.
 import re
 
 _CATEGORY_CODE = {
+    # Legacy grades (older records keep their stored values)
     'officer': 'OFFR',
     'jco':     'JCO',
     'or':      'OR',
+    # Worker-oriented grades (current presets)
+    'manager':    'MGR',
+    'supervisor': 'SUP',
+    'operator':   'OPR',
 }
 _CLASS_CODE = {
     'nip':         'NIP',
@@ -67,10 +72,10 @@ def build_pehchaan_id(person) -> str:
     ptype = str(getattr(person, 'person_type', '') or '').strip().lower()
 
     if ptype == 'vip':
-        return '/'.join([PREFIX, 'VIP', slug(person.vip_category), seq])
+        return '/'.join([PREFIX, 'VIS', slug(person.vip_category), seq])
 
     if ptype == 'suspect':
-        return '/'.join([PREFIX, 'SUS', slug(person.threat_level), seq])
+        return '/'.join([PREFIX, 'RST', slug(person.threat_level), seq])
 
     if ptype == 'civilian':
         # Industrial Personnel are slugged by Trade; Non-Industrial Personnel

@@ -1514,28 +1514,48 @@ class CameraSource:
                                     valid = act['valid']
                                     state = act['state']
                                     role = act['role']
+                                    posture = act.get('posture', 'unclear')
+                                    long_idle = act.get('long_idle', False)
                                     
                                     # Draw skeleton
                                     self._draw_skeleton(annotated, kpts, sc, valid, self._skeleton_edges)
                                     
-                                    # Draw activity badge near face box
+                                    # Draw activity & posture badge near person bounding box
                                     x1, y1, x2, y2 = bbox
-                                    badge_color = (0, 255, 0) if state == 'working' else (0, 165, 255)
-                                    badge_text = f'{state.upper()} ({role})'
-                                    cv2.rectangle(annotated, (x1, y1 - 25), (x1 + 180, y1), badge_color, -1)
-                                    cv2.putText(annotated, badge_text, (x1 + 3, y1 - 8),
-                                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 2, cv2.LINE_AA)
+                                    if state == 'working':
+                                        badge_color = (0, 220, 0)
+                                        badge_text = f'WORKING ({role})'
+                                    elif state == 'idle':
+                                        badge_color = (0, 0, 220) if long_idle else (0, 165, 255)
+                                        posture_str = f'IDLE ({posture.upper()})' if posture != 'unclear' else 'IDLE'
+                                        badge_text = f'{posture_str}{" [>5m]" if long_idle else ""}'
+                                    else:
+                                        badge_color = (128, 128, 128)
+                                        badge_text = 'ANALYZING'
+                                    
+                                    (bw, bh), _ = cv2.getTextSize(badge_text, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+                                    cv2.rectangle(annotated, (x1, y1 - bh - 10), (x1 + bw + 10, y1), badge_color, -1)
+                                    cv2.putText(annotated, badge_text, (x1 + 5, y1 - 5),
+                                                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
                                     
                                     # Log activity transition
                                     pid = act.get('person_id')
                                     if pid:
-                                        prev_state = self._prev_activity_states.get(pid)
+                                        prev_rec = self._prev_activity_states.get(pid, {})
+                                        prev_state = prev_rec.get('state')
+                                        prev_posture = prev_rec.get('posture')
+                                        prev_long_idle = prev_rec.get('long_idle', False)
+                                        
                                         self._log_activity_transition(
                                             pid, act.get('person_name', f'Person {pid}'),
                                             role, act['raw'], state, act['confidence'],
-                                            self.label, prev_state
+                                            self.label, posture=posture, long_idle=long_idle,
+                                            prev_state=prev_state, prev_posture=prev_posture,
+                                            prev_long_idle=prev_long_idle
                                         )
-                                        self._prev_activity_states[pid] = state
+                                        self._prev_activity_states[pid] = {
+                                            'state': state, 'posture': posture, 'long_idle': long_idle
+                                        }
                         
                         except Exception as e:
                             logger.debug(f'[cam-{self.source_id}] pose error: {e}')
@@ -1788,32 +1808,49 @@ class CameraSource:
                 cv2.circle(frame, pt, 5, (0, 0, 0), 1)  # black outline
 
     def _log_activity_transition(self, person_id, person_name, role, activity, state, 
-                                  confidence, camera_source, prev_state=None):
-        """Log activity state transition to database."""
-        if activity == prev_state:
-            return  # no transition
+                                  confidence, camera_source, posture="unclear", long_idle=False,
+                                  prev_state=None, prev_posture=None, prev_long_idle=False):
+        """Log activity state transition to database (transition-only logging)."""
+        # Determine if a meaningful transition occurred
+        state_changed = (state != prev_state)
+        posture_changed = (posture != prev_posture and state == "idle")
+        long_idle_flipped = (bool(long_idle) != bool(prev_long_idle) and state == "idle")
+        
+        if not state_changed and not posture_changed and not long_idle_flipped:
+            return  # No transition
+            
         now = datetime.datetime.utcnow()
         try:
             from ..database import SessionLocal
             from ..models import ActivityLog
             db = SessionLocal()
             try:
-                # Close previous activity log if exists
-                if prev_state is not None:
-                    prev_log = db.query(ActivityLog).filter(
-                        ActivityLog.person_id == person_id,
-                        ActivityLog.ended_at.is_(None)
-                    ).order_by(ActivityLog.started_at.desc()).first()
-                    if prev_log:
-                        prev_log.ended_at = now
+                # Find open activity log for this person
+                prev_log = db.query(ActivityLog).filter(
+                    ActivityLog.person_id == person_id,
+                    ActivityLog.ended_at.is_(None)
+                ).order_by(ActivityLog.started_at.desc()).first()
                 
-                # Create new activity log
+                # If only long_idle flag flipped or posture refined on an ongoing idle log, update in-place
+                if not state_changed and prev_log and prev_log.state == "idle":
+                    prev_log.long_idle = 1 if long_idle else 0
+                    if posture != "unclear":
+                        prev_log.posture = posture
+                    db.commit()
+                    return
+                
+                # State changed or posture changed across categories: close prior log and create fresh
+                if prev_log:
+                    prev_log.ended_at = now
+                
                 log = ActivityLog(
                     person_id=person_id,
                     person_name=person_name,
                     role=role,
                     activity=activity,
                     state=state,
+                    posture=posture,
+                    long_idle=1 if long_idle else 0,
                     confidence=confidence,
                     camera_source=camera_source,
                     started_at=now,
