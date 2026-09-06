@@ -122,6 +122,26 @@ MINOR_MOVEMENT_THRESHOLD    = float(os.getenv('MINOR_MOVEMENT_THRESHOLD', '0.035
 # Long idle threshold (seconds) — continuous idle beyond this flags long_idle (default 5 min = 300s)
 LONG_IDLE_THRESHOLD_SECONDS = float(os.getenv('LONG_IDLE_THRESHOLD_SECONDS', '300.0'))
 
+# ── Per-camera pose performance safeguards (PECHAAN 2.0) ──────────────────────
+# The pose worker is per-camera; these keep N cameras from melting the CPU.
+POSE_MAX_PERSONS         = int(os.getenv('POSE_MAX_PERSONS', '4'))          # top-N largest boxes per frame
+POSE_DOWNSCALE_LONGSIDE  = int(os.getenv('POSE_DOWNSCALE_LONGSIDE', '960')) # shrink frame before det+pose
+POSE_INTERVAL_NETWORK    = float(os.getenv('POSE_INTERVAL_NETWORK', '0.30'))# slower cadence for RTSP/phone cams
+POSE_SKIP_IF_NO_FACES    = os.getenv('POSE_SKIP_IF_NO_FACES', 'false').lower() == 'true'
+POSE_GLOBAL_MAX_INFLIGHT = int(os.getenv('POSE_GLOBAL_MAX_INFLIGHT', '2'))  # concurrent heavy inferences across all cameras
+
+# ── Smoking / cigarette-pose estimate (PECHAAN 2.0) ──────────────────────────
+# NOT cigarette object detection. A sustained hand-to-mouth gesture: a wrist held
+# near the mouth/nose (normalised by torso length) with an acutely bent elbow,
+# held across a rolling buffer, with low gross body motion. Approximate — an
+# AI-assisted estimate for human review, never proof.
+SMOKING_ENABLED          = os.getenv('SMOKING_ENABLED', 'true').lower() == 'true'
+SMOKING_WRIST_HEAD_DIST  = float(os.getenv('SMOKING_WRIST_HEAD_DIST', '0.55'))   # * torso length
+SMOKING_ELBOW_ANGLE_MAX  = float(os.getenv('SMOKING_ELBOW_ANGLE_MAX', '75'))     # degrees (more bent = smaller)
+SMOKING_MOTION_MAX        = float(os.getenv('SMOKING_MOTION_MAX', '0.06'))       # normalised body-motion ceiling
+SMOKING_MIN_HOLD_FRAC     = float(os.getenv('SMOKING_MIN_HOLD_FRAC', '0.45'))    # frac of recent frames hand-at-mouth
+SMOKING_RELEASE_SECONDS   = float(os.getenv('SMOKING_RELEASE_SECONDS', '6.0'))   # dwell before leaving "smoking"
+
 # ── Runtime config (in-memory; resets on restart) ────────────────────────────
 _runtime: dict = {}
 
@@ -131,8 +151,28 @@ def get_threshold() -> float:
 def set_threshold(v: float) -> None:
     _runtime['threshold'] = round(max(0.30, min(0.99, float(v))), 3)
 
-def get_pose_enabled() -> bool:
-    return bool(_runtime.get('pose_enabled', POSE_ENABLED))
+def get_pose_enabled(camera_id: int | None = None) -> bool:
+    """Master pose switch, with optional per-camera opt-out.
+
+    A camera runs pose when the master switch is on AND that camera is not
+    explicitly disabled in the per-camera map.
+    """
+    master = bool(_runtime.get('pose_enabled', POSE_ENABLED))
+    if not master or camera_id is None:
+        return master
+    return bool(_runtime.get('pose_enabled_map', {}).get(int(camera_id), True))
 
 def set_pose_enabled(v: bool) -> None:
     _runtime['pose_enabled'] = bool(v)
+
+def set_pose_enabled_for(camera_id: int, v: bool) -> None:
+    _runtime.setdefault('pose_enabled_map', {})[int(camera_id)] = bool(v)
+
+def get_pose_enabled_map() -> dict:
+    return dict(_runtime.get('pose_enabled_map', {}))
+
+def get_smoking_enabled() -> bool:
+    return bool(_runtime.get('smoking_enabled', SMOKING_ENABLED))
+
+def set_smoking_enabled(v: bool) -> None:
+    _runtime['smoking_enabled'] = bool(v)

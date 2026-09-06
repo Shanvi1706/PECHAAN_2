@@ -17,6 +17,7 @@ const STATE_COLORS = {
   IDLE: '#f97316',
   PROLONGED_IDLE: '#ef4444',
   LYING: '#d946ef',
+  SMOKING: '#f59e0b',
   UNKNOWN: '#94a3b8',
 }
 
@@ -935,7 +936,7 @@ export default function VideoAnalyze() {
                                 padding: '2px 6px', borderRadius: '4px',
                                 background: `${col}22`, color: col, fontWeight: 700, fontSize: '0.70rem'
                               }}>
-                                {ev.type}
+                                {ev.type === 'SMOKING' ? 'SMOKING (est.)' : ev.type}
                               </span>
                             </td>
                             <td style={{ padding: '8px 6px' }}>{fmtDuration(ev.start_ts)}</td>
@@ -1022,6 +1023,9 @@ export default function VideoAnalyze() {
                   <ul style={{ margin: '0 0 10px 18px', padding: 0 }}>
                     <li>Combined Active Time: <strong>{fmtDuration(analysisDetails.summary?.aggregate?.active_seconds)} ({Math.round((analysisDetails.summary?.aggregate?.activity_rate || 0) * 100)}%)</strong></li>
                     <li>Combined Idle Time: <strong>{fmtDuration(analysisDetails.summary?.aggregate?.idle_seconds)}</strong></li>
+                    {(analysisDetails.summary?.aggregate?.smoking_est_seconds || 0) > 0 && (
+                      <li>Possible Smoking (estimate): <strong>{fmtDuration(analysisDetails.summary?.aggregate?.smoking_est_seconds)}</strong> <span style={{ color: 'var(--text-subtle)' }}>— hand-to-mouth gesture, review the footage</span></li>
+                    )}
                   </ul>
                 </div>
 
@@ -1045,6 +1049,9 @@ export default function VideoAnalyze() {
                   {analysisDetails.summary?.persons?.map(p => (
                     <div key={p.track_id} style={{ marginBottom: '6px', fontSize: '0.76rem' }}>
                       • <strong>{formatTrackName(p.track_id)} ({p.dominant_posture}):</strong> Active {fmtDuration(p.active_seconds)} ({Math.round(p.activity_rate * 100)}%), Idle {fmtDuration(p.idle_seconds)}, Final: {p.final_state}
+                      {(p.smoking_seconds || 0) > 0 && (
+                        <span style={{ color: 'var(--warning)' }}> · Smoking (est.) {fmtDuration(p.smoking_seconds)} / {p.smoking_episodes || 0}×</span>
+                      )}
                     </div>
                   ))}
                 </div>

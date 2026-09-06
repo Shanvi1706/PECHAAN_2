@@ -35,7 +35,7 @@ class ArtifactWriter:
             "frame", "timestamp", "track_id",
             "x1", "y1", "x2", "y2", "det_conf",
             "posture", "posture_source", "state",
-            "speed", "limb_activity", "stability", "quiet_seconds"
+            "speed", "limb_activity", "stability", "quiet_seconds", "smoking_est"
         ])
 
     def write_timeline_row(
@@ -63,6 +63,7 @@ class ArtifactWriter:
             round(track.limb_ema, 4),
             round(track.stability, 4),
             round(track.quiet_seconds, 1),
+            int(getattr(track, "is_smoking", False)),
         ])
 
     def close_timeline(self):
@@ -148,6 +149,18 @@ class ArtifactWriter:
             pm, ps = int(post_sec // 60), int(post_sec % 60)
             lines.append(f"- **{post_name}:** {pm}m {ps:02d}s")
 
+        gestures = summary.get("gesture_seconds", {})
+        smoking_est = gestures.get("SMOKING_EST", 0.0)
+        if gestures:
+            sm, ss = int(smoking_est // 60), int(smoking_est % 60)
+            lines.extend([
+                "",
+                "## Gesture Estimates",
+                "> Heuristic hand-to-mouth detection — **not** cigarette detection. "
+                "Drinking, phone calls and eating can trigger it. For human review only.",
+                f"- **Possible smoking (estimated):** {sm}m {ss:02d}s",
+            ])
+
         lines.extend([
             "",
             "## Per-Person Breakdown",
@@ -174,6 +187,13 @@ class ArtifactWriter:
                 f"Idle {pim}m {pis:02d}s across {episodes} episode(s). "
                 f"Final state: {final_st}."
             )
+            smk_s = p.get("smoking_seconds", 0.0)
+            if smk_s and smk_s > 0:
+                skm, sks = int(smk_s // 60), int(smk_s % 60)
+                lines.append(
+                    f"Possible smoking gesture: {skm}m {sks:02d}s across "
+                    f"{p.get('smoking_episodes', 0)} episode(s) — estimate, review the footage."
+                )
             lines.append("")
 
         lines.extend([

@@ -66,6 +66,8 @@ class ProductivitySummary(BaseModel):
     standing_idle_seconds: Optional[int] = 0
     sitting_idle_seconds: Optional[int] = 0
     long_idle_count: Optional[int] = 0
+    smoking_seconds: Optional[int] = 0        # estimated hand-to-mouth gesture time
+    smoking_episodes: Optional[int] = 0
 
 
 class RoleAssign(BaseModel):
@@ -132,6 +134,7 @@ def live_activity(db: Session = Depends(get_session)):
                 duration = int((now_utc - log.started_at).total_seconds()) if is_active else int((log.ended_at - log.started_at).total_seconds())
                 is_long = bool(log.long_idle) or (duration >= LONG_IDLE_THRESHOLD_SECONDS)
             else:
+                # working / smoking / unknown carry no idle duration
                 duration = 0
                 is_long = False
                 
@@ -212,18 +215,19 @@ def summary(
         "working": 0.0, "idle": 0.0,
         "standing_idle": 0.0, "sitting_idle": 0.0,
         "long_idle_count": 0,
+        "smoking": 0.0, "smoking_ep": 0,
         "name": "", "role": ""
     })
-    
+
     now_utc = datetime.datetime.utcnow()
-    
+
     for log in logs:
         if log.person_id is None:
             continue
         key = log.person_id
         agg[key]["name"] = log.person_name or ""
         agg[key]["role"] = log.role or ""
-        
+
         # Calculate duration
         if log.ended_at:
             duration = (log.ended_at - log.started_at).total_seconds()
@@ -231,9 +235,13 @@ def summary(
             # Ongoing — cap at now
             duration = (now_utc - log.started_at).total_seconds()
         duration = max(0.0, duration)
-        
+
         if log.activity == "working" or log.state == "working":
             agg[key]["working"] += duration
+        elif log.activity == "smoking" or log.state == "smoking":
+            # Estimated gesture — counted as neither productive nor idle time
+            agg[key]["smoking"] += duration
+            agg[key]["smoking_ep"] += 1
         else:
             agg[key]["idle"] += duration
             if log.posture == "standing":
@@ -242,7 +250,7 @@ def summary(
                 agg[key]["sitting_idle"] += duration
             if log.long_idle or duration >= LONG_IDLE_THRESHOLD_SECONDS:
                 agg[key]["long_idle_count"] += 1
-    
+
     result = []
     for pid, data in agg.items():
         total = data["working"] + data["idle"]
@@ -256,7 +264,9 @@ def summary(
             working_pct=round(pct, 1),
             standing_idle_seconds=int(data["standing_idle"]),
             sitting_idle_seconds=int(data["sitting_idle"]),
-            long_idle_count=int(data["long_idle_count"])
+            long_idle_count=int(data["long_idle_count"]),
+            smoking_seconds=int(data["smoking"]),
+            smoking_episodes=int(data["smoking_ep"]),
         ))
     
     return sorted(result, key=lambda x: x.person_name)
@@ -280,9 +290,9 @@ def assign_role(body: RoleAssign, db: Session = Depends(get_session)):
         existing = WorkerRole(person_id=body.person_id, role=role)
         db.add(existing)
     
-    # Sync to ActivityManager
-    from ..services.activity_classifier import get_activity_manager
-    get_activity_manager().set_person_role(body.person_id, role)
+    # Sync the role to every live per-camera activity manager
+    from ..services.activity_classifier import set_person_role_global
+    set_person_role_global(body.person_id, role)
     
     db.commit()
     db.refresh(existing)
@@ -322,9 +332,9 @@ def delete_role(person_id: int, db: Session = Depends(get_session)):
     db.delete(existing)
     db.commit()
     
-    # Clear from ActivityManager
-    from ..services.activity_classifier import get_activity_manager
-    get_activity_manager().set_person_role(person_id, "laborer")  # reset to default
+    # Reset the role to default across every live per-camera activity manager
+    from ..services.activity_classifier import set_person_role_global
+    set_person_role_global(person_id, "laborer")
     
     return {"detail": f"Role removed for person {person_id}"}
 
@@ -361,6 +371,7 @@ def export(
             "activity": log.activity or "",
             "state": log.state or "",
             "posture": log.posture or "unclear",
+            "smoking_estimate": "YES" if (log.activity == "smoking" or log.state == "smoking") else "NO",
             "long_idle": "YES (>5m)" if log.long_idle else "NO",
             "confidence": round(log.confidence or 0, 3),
             "camera_source": log.camera_source or "",

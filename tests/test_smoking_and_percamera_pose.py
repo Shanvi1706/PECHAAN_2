@@ -1,0 +1,153 @@
+"""
+Tests for the new PECHAAN 2.0 additions:
+  1. hand-to-mouth "smoking" gesture estimate (live + offline heuristics)
+  2. per-camera pose / activity isolation (shared model bundle, separate workers)
+
+These exercise the pure heuristics only — no ONNX models, no camera, no clip.
+"""
+import numpy as np
+import pytest
+
+
+# ── COCO-17 synthetic skeletons ─────────────────────────────────────────────
+def _base_standing():
+    """A plausible standing skeleton, arms down at the sides."""
+    kp = np.zeros((17, 2), dtype=float)
+    kp[0]  = [100, 40]    # nose
+    kp[1]  = [95, 36];  kp[2] = [105, 36]      # eyes
+    kp[3]  = [90, 40];  kp[4] = [110, 40]      # ears
+    kp[5]  = [84, 70];  kp[6] = [116, 70]      # shoulders
+    kp[7]  = [80, 110]; kp[8] = [120, 110]     # elbows
+    kp[9]  = [78, 150]; kp[10] = [122, 150]    # wrists (down)
+    kp[11] = [90, 150]; kp[12] = [110, 150]    # hips
+    kp[13] = [90, 210]; kp[14] = [110, 210]    # knees
+    kp[15] = [90, 265]; kp[16] = [110, 265]    # ankles
+    return kp
+
+
+def _hand_to_mouth(kp):
+    """Raise the right wrist to the mouth with a sharply bent elbow."""
+    kp = kp.copy()
+    kp[8]  = [118, 78]    # right elbow up near shoulder
+    kp[10] = [104, 46]    # right wrist at the mouth/nose
+    return kp
+
+
+# ── 1a. live classifier: activity_classifier.Track ──────────────────────────
+def test_live_smoking_gesture_detected_when_hand_held_at_mouth():
+    from backend.services import activity_classifier as ac
+
+    t = ac.Track(track_id=1)
+    sc = np.ones(17); v = np.ones(17, dtype=bool)
+    smoke_kp = _hand_to_mouth(_base_standing())
+    for _ in range(20):
+        t.add(smoke_kp, sc, v)
+        f = t.features()
+        if f is not None:
+            t.smoke_buf.append((f["hand_at_mouth"], f["motion"] <= ac.SMOKING_MOTION_MAX))
+
+    f = t.features()
+    assert f["hand_at_mouth"] is True
+    assert f["wrist_head"] < ac.SMOKING_WRIST_HEAD_DIST
+    assert t.is_smoking_gesture() is True
+    assert t.classify() == "smoking"
+
+
+def test_live_smoking_not_triggered_for_normal_standing():
+    from backend.services import activity_classifier as ac
+
+    t = ac.Track(track_id=2)
+    sc = np.ones(17); v = np.ones(17, dtype=bool)
+    kp = _base_standing()
+    for _ in range(20):
+        t.add(kp, sc, v)
+        f = t.features()
+        if f is not None:
+            t.smoke_buf.append((f["hand_at_mouth"], f["motion"] <= ac.SMOKING_MOTION_MAX))
+
+    assert t.features()["hand_at_mouth"] is False
+    assert t.is_smoking_gesture() is False
+    assert t.classify() != "smoking"
+
+
+def test_live_smoking_fsm_reports_smoking_state():
+    from backend.services import activity_classifier as ac
+
+    fsm = ac.ActivityFSM()
+    state = None
+    for _ in range(12):
+        state, _posture, long_idle, idle_s = fsm.update("smoking", "standing")
+    assert state == "smoking"
+    assert long_idle is False and idle_s == 0
+
+
+# ── 1b. offline heuristic: video_analysis.features.compute_hand_to_mouth ─────
+def test_offline_compute_hand_to_mouth():
+    from backend.video_analysis.features import compute_hand_to_mouth
+
+    kp3 = np.concatenate([_base_standing(), np.ones((17, 1))], axis=1)  # (17,3)
+    assert compute_hand_to_mouth(kp3, torso_scale=80.0) is False
+
+    smoke = np.concatenate([_hand_to_mouth(_base_standing()), np.ones((17, 1))], axis=1)
+    assert compute_hand_to_mouth(smoke, torso_scale=80.0) is True
+
+
+def test_offline_smoking_detector_smooths():
+    from backend.video_analysis.config import load_config
+    from backend.video_analysis.gestures import SmokingDetector
+
+    det = SmokingDetector(load_config().gesture)
+    ts = 0.0
+    for _ in range(60):
+        ts += 0.1
+        det.update(hand_at_mouth=True, body_speed=0.0, limb_speed=0.0, timestamp=ts)
+    assert det.is_smoking is True
+    # moving fast breaks it even with the hand up
+    for _ in range(60):
+        ts += 0.1
+        det.update(hand_at_mouth=True, body_speed=5.0, limb_speed=5.0, timestamp=ts)
+    assert det.is_smoking is False
+
+
+# ── 2. per-camera pose / activity isolation ────────────────────────────────
+def test_activity_managers_are_per_instance_but_roles_broadcast():
+    from backend.services import activity_classifier as ac
+
+    a = ac.create_activity_manager()
+    b = ac.create_activity_manager()
+    assert a is not b
+    assert a.tracks is not b.tracks
+    assert a.next_track_id == b.next_track_id == 1  # independent id spaces
+
+    ac.set_person_role_global(42, "welder")
+    assert a.get_person_role(42) == "welder"
+    assert b.get_person_role(42) == "welder"   # shared role cache
+
+
+def test_pose_estimator_factory_shares_bundle_only(monkeypatch):
+    from backend.services import pose_estimator as pe
+
+    sentinel = object()
+    monkeypatch.setattr(pe, "get_pose_model_bundle", lambda: sentinel)
+
+    p1 = pe.PoseEstimator(sentinel, camera_id=1, interval=0.2)
+    p2 = pe.PoseEstimator(sentinel, camera_id=2, interval=0.3)
+    assert p1 is not p2
+    assert p1._bundle is p2._bundle is sentinel
+    assert p1._interval == 0.2 and p2._interval == 0.3
+    # newest-frame-wins slots are independent
+    p1.submit("frameA")
+    p2.submit("frameB")
+    assert p1._latest == "frameA" and p2._latest == "frameB"
+
+
+def test_get_pose_enabled_per_camera_optout():
+    from backend import config as cfg
+
+    cfg.set_pose_enabled(True)
+    cfg.set_pose_enabled_for(3, False)
+    assert cfg.get_pose_enabled() is True
+    assert cfg.get_pose_enabled(2) is True
+    assert cfg.get_pose_enabled(3) is False
+    cfg.set_pose_enabled(False)
+    assert cfg.get_pose_enabled(2) is False  # master off wins

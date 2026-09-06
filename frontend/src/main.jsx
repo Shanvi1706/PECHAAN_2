@@ -9,7 +9,7 @@ function Root() {
   const [showSplash, setShowSplash] = useState(true)
 
   useEffect(() => {
-    const t = setTimeout(() => setShowSplash(false), 3300)
+    const t = setTimeout(() => setShowSplash(false), 3600)
     return () => clearTimeout(t)
   }, [])
 

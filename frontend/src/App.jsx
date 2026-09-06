@@ -1,4 +1,9 @@
 import { useState, useEffect, useCallback, memo } from 'react'
+import {
+  Radio, ScrollText, UserPlus, BookOpen, Users, Archive, CalendarCheck,
+  Building2, Cctv, FileVideo, Activity as ActivityIcon, SlidersHorizontal,
+  LogIn, LogOut, Sun, Moon, ChevronLeft, ChevronRight, ShieldCheck, Star, Menu,
+} from 'lucide-react'
 import logo from './assets/logo.png'
 import LiveFeed       from './views/LiveFeed.jsx'
 import DataLog        from './views/DataLog.jsx'
@@ -46,37 +51,35 @@ function navItemsForRole(role, features) {
 }
 
 /* ════════════════════════════════════════════════════════════════════════════
-   Icon library — modern line icons (no military imagery)
+   Icon library — one consistent macOS-style rounded set (lucide-react)
    ════════════════════════════════════════════════════════════════════════════ */
+const ICONS = {
+  live: Radio,
+  datalog: ScrollText,
+  register: UserPlus,
+  guide: BookOpen,
+  persons: Users,
+  archived: Archive,
+  report: CalendarCheck,
+  premises: Building2,
+  cameras: Cctv,
+  analyze: FileVideo,
+  activity: ActivityIcon,
+  system: SlidersHorizontal,
+  login: LogIn,
+  logout: LogOut,
+  sun: Sun,
+  moon: Moon,
+  'chevron-left': ChevronLeft,
+  'chevron-right': ChevronRight,
+  shield: ShieldCheck,
+  star: Star,
+  menu: Menu,
+}
+
 function Icon({ name, size = 18 }) {
-  const p = {
-    width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
-    stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round',
-  }
-  switch (name) {
-    case 'live':     return <svg {...p}><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-    case 'datalog':  return <svg {...p}><path d="M3 3v18h18"/><rect x="7" y="11" width="3" height="6" rx="0.5"/><rect x="12" y="7" width="3" height="10" rx="0.5"/><rect x="17" y="13" width="3" height="4" rx="0.5"/></svg>
-    case 'register': return <svg {...p}><circle cx="9" cy="8" r="3.5"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M19 8v6M22 11h-6"/></svg>
-    case 'guide':    return <svg {...p}><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2V5z"/><path d="M9 7h6M9 11h4"/></svg>
-    case 'persons':  return <svg {...p}><circle cx="9" cy="7" r="3.2"/><path d="M2 20a7 7 0 0 1 14 0"/><path d="M16 3.5a3.2 3.2 0 0 1 0 7M22 20a7 7 0 0 0-5-6.7"/></svg>
-    case 'archived': return <svg {...p}><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/></svg>
-    case 'report':   return <svg {...p}><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/><path d="M8 14h.01M12 14h.01M16 14h.01"/></svg>
-    case 'premises': return <svg {...p}><path d="M3 21h18M5 21V7l8-4v18M19 21V11l-6-3"/><path d="M9 9v.01M9 13v.01M9 17v.01"/></svg>
-    case 'cameras':  return <svg {...p}><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
-    case 'analyze':  return <svg {...p}><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M7 3v18M17 3v18M2 9h5M2 15h5M17 9h5M17 15h5"/></svg>
-    case 'activity': return <svg {...p}><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
-    case 'system':   return <svg {...p}><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-    case 'login':    return <svg {...p}><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>
-    case 'sun':      return <svg {...p}><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M19 5l-1.4 1.4M6.4 17.6L5 19"/></svg>
-    case 'moon':     return <svg {...p}><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-    case 'logout':   return <svg {...p}><path d="M16 17l5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg>
-    case 'chevron-left':  return <svg {...p}><polyline points="15 18 9 12 15 6"/></svg>
-    case 'chevron-right': return <svg {...p}><polyline points="9 18 15 12 9 6"/></svg>
-    case 'shield':   return <svg {...p}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-    case 'star':     return <svg {...p}><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-    case 'menu':     return <svg {...p}><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-    default: return null
-  }
+  const Cmp = ICONS[name]
+  return Cmp ? <Cmp size={size} strokeWidth={1.8} absoluteStrokeWidth /> : null
 }
 
 /* ════════════════════════════════════════════════════════════════════════════

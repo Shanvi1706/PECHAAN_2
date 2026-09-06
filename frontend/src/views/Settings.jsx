@@ -286,13 +286,13 @@ export default function Settings() {
     } catch {}
   }, [])
 
-  const savePoseSettings = async (enabled) => {
+  const postPoseSettings = async (body) => {
     setPoseSaving(true); setPoseSaved(false)
     try {
       const r = await fetch('/api/system/pose-settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled }),
+        body: JSON.stringify(body),
       })
       if (r.ok) {
         setPoseSettings(await r.json())
@@ -301,6 +301,7 @@ export default function Settings() {
     } catch {}
     setPoseSaving(false)
   }
+  const savePoseSettings = (enabled) => postPoseSettings({ enabled })
 
   const [adminFeatures, setAdminFeatures] = useState({
     persons: true, archived: true, report: true, premises: true, cameras: true, analyze: true,
@@ -812,8 +813,7 @@ export default function Settings() {
               <div style={{ marginTop: '20px', paddingTop: '20px', borderTop: '1px solid var(--surface-3)' }}>
                 <Row
                   label="Body / Pose Detection"
-                  description="Enable real-time body pose estimation (skeleton overlay) on camera feeds. Requires RTMPose + YOLOX models. Face recognition and attendance are NOT affected."
-                  last
+                  description="Master switch for real-time body-pose estimation (skeleton + working/idle/smoking overlay) on ALL camera feeds. Per-camera worker; heavy models are shared. Face recognition and attendance are NOT affected."
                 >
                   <Toggle
                     value={poseSettings.enabled !== false}
@@ -822,12 +822,23 @@ export default function Settings() {
                   {poseSaving && <span style={{ fontSize: '0.7rem', color: '#f59e0b', fontWeight: 600, marginLeft: '8px' }}>Saving…</span>}
                   {poseSaved && !poseSaving && <span style={{ fontSize: '0.7rem', color: 'var(--success)', fontWeight: 600, marginLeft: '8px', animation: 'saved-in 0.3s ease both' }}>✓ Saved</span>}
                 </Row>
+                <Row
+                  label="Smoking-pose estimate"
+                  description="Flags a sustained hand-to-mouth gesture as a 'smoking' state. NOT cigarette detection — drinking / phone / eating can trigger it. Counted as neither working nor idle; for human review only."
+                  last
+                >
+                  <Toggle
+                    value={poseSettings.smoking_estimate !== false}
+                    onChange={v => postPoseSettings({ smoking_estimate: v })}
+                  />
+                </Row>
                 {poseSettings.enabled && (
                   <div style={{ marginTop: '12px', padding: '12px 16px', background: 'var(--surface-2)', borderRadius: '8px', border: '1px solid var(--border)', fontSize: '0.75rem', color: 'var(--text-subtle)', lineHeight: 1.6 }}>
                     <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: '6px' }}>Model Details:</div>
                     <div>Detector: <code style={{ fontSize: '0.7rem', background: 'var(--surface-3)', padding: '1px 4px', borderRadius: '3px' }}>{poseSettings.det_model?.split('/').pop()}</code></div>
                     <div>Pose Model: <code style={{ fontSize: '0.7rem', background: 'var(--surface-3)', padding: '1px 4px', borderRadius: '3px' }}>{poseSettings.pose_model?.split('/').pop()}</code></div>
                     <div>Interval: {poseSettings.interval}s ({Math.round(1/poseSettings.interval)} Hz) · Keypoint Threshold: {poseSettings.kpt_threshold} · Idle Grace: {poseSettings.idle_grace_seconds}s</div>
+                    <div style={{ marginTop: '4px' }}>Smoking estimate: <strong>{poseSettings.smoking_estimate === false ? 'off' : 'on'}</strong> · Per-camera opt-outs: {Object.keys(poseSettings.per_camera || {}).length || 'none'}</div>
                   </div>
                 )}
               </div>

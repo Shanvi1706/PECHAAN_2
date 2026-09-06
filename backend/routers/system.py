@@ -28,7 +28,8 @@ from ..services.attendance_settings_service import load_settings, save_settings
 from ..config import (
     POSE_ENABLED, POSE_DET_MODEL, POSE_MODEL, POSE_INTERVAL,
     POSE_INPUT_SIZE, POSE_SIMCC_RATIO, POSE_KPT_THRESH, IDLE_GRACE_SECONDS,
-    get_pose_enabled, set_pose_enabled,
+    get_pose_enabled, set_pose_enabled, set_pose_enabled_for, get_pose_enabled_map,
+    get_smoking_enabled, set_smoking_enabled,
 )
 
 router = APIRouter(prefix='/api/system', tags=['system'])
@@ -235,9 +236,11 @@ async def set_attendance_settings(body: dict = Body({})):
 
 @router.get('/pose-settings')
 async def get_pose_settings():
-    """Current pose estimation configuration."""
+    """Current pose / body-detection + smoking-estimate configuration."""
     return {
-        'enabled': get_pose_enabled(),
+        'enabled': get_pose_enabled(),                 # master switch (all cameras)
+        'per_camera': get_pose_enabled_map(),          # {camera_id: bool} opt-outs
+        'smoking_estimate': get_smoking_enabled(),
         'det_model': POSE_DET_MODEL,
         'pose_model': POSE_MODEL,
         'interval': POSE_INTERVAL,
@@ -250,8 +253,18 @@ async def get_pose_settings():
 
 @router.post('/pose-settings')
 async def set_pose_settings(body: dict = Body({})):
-    """Superadmin updates pose estimation settings. Only 'enabled' is currently mutable at runtime."""
+    """Update body-detection settings at runtime (no restart).
+
+    - {"enabled": bool}                      → master switch for all cameras
+    - {"camera_id": int, "enabled": bool}    → per-camera opt-out
+    - {"smoking_estimate": bool}             → toggle the smoking-pose estimate
+    """
     enabled = body.get('enabled')
-    if enabled is not None:
+    camera_id = body.get('camera_id')
+    if camera_id is not None and enabled is not None:
+        set_pose_enabled_for(int(camera_id), bool(enabled))
+    elif enabled is not None:
         set_pose_enabled(bool(enabled))
+    if body.get('smoking_estimate') is not None:
+        set_smoking_enabled(bool(body.get('smoking_estimate')))
     return await get_pose_settings()

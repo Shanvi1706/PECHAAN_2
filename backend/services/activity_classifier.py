@@ -6,18 +6,26 @@ Normalises all features by torso length so results are distance/zoom invariant.
 Outputs smoothed state transitions (working / idle) — not per-frame spam.
 """
 import time
+import weakref
 import numpy as np
 from collections import deque, Counter
 from dataclasses import dataclass, field
 from typing import Optional, Dict, List, Tuple
 
-from ..config import IDLE_GRACE_SECONDS, MINOR_MOVEMENT_THRESHOLD, LONG_IDLE_THRESHOLD_SECONDS, logger
+from ..config import (
+    IDLE_GRACE_SECONDS, MINOR_MOVEMENT_THRESHOLD, LONG_IDLE_THRESHOLD_SECONDS,
+    SMOKING_WRIST_HEAD_DIST, SMOKING_ELBOW_ANGLE_MAX, SMOKING_MOTION_MAX,
+    SMOKING_MIN_HOLD_FRAC, SMOKING_RELEASE_SECONDS,
+    get_smoking_enabled, logger,
+)
 
 
 # COCO-17 keypoint indices
 NOSE = 0
+L_EYE, R_EYE, L_EAR, R_EAR = 1, 2, 3, 4
 L_SH, R_SH, L_EL, R_EL, L_WR, R_WR = 5, 6, 7, 8, 9, 10
 L_HIP, R_HIP, L_KN, R_KN, L_AN, R_AN = 11, 12, 13, 14, 15, 16
+HEAD_IDX = [NOSE, L_EYE, R_EYE, L_EAR, R_EAR]
 
 
 # Skeleton connections for drawing (COCO-17)
@@ -57,9 +65,12 @@ class Track:
     person_id: Optional[int] = None
     role: str = "laborer"  # carpenter | welder | security | laborer
     buf: deque = field(default_factory=lambda: deque(maxlen=30))  # ~1.5s at 20 Hz
+    # Longer, cheap ring of (hand_at_mouth, motion_ok) booleans for the smoking
+    # gesture — a held/repeated pose reads over seconds, not the 1.5 s motion buffer.
+    smoke_buf: deque = field(default_factory=lambda: deque(maxlen=90))
     fsm: 'ActivityFSM' = field(default_factory=lambda: ActivityFSM())
     last_update: float = 0.0
-    
+
     def add(self, kp: np.ndarray, sc: np.ndarray, valid: np.ndarray):
         """Add frame keypoints to buffer."""
         self.buf.append((kp.copy(), sc.copy(), valid.copy()))
@@ -131,12 +142,34 @@ class Track:
         leg_pts = [L_HIP, R_HIP, L_KN, R_KN, L_AN, R_AN]
         leg_conf = float(np.mean([np.mean(s_i[leg_pts]) for s_i in scs]))
         leg_valid_ratio = float(np.mean([np.mean(v_i[leg_pts]) for v_i in vals]))
-        
+
+        # 10. Hand-to-mouth gesture (smoking / drinking / phone — approximate)
+        head_v = [k[i] for i in HEAD_IDX if v[i]]
+        head_c = np.mean(head_v, axis=0) if head_v else (sh + np.array([0.0, -0.35 * T]))
+        d_l = np.linalg.norm(k[L_WR] - head_c) / T if v[L_WR] else 1e9
+        d_r = np.linalg.norm(k[R_WR] - head_c) / T if v[R_WR] else 1e9
+        wrist_head = float(min(d_l, d_r))
+        if d_l <= d_r:
+            smoke_elbow = angle(k[L_SH], k[L_EL], k[L_WR]) if (v[L_SH] and v[L_EL] and v[L_WR]) else 180.0
+            near_wr = k[L_WR]
+        else:
+            smoke_elbow = angle(k[R_SH], k[R_EL], k[R_WR]) if (v[R_SH] and v[R_EL] and v[R_WR]) else 180.0
+            near_wr = k[R_WR]
+        # near wrist at/above the shoulder line but not way above the eyebrows
+        # (rejects hard-hat adjust / sweat wipe)
+        wr_ok_y = (near_wr[1] <= sh[1] + 0.15 * T) and (near_wr[1] >= head_c[1] - 0.30 * T)
+        hand_at_mouth = bool(
+            wrist_head < SMOKING_WRIST_HEAD_DIST
+            and smoke_elbow < SMOKING_ELBOW_ANGLE_MAX
+            and wr_ok_y
+        )
+
         return dict(
             motion=motion, wrist_osc=wrist_osc, elbow=elbow,
             knee=knee, hip_flex=hip_flex, lean=lean,
             hip_disp=hip_disp, centroid=centroid_disp,
-            leg_conf=leg_conf, leg_valid_ratio=leg_valid_ratio
+            leg_conf=leg_conf, leg_valid_ratio=leg_valid_ratio,
+            wrist_head=wrist_head, smoke_elbow=smoke_elbow, hand_at_mouth=hand_at_mouth,
         )
     
     def classify_posture(self) -> str:
@@ -166,18 +199,35 @@ class Track:
             return "standing"
         elif knee < 120.0:
             return "sitting"
-            
+
         return "unclear"
-    
+
+    def is_smoking_gesture(self) -> bool:
+        """Sustained hand-to-mouth pose with low body motion. Heuristic estimate —
+        can also fire on drinking / phone calls; the FSM vote + dwell soften it."""
+        f = self.features()
+        if f is None or f["motion"] > SMOKING_MOTION_MAX:
+            return False
+        low_motion = [hm for hm, mok in self.smoke_buf if mok]
+        if len(low_motion) >= 8:
+            return (sum(1 for hm in low_motion if hm) / len(low_motion)) >= SMOKING_MIN_HOLD_FRAC
+        # not enough history yet — fall back to the instantaneous pose
+        return bool(f["hand_at_mouth"])
+
     def classify(self, posture: Optional[str] = None) -> str:
         """Rule-based activity classification per role with minor-movement filtering."""
         f = self.features()
         if f is None:
             return "unknown"
-        
+
         if posture is None:
             posture = self.classify_posture()
-            
+
+        # Smoking / cigarette-pose estimate takes precedence — a raised hand held
+        # at the mouth with low body motion is not productive work in any role.
+        if get_smoking_enabled() and self.is_smoking_gesture():
+            return "smoking"
+
         role = self.role
         motion = f["motion"]
         thresh = MINOR_MOVEMENT_THRESHOLD  # default 0.035
@@ -273,8 +323,18 @@ class ActivityFSM:
             self.posture = posture_counts.most_common(1)[0][0]
             
         now = time.time()
-        
-        if cand != self.state and cnt >= self.n and (now - self.since) >= self.min_dwell:
+
+        # "smoking" engages fast (fewer votes, no dwell wait) and releases slow
+        # (drags have gaps — hold the badge steady across them).
+        enter_votes = self.n
+        dwell_ok = (now - self.since) >= self.min_dwell
+        if cand == "smoking":
+            enter_votes = max(3, self.n - 2)
+            dwell_ok = True
+        elif self.state == "smoking":
+            dwell_ok = (now - self.since) >= max(self.min_dwell, SMOKING_RELEASE_SECONDS)
+
+        if cand != self.state and cnt >= enter_votes and dwell_ok:
             if cand == "idle":
                 self.idle_start = self.idle_start or now
                 if now - self.idle_start < self.idle_grace:
@@ -346,24 +406,28 @@ def match_face_to_skeleton(face_boxes: List[List[float]], skeletons: List[Tuple]
 
 
 class ActivityManager:
-    """Manages per-track activity classification and state persistence."""
-    
+    """Manages per-track activity classification and state persistence.
+
+    One instance per camera (see create_activity_manager). Role assignments are
+    shared process-wide via _ROLE_CACHE so a role set on any camera is honoured
+    everywhere; every live instance is kept in _MANAGERS for broadcast.
+    """
+
     def __init__(self):
         self.tracks: Dict[int, Track] = {}  # track_id -> Track
         self.next_track_id = 1
-        self._person_role_cache: Dict[int, str] = {}  # person_id -> role
-    
+        _MANAGERS.add(self)
+
     def set_person_role(self, person_id: int, role: str):
-        """Update role cache for a person."""
-        self._person_role_cache[person_id] = role
-        # Update existing tracks
+        """Update the shared role cache and re-role this instance's live tracks."""
+        _ROLE_CACHE[person_id] = role
         for track in self.tracks.values():
             if track.person_id == person_id:
                 track.role = role
                 track.fsm.force_state("unknown")  # reset on role change
-    
+
     def get_person_role(self, person_id: int) -> str:
-        return self._person_role_cache.get(person_id, "laborer")
+        return _ROLE_CACHE.get(person_id, "laborer")
     
     def update(self, skeletons: List[Tuple], face_boxes: List[List[float]], 
                face_person_ids: List[Optional[int]]) -> List[Dict]:
@@ -405,7 +469,12 @@ class ActivityManager:
             
             # Update track with new keypoints
             track.add(kpts, sc, valid)
-            
+
+            # Feed the smoking gesture ring with cheap booleans
+            _sf = track.features()
+            if _sf is not None:
+                track.smoke_buf.append((_sf["hand_at_mouth"], _sf["motion"] <= SMOKING_MOTION_MAX))
+
             # Assign identity if matched to a face
             if si in matches:
                 fi = matches[si]
@@ -428,7 +497,7 @@ class ActivityManager:
                 "posture": smoothed_posture,
                 "long_idle": is_long_idle,
                 "idle_seconds": idle_sec,
-                "confidence": 0.85 if raw != "unknown" else 0.3,
+                "confidence": 0.6 if raw == "smoking" else (0.85 if raw != "unknown" else 0.3),
                 "bbox": bbox,
                 "keypoints": kpts,
                 "scores": sc,
@@ -443,15 +512,34 @@ class ActivityManager:
         return results
 
 
-# Global singleton
-_activity_manager = None
+# ── Shared process-wide state ────────────────────────────────────────────────
+_ROLE_CACHE: Dict[int, str] = {}          # person_id -> role, shared by all managers
+_MANAGERS = weakref.WeakSet()             # every live ActivityManager instance
+_activity_manager = None                  # legacy no-camera fallback
+
+
+def create_activity_manager() -> ActivityManager:
+    """A fresh per-camera ActivityManager (auto-registered for role broadcast)."""
+    return ActivityManager()
+
+
+def set_person_role_global(person_id: int, role: str):
+    """Set a person's role everywhere — shared cache + every live camera manager."""
+    _ROLE_CACHE[person_id] = role
+    for mgr in list(_MANAGERS):
+        mgr.set_person_role(person_id, role)
+
 
 def get_activity_manager() -> ActivityManager:
+    """Legacy accessor — a single fallback manager for callers with no camera."""
     global _activity_manager
     if _activity_manager is None:
         _activity_manager = ActivityManager()
     return _activity_manager
 
+
 def reset_activity_manager():
     global _activity_manager
+    for mgr in list(_MANAGERS):
+        mgr.tracks.clear()
     _activity_manager = None

@@ -164,6 +164,7 @@ class VideoAnalysisPipeline:
                             limb=track.limb_ema,
                             frame=frame,
                             bbox=bbox,
+                            is_smoking=track.is_smoking,
                         )
 
                 # Render Annotations onto frame
@@ -269,6 +270,11 @@ class VideoAnalysisPipeline:
             "UNKNOWN": round(sum(t.total_unknown_s for t in all_tracks), 1),
         }
 
+        # Gesture ESTIMATES (overlap postures — not part of the productivity math)
+        gesture_seconds = {
+            "SMOKING_EST": round(sum(getattr(t, "total_smoking_s", 0.0) for t in all_tracks), 1),
+        }
+
         # Per-person summary
         persons_summary = []
         tracks_detail = []
@@ -298,6 +304,8 @@ class VideoAnalysisPipeline:
                 "activity_rate": round(p_rate, 2),
                 "longest_idle_seconds": round(t_longest_idle, 2),
                 "idle_episodes": len(t_events),
+                "smoking_seconds": round(getattr(t, "total_smoking_s", 0.0), 2),
+                "smoking_episodes": getattr(t, "smoking_episodes_count", 0),
                 "avg_speed": round(avg_spd, 4),
                 "avg_limb_activity": round(avg_lmb, 4),
             }
@@ -312,6 +320,7 @@ class VideoAnalysisPipeline:
                 "total_standing_s": round(t.total_standing_s, 2),
                 "total_bending_s": round(t.total_bending_s, 2),
                 "total_lying_s": round(t.total_lying_s, 2),
+                "total_smoking_s": round(getattr(t, "total_smoking_s", 0.0), 2),
             })
 
         summary = {
@@ -333,13 +342,15 @@ class VideoAnalysisPipeline:
                 "idle_seconds": round(agg_idle, 1),
                 "prolonged_idle_seconds": round(agg_prolonged, 1),
                 "activity_rate": round(activity_rate, 2),
+                "smoking_est_seconds": gesture_seconds["SMOKING_EST"],
             },
             "posture_seconds": posture_seconds,
+            "gesture_seconds": gesture_seconds,
             "persons": persons_summary,
             "model_versions": {
                 "pose": "yolov8m-pose",
                 "tracker": "bytetrack",
-                "activity_engine": "v1",
+                "activity_engine": "v2-smoking-est",
                 "config": f"video_analysis.yaml@{self.config.config_sha1}",
             },
         }

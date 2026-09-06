@@ -6,10 +6,11 @@ import numpy as np
 from .config import VideoAnalysisConfig
 from .features import (
     compute_scales, compute_body_speed, compute_limb_activity,
-    compute_stability_radius
+    compute_stability_radius, compute_hand_to_mouth
 )
 from .posture import classify_frame_posture, PostureSmoother
 from .state_machine import ActivityStateMachine
+from .gestures import SmokingDetector
 
 
 @dataclass
@@ -47,6 +48,11 @@ class PersonTrack:
     total_lying_s: float = 0.0
     total_unknown_s: float = 0.0
 
+    # Smoking / cigarette-pose ESTIMATE (overlays posture/state — not exclusive)
+    is_smoking: bool = False
+    total_smoking_s: float = 0.0
+    smoking_episodes_count: int = 0
+
     posture_counts: Counter = field(default_factory=Counter)
     state_counts: Counter = field(default_factory=Counter)
 
@@ -72,6 +78,7 @@ class TrackManager:
         self.all_tracks: Dict[int, PersonTrack] = {}
         self.posture_smoothers: Dict[int, PostureSmoother] = {}
         self.state_machines: Dict[int, ActivityStateMachine] = {}
+        self.smoking_detectors: Dict[int, SmokingDetector] = {}
 
     def update(
         self,
@@ -116,6 +123,7 @@ class TrackManager:
                     cfg_state=self.config.state_machine,
                     cfg_movement=self.config.movement,
                 )
+                self.smoking_detectors[track_id] = SmokingDetector(self.config.gesture)
             else:
                 track = self.all_tracks[track_id]
                 self.active_tracks[track_id] = track
@@ -212,6 +220,24 @@ class TrackManager:
             track.quiet_seconds = quiet_sec
             track.combined_label = label
             track.state_counts[state] += 1
+
+            # Smoking / cigarette-pose ESTIMATE (hand-to-mouth gesture)
+            hand_at_mouth = compute_hand_to_mouth(
+                kpts=kpts,
+                torso_scale=torso_scale,
+                keypoint_conf=self.config.pose.keypoint_confidence,
+                elbow_angle_max_deg=self.config.gesture.elbow_angle_max_deg,
+                wrist_head_dist_torsos=self.config.gesture.wrist_head_dist_torsos,
+            )
+            was_smoking = track.is_smoking
+            track.is_smoking = self.smoking_detectors[track_id].update(
+                hand_at_mouth, track.speed_ema, track.limb_ema, timestamp
+            )
+            if track.is_smoking:
+                track.total_smoking_s += dt
+                track.combined_label = f"{track.combined_label} · SMOKING?"
+                if not was_smoking:
+                    track.smoking_episodes_count += 1
 
             # Accumulate time deltas
             if state == "ACTIVE":

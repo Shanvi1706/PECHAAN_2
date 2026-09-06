@@ -1,168 +1,83 @@
 import logo from '../assets/logo.png'
 import pachaan from '../assets/pachaan.svg'
 
+/* PECHAAN 2.0 boot splash — Liquid Glass. A frosted card floats over the
+   ambient gradient the app already paints, with a macOS-style squircle mark. */
 export default function SplashScreen() {
   return (
     <>
       <style>{`
         @keyframes splash-out {
           0% { opacity: 1; visibility: visible; }
-          95% { opacity: 0.05; }
+          95% { opacity: 0.04; }
           100% { opacity: 0; visibility: hidden; pointer-events: none; }
         }
-        @keyframes ring-rotate {
-          to { transform: rotate(360deg); }
-        }
-        @keyframes fade-in-up {
-          from { opacity: 0; transform: translateY(16px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes float {
-          0%, 100% { transform: translateY(0); }
-          50% { transform: translateY(-6px); }
-        }
-        @keyframes glow-pulse {
-          0%, 100% { filter: drop-shadow(0 0 8px rgba(126,184,90,0.3)); }
-          50% { filter: drop-shadow(0 0 16px rgba(126,184,90,0.6)); }
-        }
-        .splash-pachaan {
-          filter: brightness(0) invert(0.88);
-          opacity: 0.9;
-        }
+        @keyframes splash-ring { to { transform: rotate(360deg); } }
+        @keyframes splash-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes splash-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+        @keyframes splash-orb { 0%,100% { transform: translate(0,0) scale(1); } 50% { transform: translate(24px,-18px) scale(1.12); } }
+        .splash-pachaan { filter: brightness(0) saturate(100%); opacity: 0.55; }
+        :root:not([data-theme='light']) .splash-pachaan { filter: brightness(0) invert(1); opacity: 0.72; }
       `}</style>
 
       <div
         aria-hidden="true"
         style={{
-          position: 'fixed',
-          inset: 0,
-          zIndex: 9999,
-          background: '#4a4e46',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: '0',
-          animation: 'splash-out 0.6s cubic-bezier(0.87, 0, 0.13, 1) 4.0s both',
-          willChange: 'opacity, visibility',
-          overflow: 'hidden',
+          position: 'fixed', inset: 0, zIndex: 9999,
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          background:
+            'radial-gradient(900px 600px at 82% -8%, rgba(34,211,238,0.20), transparent 60%),' +
+            'radial-gradient(760px 520px at -8% 108%, rgba(139,92,246,0.18), transparent 60%),' +
+            'linear-gradient(180deg, var(--bg) 0%, var(--bg-deep) 100%)',
+          animation: 'splash-out 0.6s cubic-bezier(0.87,0,0.13,1) 3.0s both',
+          willChange: 'opacity, visibility', overflow: 'hidden',
         }}
       >
-        {/* Grid background */}
-        <div style={{
-          position: 'absolute',
-          inset: 0,
-          backgroundImage: `
-            linear-gradient(rgba(126,184,90,0.06) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(126,184,90,0.06) 1px, transparent 1px)
-          `,
-          backgroundSize: '40px 40px',
-          pointerEvents: 'none',
-        }} />
+        {/* soft drifting vibrancy orbs */}
+        <div style={{ position: 'absolute', width: 340, height: 340, borderRadius: '50%', top: '12%', left: '14%', background: 'radial-gradient(circle, rgba(34,211,238,0.35), transparent 70%)', filter: 'blur(40px)', animation: 'splash-orb 9s ease-in-out infinite' }} />
+        <div style={{ position: 'absolute', width: 300, height: 300, borderRadius: '50%', bottom: '10%', right: '12%', background: 'radial-gradient(circle, rgba(139,92,246,0.30), transparent 70%)', filter: 'blur(44px)', animation: 'splash-orb 11s ease-in-out infinite reverse' }} />
 
-        {/* Company Logo — big, at top */}
-        <div style={{
-          animation: 'float 3s ease-in-out infinite, glow-pulse 2s ease-in-out infinite',
-          marginBottom: '28px',
-          zIndex: 1,
+        {/* frosted glass card */}
+        <div className="glass-panel" style={{
+          position: 'relative',
+          padding: '44px 52px 40px',
+          display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '18px',
+          borderRadius: 'var(--radius-xl)',
+          animation: 'splash-rise 0.55s cubic-bezier(0.16,1,0.3,1) both',
+          maxWidth: '90vw',
         }}>
-          <img
-            src={logo}
-            alt="CyberJoar AI"
-            draggable="false"
-            style={{
-              maxWidth: '320px',
-              width: '100%',
-              userSelect: 'none',
-              WebkitUserDrag: 'none',
-              animation: 'fade-in-up 0.6s ease both',
-            }}
-          />
-        </div>
+          <div className="app-icon-squircle" style={{
+            width: 88, height: 88,
+            animation: 'splash-float 3s ease-in-out infinite',
+          }}>
+            <img src={logo} alt="" draggable="false" style={{ width: 60, height: 60, objectFit: 'contain', filter: 'brightness(0) invert(1)' }} />
+          </div>
 
-        {/* Rotating spinner ring */}
-        <div style={{
-          width: '64px',
-          height: '64px',
-          borderRadius: '50%',
-          border: '3px dashed rgba(212,170,80,0.35)',
-          animation: 'ring-rotate 2.5s linear infinite',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          marginBottom: '24px',
-          zIndex: 1,
-        }}>
+          <img src={pachaan} alt="PECHAAN 2.0" className="splash-pachaan" draggable="false"
+            style={{ maxWidth: '260px', width: '70%', animation: 'splash-rise 0.55s ease 0.15s both' }} />
+
           <div style={{
-            width: '10px',
-            height: '10px',
-            borderRadius: '50%',
-            background: 'var(--accent)',
-            boxShadow: '0 0 16px rgba(126,184,90,0.6)',
-          }} />
+            fontSize: '0.62rem', fontWeight: 700, letterSpacing: '0.28em',
+            textTransform: 'uppercase', color: 'var(--text-subtle)',
+            display: 'flex', alignItems: 'center', gap: '10px',
+            animation: 'splash-rise 0.5s ease 0.3s both',
+          }}>
+            <span style={{
+              width: 16, height: 16, borderRadius: '50%',
+              border: '2px solid var(--accent-ring)', borderTopColor: 'var(--accent)',
+              animation: 'splash-ring 0.9s linear infinite',
+            }} />
+            Initializing secure system
+          </div>
+
+          <p style={{
+            margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center',
+            maxWidth: 320, lineHeight: 1.5, fontWeight: 500,
+            animation: 'splash-rise 0.5s ease 0.45s both',
+          }}>
+            Offline worker attendance, activity &amp; productivity intelligence — powered by CyberJoar AI
+          </p>
         </div>
-
-        {/* PEHCHAAN SVG */}
-        <div style={{
-          marginBottom: '16px',
-          zIndex: 1,
-        }}>
-          <img
-            src={pachaan}
-            alt="PEHCHAAN"
-            className="splash-pachaan"
-            draggable="false"
-            style={{
-              maxWidth: '360px',
-              width: '100%',
-              userSelect: 'none',
-              WebkitUserDrag: 'none',
-              animation: 'fade-in-up 0.6s ease 0.3s both',
-            }}
-          />
-        </div>
-
-        {/* Subtitle */}
-        <div style={{
-          fontFamily: "'JetBrains Mono', monospace",
-          fontSize: '0.6rem',
-          fontWeight: 500,
-          color: 'rgba(212,170,80,0.8)',
-          letterSpacing: '0.3em',
-          textTransform: 'uppercase',
-          animation: 'fade-in-up 0.5s ease 0.6s both',
-          zIndex: 1,
-        }}>
-          SECURE SYSTEM INITIALIZING...
-        </div>
-
-        {/* Tagline */}
-        <p style={{
-          fontSize: '0.8rem',
-          color: 'rgba(220,232,212,0.55)',
-          textAlign: 'center',
-          maxWidth: '400px',
-          padding: '0 20px',
-          lineHeight: 1.5,
-          fontWeight: 500,
-          letterSpacing: '0.02em',
-          fontFamily: "'Rajdhani', sans-serif",
-          animation: 'fade-in-up 0.5s ease 0.8s both',
-          margin: '12px 0 0',
-          zIndex: 1,
-        }}>
-          Intelligent Face Recognition — Powered by CyberJoar AI
-        </p>
-
-        {/* Bottom accent */}
-        <div style={{
-          position: 'absolute',
-          bottom: '24px',
-          width: '120px',
-          height: '2px',
-          background: 'linear-gradient(90deg, transparent, rgba(212,170,80,0.4), transparent)',
-          animation: 'fade-in-up 0.5s ease 1.0s both',
-        }} />
       </div>
     </>
   )

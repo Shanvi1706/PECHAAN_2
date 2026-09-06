@@ -18,9 +18,14 @@ import onnxruntime as ort
 from ..config import (
     POSE_ENABLED, POSE_DET_MODEL, POSE_MODEL, POSE_INTERVAL,
     POSE_INPUT_SIZE, POSE_SIMCC_RATIO, POSE_KPT_THRESH,
+    POSE_MAX_PERSONS, POSE_DOWNSCALE_LONGSIDE, POSE_GLOBAL_MAX_INFLIGHT,
     logger
 )
 from .runtime_service import get_runtime_manager
+
+# Caps concurrent heavy det+pose inference across ALL per-camera workers so N
+# cameras time-slice the CPU/GPU instead of stampeding it.
+_INFLIGHT = threading.Semaphore(max(1, POSE_GLOBAL_MAX_INFLIGHT))
 
 
 # COCO-17 keypoint indices
@@ -164,148 +169,210 @@ def decode_yolox(dets, labels, orig_shape, input_shape=(416, 416), conf_thresh=0
     return boxes[indices]
 
 
-class PoseEstimator(threading.Thread):
-    """Background thread for person detection + pose estimation.
-    
-    Usage:
-        pe = PoseEstimator(det_path, pose_path, providers)
-        pe.submit(frame)  # non-blocking
-        result = pe.get()  # latest results: list of (bbox, keypoints, scores)
-    
-    Note: YOLOX detector forced to CPUExecutionProvider due to CoreML
-    incompatibility with dynamic output shapes. RTMPose uses best available provider.
+class PoseModelBundle:
+    """Process-wide holder for the two heavy ONNX Runtime sessions.
+
+    RTMPose-m (~54 MB) + YOLOX-nano (~3.7 MB) are loaded once and shared by every
+    per-camera PoseEstimator worker. ORT InferenceSession.run() is safe to call
+    concurrently from multiple threads, so N camera workers share one weight copy
+    instead of loading N sessions.
     """
-    
-    def __init__(self, det_path=None, pose_path=None, providers=None, num_threads=None, interval=None):
-        super().__init__(daemon=True)
-        self._enabled = POSE_ENABLED
-        if not self._enabled:
-            self._running = False
-            return
-        
+
+    def __init__(self, det_path=None, pose_path=None, providers=None, num_threads=None):
         n = num_threads or int(os.getenv("OMP_NUM_THREADS", os.cpu_count() or 2))
-        runtime_providers = providers or get_runtime_manager().get_providers()
-        self._det_path = det_path or POSE_DET_MODEL
-        self._pose_path = pose_path or POSE_MODEL
+        self.det_path = det_path or POSE_DET_MODEL
+        self.pose_path = pose_path or POSE_MODEL
+        # YOLOX detector MUST use CPUExecutionProvider — CoreML fails with dynamic shapes
+        self.det_providers = ['CPUExecutionProvider']
+        self.pose_providers = providers or get_runtime_manager().get_providers()
+        self.det = make_session(self.det_path, n, self.det_providers)
+        self.pose = make_session(self.pose_path, n, self.pose_providers)
+        self.det_input_name = self.det.get_inputs()[0].name
+        self.pose_input_name = self.pose.get_inputs()[0].name
+        logger.info(
+            f'PoseModelBundle: loaded detector={self.det_path} (CPU), '
+            f'pose={self.pose_path} ({self.pose_providers})'
+        )
+
+
+_model_bundle = None
+_bundle_lock = threading.Lock()
+
+
+def get_pose_model_bundle():
+    """Get (or build once) the shared pose model bundle. Returns None if models
+    are missing / fail to load — callers then leave pose off for that camera."""
+    global _model_bundle
+    with _bundle_lock:
+        if _model_bundle is None:
+            try:
+                _model_bundle = PoseModelBundle()
+            except Exception as e:
+                logger.error(f'PoseModelBundle: failed to load models: {e}')
+                _model_bundle = None
+        return _model_bundle
+
+
+def reset_pose_models():
+    """Drop the shared bundle so it rebuilds (e.g. on runtime provider change)."""
+    global _model_bundle
+    with _bundle_lock:
+        _model_bundle = None
+
+
+class PoseEstimator(threading.Thread):
+    """Per-camera background worker: person detection + pose estimation.
+
+    Mirrors AsyncDetector — one decoupled thread, newest-frame-wins, non-blocking
+    get(), runs at a configurable interval. Heavy ONNX sessions come from a shared
+    PoseModelBundle; only the frame slot, result slot and cadence are per-camera.
+    """
+
+    def __init__(self, bundle: 'PoseModelBundle', camera_id=None, interval=None):
+        super().__init__(daemon=True, name=f'pose-{camera_id}')
+        self._bundle = bundle
+        self._camera_id = camera_id
         self._interval = interval or POSE_INTERVAL
-        
-        # YOLOX detector MUST use CPUExecutionProvider — CoreML fails with dynamic output shapes
-        self._det_providers = ['CPUExecutionProvider']
-        # RTMPose can use best available provider (CoreML on Apple Silicon, CPU otherwise)
-        self._pose_providers = runtime_providers
-        
-        # Load sessions
-        try:
-            self._det = make_session(self._det_path, n, self._det_providers)
-            self._pose = make_session(self._pose_path, n, self._pose_providers)
-            logger.info(f'PoseEstimator: loaded detector={self._det_path} (CPU), pose={self._pose_path} ({self._pose_providers})')
-        except Exception as e:
-            logger.error(f'PoseEstimator: failed to load models: {e}')
-            self._enabled = False
-            self._running = False
-            return
-        
+        self._enabled = bundle is not None
         self._latest = None
         self._lock = threading.Lock()
-        self._result = []  # list of (bbox, keypoints, scores)
-        self._running = True
-    
+        self._result = []  # list of (bbox, keypoints, scores, valid)
+        self._running = self._enabled
+
     def submit(self, frame):
         """Submit a frame for processing (newest-frame-wins, non-blocking)."""
         if not self._enabled:
             return
         with self._lock:
             self._latest = frame
-    
+
     def get(self):
-        """Get latest pose results. Returns list of (bbox, keypoints, scores)."""
+        """Get latest pose results: list of (bbox, keypoints, scores, valid)."""
         with self._lock:
             return list(self._result)
-    
+
     def stop(self):
         self._running = False
-    
+
     def run(self):
         if not self._enabled:
             return
-        
-        det_input_name = self._det.get_inputs()[0].name
-        pose_input_name = self._pose.get_inputs()[0].name
-        
+
+        det = self._bundle.det
+        pose = self._bundle.pose
+        det_input_name = self._bundle.det_input_name
+        pose_input_name = self._bundle.pose_input_name
+
         while self._running:
             with self._lock:
                 frame = None if self._latest is None else self._latest.copy()
             if frame is None:
                 time.sleep(0.005)
                 continue
-            
+
             t0 = time.time()
-            
-            # Person detection with correct preprocessing (per pipeline.json)
-            try:
-                h, w = frame.shape[:2]
-                # Resize keeping aspect ratio
-                scale = min(416 / h, 416 / w)
-                new_h, new_w = int(h * scale), int(w * scale)
-                resized = cv2.resize(frame, (new_w, new_h))
-                # Pad to square with 114.0
-                det_input = np.full((416, 416, 3), 114.0, dtype=np.float32)
-                pad_h, pad_w = (416 - new_h) // 2, (416 - new_w) // 2
-                det_input[pad_h:pad_h+new_h, pad_w:pad_w+new_w] = resized
-                # NCHW, no normalization (mean=0, std=1)
-                det_input = det_input.transpose(2, 0, 1)[None]
-                
-                det_output = self._det.run(None, {det_input_name: det_input})
-                boxes = decode_yolox(det_output[0], det_output[1], (h, w), input_shape=(416, 416))
-            except Exception as e:
-                logger.debug(f'PoseEstimator detection error: {e}')
-                boxes = np.empty((0, 4), dtype=np.float32)
-            
-            # Pose estimation for each person
+
+            # Downscale big frames before det+pose, scale keypoints back afterwards.
+            oh, ow = frame.shape[:2]
+            ds = 1.0
+            if POSE_DOWNSCALE_LONGSIDE and max(oh, ow) > POSE_DOWNSCALE_LONGSIDE:
+                ds = POSE_DOWNSCALE_LONGSIDE / float(max(oh, ow))
+                frame = cv2.resize(frame, (int(ow * ds), int(oh * ds)))
+
             out = []
-            for box in boxes:
-                x1, y1, x2, y2 = map(int, box)
-                # Clamp to image bounds
-                x1, y1 = max(0, x1), max(0, y1)
-                x2, y2 = min(w, x2), min(h, y2)
-                if x2 <= x1 or y2 <= y1:
-                    continue
-                
-                bbox = [float(x1), float(y1), float(x2), float(y2)]
+            acquired = _INFLIGHT.acquire(timeout=self._interval * 2 + 0.5)
+            try:
+                if not acquired:
+                    # System saturated this cycle — skip, next frame wins.
+                    raise _SkipCycle()
+
+                h, w = frame.shape[:2]
+                # Person detection (letterbox 416, pad 114, NCHW, no normalisation)
                 try:
-                    x, center, scale = preprocess(frame, bbox)
-                    sx, sy = self._pose.run(None, {pose_input_name: x})
-                    kpts, sc = postprocess((sx, sy), POSE_INPUT_SIZE, center, scale)
-                    # Filter low-confidence keypoints
-                    valid = sc > POSE_KPT_THRESH
-                    out.append((bbox, kpts, sc, valid))
+                    scale = min(416 / h, 416 / w)
+                    new_h, new_w = int(h * scale), int(w * scale)
+                    resized = cv2.resize(frame, (new_w, new_h))
+                    det_input = np.full((416, 416, 3), 114.0, dtype=np.float32)
+                    pad_h, pad_w = (416 - new_h) // 2, (416 - new_w) // 2
+                    det_input[pad_h:pad_h+new_h, pad_w:pad_w+new_w] = resized
+                    det_input = det_input.transpose(2, 0, 1)[None]
+                    det_output = det.run(None, {det_input_name: det_input})
+                    boxes = decode_yolox(det_output[0], det_output[1], (h, w), input_shape=(416, 416))
                 except Exception as e:
-                    logger.debug(f'PoseEstimator pose error: {e}')
-                    continue
-            
-            with self._lock:
-                self._result = out
-            
+                    logger.debug(f'[pose-{self._camera_id}] detection error: {e}')
+                    boxes = np.empty((0, 4), dtype=np.float32)
+
+                # Cap per-frame pose cost: keep only the N largest boxes.
+                if len(boxes) > POSE_MAX_PERSONS > 0:
+                    areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+                    boxes = boxes[np.argsort(areas)[::-1][:POSE_MAX_PERSONS]]
+
+                for box in boxes:
+                    x1, y1, x2, y2 = map(int, box)
+                    x1, y1 = max(0, x1), max(0, y1)
+                    x2, y2 = min(w, x2), min(h, y2)
+                    if x2 <= x1 or y2 <= y1:
+                        continue
+                    bbox = [float(x1), float(y1), float(x2), float(y2)]
+                    try:
+                        x, center, scale = preprocess(frame, bbox)
+                        sx, sy = pose.run(None, {pose_input_name: x})
+                        kpts, sc = postprocess((sx, sy), POSE_INPUT_SIZE, center, scale)
+                        if ds != 1.0:
+                            kpts = kpts / ds
+                            bbox = [c / ds for c in bbox]
+                        valid = sc > POSE_KPT_THRESH
+                        out.append((bbox, kpts, sc, valid))
+                    except Exception as e:
+                        logger.debug(f'[pose-{self._camera_id}] pose error: {e}')
+                        continue
+            except _SkipCycle:
+                out = None
+            finally:
+                if acquired:
+                    _INFLIGHT.release()
+
+            if out is not None:
+                with self._lock:
+                    self._result = out
+
             dt = time.time() - t0
             time.sleep(max(0.0, self._interval - dt))
 
 
+class _SkipCycle(Exception):
+    """Internal: drop this inference cycle without touching the result slot."""
+
+
+def create_pose_estimator(camera_id=None, interval=None):
+    """Build + start a per-camera PoseEstimator sharing the process model bundle.
+    Returns None if the shared models are unavailable."""
+    bundle = get_pose_model_bundle()
+    if bundle is None:
+        return None
+    pe = PoseEstimator(bundle, camera_id=camera_id, interval=interval)
+    pe.start()
+    return pe
+
+
+# ── Legacy single-instance shim (kept for callers that predate per-camera pose) ─
+_pose_estimator = None
+
+
 def get_pose_estimator():
-    """Get or create the singleton PoseEstimator."""
     global _pose_estimator
-    if _pose_estimator is None:
-        _pose_estimator = PoseEstimator()
-        _pose_estimator.start()
+    if _pose_estimator is None or not _pose_estimator.is_alive():
+        _pose_estimator = create_pose_estimator(camera_id='legacy')
     return _pose_estimator
 
 
 def reset_pose_estimator():
-    """Reset the pose estimator (e.g., when runtime providers change)."""
     global _pose_estimator
     if _pose_estimator is not None:
-        _pose_estimator.stop()
-        _pose_estimator.join(timeout=2.0)
+        try:
+            _pose_estimator.stop()
+            _pose_estimator.join(timeout=2.0)
+        except Exception:
+            pass
         _pose_estimator = None
-
-
-_pose_estimator = None
+    reset_pose_models()

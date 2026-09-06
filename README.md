@@ -1,12 +1,10 @@
 <div align="center">
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:22d3ee,100:8b5cf6&height=240&section=header&text=PECHAAN%202.0&fontSize=72&fontColor=ffffff&fontAlignY=36&desc=AI-Powered%20Worker%20%26%20Factory%20Intelligence%20%E2%80%94%20Attendance%20%E2%80%A2%20Activity%20%E2%80%A2%20Productivity&descAlignY=56&descSize=18&animation=fadeIn" width="100%" />
+<img src="https://readme-typing-svg.demolab.com?font=Inter&weight=800&size=54&pause=100000&color=22D3EE&center=true&vCenter=true&width=900&height=110&lines=PECHAAN+2.0" alt="PECHAAN 2.0" />
 
-<br/>
+<h3>AI-Powered Worker &amp; Factory Intelligence — Attendance · Activity · Productivity</h3>
 
-<img src="./frontend/src/assets/logo.png" alt="PECHAAN logo" width="140"
-  style="border-radius:20px; margin: 10px 0;
-    box-shadow: 0 8px 32px rgba(34,211,238,0.30);" />
+<img src="./frontend/src/assets/logo.png" alt="PECHAAN logo" width="120" />
 
 <br/><br/>
 
@@ -21,7 +19,7 @@
 <br/>
 
 <!-- Typing banner -->
-<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=16&pause=1000&color=22D3EE&center=true&vCenter=true&width=800&lines=Who+is+present%2C+who+is+working%2C+who+is+idle+%E2%80%94+and+for+how+long;100%25+Offline+%C2%B7+No+Cloud+%C2%B7+Your+Data+Stays+Local;Face+Recognition+%2B+Body+Pose+on+Ordinary+CCTV+and+USB+Cameras;Working+%2F+Idle+Timelines%2C+Daily+Reports+%26+CSV%E2%82%ACExcel%E2%82%ACPDF+Exports;Super+Export+%2F+Super+Import+%E2%80%94+One-Zip+Backup+with+Safe+Merge;AI-Assisted+Estimates+Built+for+Human+Review" alt="Typing SVG" />
+<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=16&pause=1000&color=22D3EE&center=true&vCenter=true&width=820&lines=Who+is+present%2C+who+is+working%2C+who+is+idle+%E2%80%94+and+for+how+long;100%25+Offline+%C2%B7+No+Cloud+%C2%B7+Your+Data+Stays+Local;Face+Recognition+%2B+Body+Pose+on+Ordinary+CCTV+and+USB+Cameras;Working+%2F+Idle+Timelines%2C+Daily+Reports+%26+CSV+%2F+Excel+%2F+PDF+Exports;Smoking-Pose+Estimate+%E2%80%94+Hand-to-Mouth+Gesture+for+Human+Review;Super+Export+%2F+Super+Import+%E2%80%94+One-Zip+Backup+with+Safe+Merge" alt="Typing SVG" />
 
 <br/>
 
@@ -45,7 +43,7 @@
 
 **PECHAAN 2.0** is an AI-powered **worker attendance, activity, and productivity intelligence platform** for factories, production floors, warehouses, and workshops.
 
-It watches your existing cameras (USB webcams or RTSP/CCTV streams) fully offline, recognises registered workers on sight, logs their presence automatically, and — when pose estimation is enabled — classifies what they are doing as **working** or **idle**, building shift timelines, daily summaries, and exportable reports.
+It watches your existing cameras (USB webcams or RTSP/CCTV streams) fully offline, recognises registered workers on sight, logs their presence automatically, and — when body detection is enabled — overlays a skeleton on **every camera in the live grid** and classifies what each worker is doing as **working**, **idle**, or a **possible smoking break** (hand-to-mouth gesture estimate), building shift timelines, daily summaries, and exportable reports. Recorded footage can be dropped into the **Video Analysis** module for the same treatment offline.
 
 Everything runs **locally**: camera or NVR → local PC → YOLOX person detection → RTMPose skeleton → face recognition → activity analysis → SQLite database → reports. No cloud, no subscriptions, and your video never leaves the machine.
 
@@ -59,12 +57,14 @@ Everything runs **locally**: camera or NVR → local PC → YOLOX person detecti
 
 | | | |
 |---|---|---|
-| 👁️ **Live Monitoring** (`/#live`) — multi-camera MJPEG grid | 🧠 **1:N Face Recognition** — SCRFD + ArcFace, offline ONNX Runtime | 🦴 **Pose & Skeleton Overlay** — RTMPose-m + YOLOX-nano (toggle in Settings) |
-| 🏃 **Working / Idle Classification** — rule-based per role, smoothed by an FSM | 📊 **Activity Dashboard** (`/#activity`) — analytics only, no video | 📅 **Attendance Engine** — sessions, late arrivals, grace period, capped late deduction |
-| 🧭 **Directional Premises** — entry/exit camera-aware inside/outside view | 🧑‍🏭 **Workers Directory** — register, edit, transfer, archive, audit trail | 🆔 **PEHCHAAN ID** — searchable role-path identity for every person |
-| 📸 **Flexible Registration** — photos, webcam, bulk folders, Excel rosters | ⚡ **Quick Register from Live Feed** — one click on an unknown face | 🔔 **Restricted-Person Alerts** — instant popup when a flagged person is seen |
-| 📤 **Report Exports** — CSV · Excel · PDF across workers, log, attendance, activity | 🌙 **Dark / Light Industrial-Glass Themes** | ♻️ **Data Retention** — 40–180 day auto-archive with pre-purge report generation |
-| 💾 **Super Export / Super Import** — one-zip backup, non-destructive merge | 🔐 **Role-Based Access** — public / admin / superadmin with per-page toggles | 🖥️ **Live GPU Switch** — AUTO / GPU / CPU without restart |
+| 👁️ **Live Monitoring** (`/#live`) — multi-camera MJPEG grid, single / grid / fullscreen views | 🧠 **1:N Face Recognition** — SCRFD + ArcFace (InsightFace `buffalo_sc` / `buffalo_l`), offline ONNX Runtime | 🦴 **Per-Camera Body Detection** — YOLOX-nano + RTMPose-m 17-keypoint skeleton on **every** camera, one-click toggle in the Live header (also in Settings) |
+| 🏃 **Working / Idle Classification** — rule-based per role (carpenter · welder · security · laborer), smoothed by a voting FSM | 🚬 **Smoking-Pose Estimate** — sustained hand-to-mouth gesture → `smoking` state + amber `SMOKING?` badge + dashboard KPI (approximate; for human review) | 🪑 **Posture** — standing vs sitting from torso-normalised keypoints; long-idle (> 5 min) alerting |
+| 📊 **Activity Dashboard** (`/#activity`) — live state per worker, working-vs-idle summary, idle breakdown, smoking-break count, role assignment | 🎞️ **Offline Video Analysis** (`/#analyze`) — upload recorded footage → YOLOv8-pose + ByteTrack, posture / state / **smoking** timeline, annotated MP4, `report.md`, snapshots, CSV | 📅 **Attendance Engine** — camera-driven sessions, late arrivals, grace period, capped late deduction, late-permission approval flow |
+| 🧭 **Directional Premises** — entry/exit camera-aware inside/outside view | 🧑‍🏭 **Workers Directory** — register, edit, promote, transfer (regenerates PEHCHAAN ID), archive, audit trail | 🆔 **PEHCHAAN ID** — searchable role-path identity for every person |
+| 📸 **Flexible Registration** — photo upload, webcam capture, 360° face-scan video, bulk photo folders / ZIP, Excel roster import (preview → commit) | ⚡ **Quick Register from Live Feed** — one click builds a gallery from an unknown face | 🔔 **Restricted-Person Alerts** — instant Liquid-Glass popup + alarm when a flagged person is seen on any camera |
+| 📤 **Report Exports** — CSV · Excel · PDF across workers, detection log, attendance, activity | 🗂️ **Log Management API + UI** (`/api/logs`) — view / search / download / flush / auto-save backend logs (PM2-style) | ♻️ **Data Retention** — nightly 02:00 auto archive-and-purge (40–180 day window) with pre-purge report generation |
+| 💾 **Super Export / Super Import** (`/api/backup`) — one-zip full backup, dry-run preview, transactional non-destructive merge | 🔐 **Role-Based Access** — public / admin / superadmin with per-page admin-feature toggles | 🖥️ **Live Compute Switch** — AUTO / GPU (CUDA) / CPU / CoreML without restart |
+| 🍏 **Liquid Glass UI** — macOS-style frosted panels, traffic-light windows, unified rounded icon set, SF-first type, dark / light themes | 🌐 **Bilingual User Guide** (EN / HI) covering every page and the data lifecycle | 🖥️ **Packaging** — two-process dev, single-process built SPA, PM2 (`ecosystem.config.cjs`), offline `.exe` / `.deb` installers |
 
 ### Planned / Future (not yet built)
 
@@ -73,6 +73,7 @@ Everything runs **locally**: camera or NVR → local PC → YOLOX person detecti
 | Factory zone mapping (machine areas, corridors, entrances, dispatch…) with zone-wise reports | Planned |
 | One-file **Daily Worker Report PDF** combining presence + activity + flags per worker | Partially covered today by the Attendance report + Activity export |
 | Manual review queue for flagged intervals (confirm / reject / uncertain states) | Planned — today: restricted-person alerts are acknowledged live, and late-permission requests have an approve/reject flow |
+| Trained cigarette **object** detector (vs today's hand-to-mouth gesture estimate) | Planned — needs a labelled dataset + a small detector model |
 | Learned activity recognition (TCN/LSTM) beyond the rule-based classifier | Planned (Phase 2) |
 | Multi-shift rosters and schedule templates | Planned |
 
@@ -88,8 +89,10 @@ Everything runs **locally**: camera or NVR → local PC → YOLOX person detecti
 │ AsyncDetector    SCRFD face detect + ArcFace recognition, decoupled      │
 │ Display Loop     optical-flow tracking fills between detections →        │
 │                  smooth ~25–30 fps regardless of inference speed         │
-│ PoseEstimator    YOLOX-nano person box → RTMPose-m 17-keypoint skeleton  │
-│                  (runs on its own cadence; never blocks display)         │
+│ PoseEstimator    per-camera worker: YOLOX-nano box → RTMPose-m skeleton  │
+│                  (shared ONNX sessions; own cadence; never blocks video) │
+│ ActivityManager  per-camera tracks → role rules → FSM → working/idle/    │
+│                  smoking, drawn as a skeleton + badge on THIS stream     │
 │ Log Worker       debounced writes to SQLite (30 s per person+camera)     │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
@@ -105,25 +108,33 @@ Camera frame ─► Person/body detection (YOLOX-nano)
                               │
                               ├─► Face↔skeleton association (head centroid ↔ face box)
                               ├─► Rolling keypoint buffer (~30 frames ≈ 1.5 s)
+                              ├─► Hand-to-mouth gesture ring (~90 frames) ─► smoking?
                               ├─► Rule-based classifier (per assigned role)
                               ├─► Activity FSM (voting + dwell + idle grace)
-                              └─► state transition ► ActivityLog (working / idle)
+                              └─► state transition ► ActivityLog (working / idle / smoking)
                                           │
                                           ▼
                           Time aggregation ► Daily summary ► Reports
 ```
 
+> **Per-camera isolation:** the pose worker and activity manager are now
+> instantiated **once per camera** (heavy ONNX sessions are shared), so
+> skeletons and badges render on the correct stream and person tracks never
+> bleed between cameras in the grid.
+
 ### Backend services
 
 | Service | Role |
 |---|---|
-| `camera_service` | USB/RTSP capture, streaming, snapshotting, activity-transition logging |
+| `camera_service` | USB/RTSP capture, MJPEG streaming, snapshotting, per-camera pose worker + activity-transition logging |
 | `face_engine` / `recognition_service` | InsightFace model packs, embedding gallery, cosine matching |
-| `pose_estimator` | YOLOX-nano detection + RTMPose-m SimCC keypoints (ONNX) |
-| `activity_classifier` | Per-role rule classifier, FSM smoothing, track association |
+| `pose_estimator` | Shared `PoseModelBundle` (YOLOX-nano + RTMPose-m SimCC, ONNX) + per-camera `PoseEstimator` thread with downscale / max-persons / in-flight safeguards |
+| `activity_classifier` | Per-role rule classifier, hand-to-mouth smoking heuristic, FSM smoothing, per-camera track association, process-wide role broadcast |
+| `video_analysis/` | Offline pipeline: YOLOv8-pose + ByteTrack, posture / state machine / smoking gesture, annotated MP4, `summary.json` + `events.json` + `timeline.csv` + `report.md` |
 | `attendance_settings_service` / `reports.py` | Grace/cutoff/deduction rules, session clustering, exports |
 | `retention_service` | Scheduled nightly archive-and-purge with report generation |
 | `backup_service` | Super Export archive creation, validation, non-destructive import |
+| `logs.py` router | Backend log stats / search / download / flush / cleanup / auto-save to Downloads |
 
 ---
 
@@ -155,6 +166,15 @@ working_pct = working_seconds ÷ (working_seconds + idle_seconds) × 100
 ```
 
 That is an **activity ratio**, not a productivity score — PECHAAN deliberately does not claim to measure output.
+
+### Smoking-pose estimate (`smoking` state)
+
+Before the role branches, `classify()` checks for a **sustained hand-to-mouth gesture**: a wrist held within ~0.55 torso-lengths of the nose/mouth with the matching elbow bent past ~75°, held across a ~90-frame ring, while gross body motion stays low. If it holds for enough of the window, the raw label becomes `smoking`; the FSM engages it quickly and releases it slowly (drags have gaps).
+
+- **This is not cigarette detection.** No cigarette object is found — drinking, phone calls and eating can trigger it. Every surface says so: the video badge reads `SMOKING?`, dashboard pills read `smoking (est.)`, exports get a `smoking_estimate` column, confidence is pinned low (~0.6).
+- Smoking time is counted as **neither working nor idle** — it is excluded from `working_pct` and shown as its own KPI / column, and it never accrues "long idle".
+- Tunables live in `.env` (`SMOKING_*`) and, for the offline module, `config/video_analysis.yaml` (`gesture:`). Both can be turned off (`SMOKING_ENABLED=false` / `POST /api/system/pose-settings {"smoking_estimate": false}`).
+- **Never use it for automatic penalties** — it is a review nudge only.
 
 ---
 
@@ -445,13 +465,26 @@ BOX_SMOOTHING=0.6                 # EMA snap toward fresh detections
 CAMERA_INDEX=0                    # primary USB camera index
 CCTV_RTSP_URLS=                   # comma-separated RTSP URLs (phone IP webcam works too)
 
-# ── Pose estimation / activity ───────────────────────────
-POSE_ENABLED=false                # true to enable skeleton + working/idle tracking
+# ── Body detection / activity (per-camera) ───────────────
+POSE_ENABLED=false                # master switch; also toggled live from the Live header / Settings
 POSE_DET_MODEL=models/pose/yolox_nano.onnx
 POSE_MODEL=models/pose/rtmpose_m.onnx
-POSE_INTERVAL=0.15                # seconds; ~0.08 on GPU, ~0.15 on CPU
-POSE_KPT_THRESH=0.3               # keypoint confidence (0..1)
-IDLE_GRACE_SECONDS=180            # pause length before a worker counts as idle
+POSE_INTERVAL=0.15               # seconds per USB camera; ~0.08 on GPU
+POSE_INTERVAL_NETWORK=0.30       # slower cadence for RTSP / phone cameras
+POSE_KPT_THRESH=0.3              # keypoint confidence (0..1)
+POSE_MAX_PERSONS=4               # cap top-down pose cost per frame
+POSE_DOWNSCALE_LONGSIDE=960      # shrink frame before det+pose (0 = off)
+POSE_GLOBAL_MAX_INFLIGHT=2       # concurrent heavy inferences across ALL cameras
+POSE_SKIP_IF_NO_FACES=false      # skip pose on cameras with nobody in view
+IDLE_GRACE_SECONDS=180           # pause length before a worker counts as idle
+
+# ── Smoking-pose estimate (hand-to-mouth gesture) ────────
+SMOKING_ENABLED=true             # false to disable the 'smoking' state entirely
+SMOKING_WRIST_HEAD_DIST=0.55     # wrist→mouth distance / torso length
+SMOKING_ELBOW_ANGLE_MAX=75       # elbow must be at least this bent (deg)
+SMOKING_MOTION_MAX=0.06          # gross-body-motion ceiling (normalised)
+SMOKING_MIN_HOLD_FRAC=0.45       # fraction of the recent window hand-at-mouth
+SMOKING_RELEASE_SECONDS=6.0      # dwell before leaving the 'smoking' state
 
 # ── CPU threading ────────────────────────────────────────
 OMP_NUM_THREADS=8                 # set ≈ your physical core count
@@ -494,6 +527,16 @@ Open **http://localhost:5173** — add a camera on the **Cameras** page, registe
 
 ## ✦ PECHAAN 2.0 Changelog
 
+### Latest — Body detection on every camera, smoking estimate, Liquid Glass
+
+- **Per-camera body detection** — the pose worker and activity manager are now instantiated **once per camera** (heavy ONNX sessions shared process-wide via `PoseModelBundle`). Skeletons + working/idle badges now render correctly on **every** camera in the Live grid instead of bleeding between streams. Safeguards added: `POSE_MAX_PERSONS`, `POSE_DOWNSCALE_LONGSIDE`, a global in-flight semaphore, and a slower `POSE_INTERVAL_NETWORK` for RTSP/phone cameras.
+- **Live "Body Detection" toggle** — one click in the Live Monitoring header turns the overlay on/off for all cameras (`POST /api/system/pose-settings`); a per-camera opt-out map is supported too. Master toggle also remains in Settings.
+- **Smoking-pose estimate** — a new `smoking` activity state from a sustained **hand-to-mouth gesture** (wrist near mouth + bent elbow + low body motion, held over a ~90-frame ring). Wired end-to-end: `SMOKING?` video badge, `smoking (est.)` dashboard pills, a "Smoking breaks" KPI, a summary column, `smoking_estimate` export column, and — in the **offline Video Analysis** module — a `SMOKING` event type, snapshots, `gesture_seconds` in `summary.json`, a timeline column and a "Gesture Estimates" section in `report.md`. It is **not** cigarette detection (drinking / phone / eating can trigger it), counts as neither working nor idle, and is for human review only. Toggle via `SMOKING_ENABLED` / `{"smoking_estimate": false}`.
+- **Liquid Glass UI pass** — macOS-style refinements: SF-first system font stack, richer frosted-glass blur, a `.mac-window` + traffic-light window primitive, keyboard focus rings, a single consistent rounded icon set (lucide) replacing the hand-rolled SVG switch, a redesigned frosted **boot splash**, a glass **Restricted-Person alert** window, and a proper `favicon.svg` (macOS squircle) + web manifest.
+- Latent fix: the pose worker no longer gates on the static `POSE_ENABLED` constant, so the runtime toggle actually works without a restart.
+
+### 2.0 — Worker-first direction
+
 What changed in this release — real, verifiable changes:
 
 - **Worker-first product direction** — the platform now presents itself around workers, shifts, attendance and productivity intelligence for factories, workshops and warehouses.
@@ -509,8 +552,8 @@ What changed in this release — real, verifiable changes:
 - **Backend hardening** — backup service rollback-on-failure, corrected retention-settings filename, sanitised configuration export.
 
 ### Offline Video Analysis (New in 2.0)
-- **Multi-Person Offline Processing**: Upload recorded shopfloor, warehouse, or office footage (MP4, AVI, MOV, MKV, WEBM).
-- **Simultaneous Tracking**: Every person in frame is tracked (`ByteTrack`), gets a skeleton overlay, posture classification (`STANDING`, `SITTING`, `WALKING`, `BENDING`, `LYING`), and state machine evaluation (`ACTIVE`, `LOW_MOVEMENT`, `IDLE`, `PROLONGED_IDLE`).
+- **Multi-Person Offline Processing**: Upload recorded shopfloor, warehouse, or office footage (MP4, AVI, MOV, MKV, WEBM, M4V; ≤ 2 GB).
+- **Simultaneous Tracking**: Every person in frame is tracked (`ByteTrack`), gets a skeleton overlay, posture classification (`STANDING`, `SITTING`, `WALKING`, `BENDING`, `LYING`), state machine evaluation (`ACTIVE`, `LOW_MOVEMENT`, `IDLE`, `PROLONGED_IDLE`), and a **smoking-pose estimate** (`SMOKING` events + `gesture_seconds`).
 - **Scale Invariance & Translation Cancellation**: Motion speed and limb activity are normalised by body scale and torso length, subtracting camera/walking translation so hands working are distinguished from idle standing.
 - **Local Artifacts**: Generates `annotated.mp4`, `summary.json`, `tracks.json`, `events.json`, `timeline.csv`, snapshots, and written Markdown reports in `storage/analyses/<analysis_id>/`.
 - **Configurable YAML**: Controlled by `config/video_analysis.yaml`.
@@ -539,11 +582,11 @@ What changed in this release — real, verifiable changes:
 
 <br/>
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:8b5cf6,100:22d3ee&height=120&section=footer&animation=fadeIn" width="100%" />
+<img src="https://readme-typing-svg.demolab.com?font=Inter&weight=600&size=15&pause=100000&color=8B5CF6&center=true&vCenter=true&width=760&height=42&lines=Fully+offline+%C2%B7+No+cloud+%C2%B7+Your+data+never+leaves+your+machine" alt="Fully offline · No cloud · Your data never leaves your machine" />
 
 <br/>
 
-**PECHAAN 2.0** · CyberJoar AI — Fully offline · No cloud · Your data never leaves your machine
+**PECHAAN 2.0** · CyberJoar AI
 
 *AI-assisted worker visibility: who's present, who's working, who's idle — with humans making the final call.*
 

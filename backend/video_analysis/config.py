@@ -51,6 +51,22 @@ class PostureConfig:
 
 
 @dataclass
+class GestureConfig:
+    """Smoking / cigarette-pose ESTIMATE — a sustained hand-to-mouth gesture, not
+    cigarette object detection. Approximate; for human review only."""
+    smoking_enabled: bool = True
+    wrist_head_dist_torsos: float = 0.55   # wrist→mouth distance / torso length
+    elbow_angle_max_deg: float = 75.0      # elbow must be at least this bent
+    body_speed_max: float = 0.12           # body-heights / second ceiling
+    limb_speed_max: float = 0.30           # torso-lengths / second ceiling
+    min_hold_fraction: float = 0.45        # frac of the vote window hand-at-mouth
+    vote_window: int = 15
+    min_dwell_seconds: float = 2.5
+    min_event_seconds: float = 5.0
+    merge_gap_seconds: float = 12.0
+
+
+@dataclass
 class StateMachineConfig:
     active_min_seconds: float = 0.7
     low_movement_seconds: float = 10.0
@@ -63,7 +79,7 @@ class StateMachineConfig:
 class EventsConfig:
     min_event_seconds: float = 5.0
     merge_gap_seconds: float = 3.0
-    snapshot_on: List[str] = field(default_factory=lambda: ["IDLE", "PROLONGED_IDLE", "LYING"])
+    snapshot_on: List[str] = field(default_factory=lambda: ["IDLE", "PROLONGED_IDLE", "LYING", "SMOKING"])
 
 
 @dataclass
@@ -84,6 +100,7 @@ class VideoAnalysisConfig:
     sampling: SamplingConfig = field(default_factory=SamplingConfig)
     movement: MovementConfig = field(default_factory=MovementConfig)
     posture: PostureConfig = field(default_factory=PostureConfig)
+    gesture: GestureConfig = field(default_factory=GestureConfig)
     state_machine: StateMachineConfig = field(default_factory=StateMachineConfig)
     events: EventsConfig = field(default_factory=EventsConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
@@ -125,6 +142,7 @@ def load_config(config_path: Optional[str] = None) -> VideoAnalysisConfig:
     sampling_dict = raw.get("sampling", {})
     movement_dict = raw.get("movement", {})
     posture_dict = raw.get("posture", {})
+    gesture_dict = raw.get("gesture", {})
     state_dict = raw.get("state_machine", {})
     events_dict = raw.get("events", {})
     output_dict = raw.get("output", {})
@@ -135,6 +153,7 @@ def load_config(config_path: Optional[str] = None) -> VideoAnalysisConfig:
         sampling=SamplingConfig(**{k: v for k, v in sampling_dict.items() if hasattr(SamplingConfig, k)}),
         movement=MovementConfig(**{k: v for k, v in movement_dict.items() if hasattr(MovementConfig, k)}),
         posture=PostureConfig(**{k: v for k, v in posture_dict.items() if hasattr(PostureConfig, k)}),
+        gesture=GestureConfig(**{k: v for k, v in gesture_dict.items() if hasattr(GestureConfig, k)}),
         state_machine=StateMachineConfig(**{k: v for k, v in state_dict.items() if hasattr(StateMachineConfig, k)}),
         events=EventsConfig(**{k: v for k, v in events_dict.items() if hasattr(EventsConfig, k)}),
         output=OutputConfig(**{k: v for k, v in output_dict.items() if hasattr(OutputConfig, k)}),

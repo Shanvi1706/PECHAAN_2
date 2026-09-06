@@ -32,6 +32,18 @@ posture:
   vote_window: 7
   min_dwell_seconds: 0.8
 
+gesture:                       # smoking / cigarette-pose ESTIMATE (hand-to-mouth)
+  smoking_enabled: true
+  wrist_head_dist_torsos: 0.55 # wrist->mouth distance / torso length
+  elbow_angle_max_deg: 75      # elbow must be at least this bent
+  body_speed_max: 0.12         # body-heights / second ceiling
+  limb_speed_max: 0.30         # torso-lengths / second ceiling
+  min_hold_fraction: 0.45      # fraction of the vote window hand-at-mouth
+  vote_window: 15
+  min_dwell_seconds: 2.5
+  min_event_seconds: 5.0
+  merge_gap_seconds: 12.0
+
 state_machine:
   active_min_seconds: 0.7
   low_movement_seconds: 10.0
@@ -42,7 +54,7 @@ state_machine:
 events:
   min_event_seconds: 5.0          # discard shorter episodes
   merge_gap_seconds: 3.0          # merge two idle episodes separated by a blip
-  snapshot_on: ["IDLE", "PROLONGED_IDLE", "LYING"]
+  snapshot_on: ["IDLE", "PROLONGED_IDLE", "LYING", "SMOKING"]
 
 output:
   root: "storage/analyses"

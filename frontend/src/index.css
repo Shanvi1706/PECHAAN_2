@@ -29,7 +29,7 @@
   --glass-strong:  rgba(255, 255, 255, 0.85);
   --glass-border:  rgba(15, 23, 42, 0.10);
   --glass-border-soft: rgba(15, 23, 42, 0.06);
-  --glass-blur:    20px;
+  --glass-blur:    24px;
   --glass-sheen:   rgba(255, 255, 255, 0.85);
 
   /* ── Borders ─── */
@@ -72,6 +72,10 @@
 
   --radius:      16px;
   --radius-sm:   11px;
+  --radius-lg:   22px;
+  --radius-xl:   28px;
+  /* macOS system UI font stack — native SF on Apple, Inter webfont elsewhere */
+  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter', system-ui, 'Segoe UI', sans-serif;
 
   /* ── Legacy neumorphic aliases (kept so old classnames render sensibly) ─── */
   --neu-dark:       rgba(15, 23, 42, 0.10);
@@ -106,7 +110,7 @@
   --glass-strong:  rgba(28, 33, 48, 0.82);
   --glass-border:  rgba(255, 255, 255, 0.13);
   --glass-border-soft: rgba(255, 255, 255, 0.07);
-  --glass-blur:    20px;
+  --glass-blur:    24px;
   --glass-sheen:   rgba(255, 255, 255, 0.15);
 
   /* ── Borders ─── */
@@ -225,10 +229,12 @@ body::after {
   html, body {
     color: var(--text);
     background: var(--bg);
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: var(--font-ui);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    letter-spacing: -0.01em;
   }
+  button, input, select, textarea, kbd { font-family: var(--font-ui); }
 
   * {
     scrollbar-width: thin;
@@ -1179,4 +1185,61 @@ body::after {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   macOS POLISH — Liquid Glass refinements (shell + hero views pass)
+   ════════════════════════════════════════════════════════════════════ */
+
+/* Springy, quiet press on every glass button — like a Mac control */
+.btn:active,
+.btn-sq:active { transform: translateY(1px) scale(0.985); }
+
+/* Keyboard focus = macOS focus ring, never the raw browser outline */
+.btn:focus-visible,
+.neu-input:focus-visible,
+.neu-select:focus-visible,
+.sidebar-nav-btn:focus-visible,
+.mac-segment-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3.5px var(--accent-ring);
+}
+
+/* Frosted "window" wrapper — pair with <TrafficLights/> for a Mac window feel */
+.mac-window {
+  background: var(--glass-strong);
+  backdrop-filter: blur(calc(var(--glass-blur) + 8px)) saturate(180%);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) + 8px)) saturate(180%);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg), inset 0 1px 0 0 var(--glass-sheen);
+  overflow: hidden;
+}
+.mac-window-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--glass-border-soft);
+  background: linear-gradient(180deg, var(--glass-sheen) 0%, transparent 60%);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+/* Sidebar rail: give it real vibrancy + a hairline like the macOS sidebar */
+.sidebar-nav-wrapper.active .sidebar-nav-btn {
+  box-shadow: var(--shadow-sm), inset 0 1px 0 0 var(--glass-sheen);
+}
+
+/* Rounded, crisp app-icon container (used in shells / splash) */
+.app-icon-squircle {
+  border-radius: 24%;
+  background: linear-gradient(135deg, #22d3ee 0%, #8b5cf6 100%);
+  box-shadow: 0 10px 30px -8px rgba(34, 211, 238, 0.45),
+              inset 0 1px 0 0 rgba(255, 255, 255, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
 }

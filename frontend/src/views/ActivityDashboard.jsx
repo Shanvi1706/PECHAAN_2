@@ -1,26 +1,30 @@
 import { useState, useEffect, useMemo } from 'react'
 import { CardRaised, Button3D, BtnTxt, Text3D, SegmentedControl } from '../components/Neumorph.jsx'
-import { Armchair, UserCheck, AlertTriangle, Clock, Activity, Shield, Users } from 'lucide-react'
+import { Armchair, UserCheck, AlertTriangle, Clock, Activity, Shield, Users, Cigarette } from 'lucide-react'
 
 const API = ''
 
 function statusColor(s) {
   if (s === 'working') return 'var(--success)'
+  if (s === 'smoking') return 'var(--warning)'
   if (s === 'idle') return 'var(--warning)'
   return 'var(--text-subtle)'
 }
 
 function StatusBadge({ status, posture, longIdle }) {
   const color = statusColor(status)
+  const isSmoking = status === 'smoking'
   return (
     <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
       <span className="badge-pill" style={{
-        background: status === 'working' ? 'var(--success-soft)' : status === 'idle' ? 'var(--warning-soft)' : 'var(--surface-3)',
+        background: status === 'working' ? 'var(--success-soft)' : (status === 'idle' || isSmoking) ? 'var(--warning-soft)' : 'var(--surface-3)',
         border: `1px solid ${color}`,
         color,
       }}>
-        <span style={{ width: 6, height: 6, borderRadius: '50%', background: color }} />
-        {status}
+        {isSmoking
+          ? <Cigarette size={11} />
+          : <span style={{ width: 6, height: 6, borderRadius: '50%', background: color }} />}
+        {isSmoking ? 'smoking (est.)' : status}
       </span>
       {posture && posture !== 'unclear' && (
         <span className="badge-pill" style={{
@@ -157,14 +161,18 @@ export default function ActivityDashboard({ role = 'public' }) {
     const sittingIdle = todayData.reduce((a, s) => a + (s.sitting_idle_seconds || 0), 0)
     const standingIdle = todayData.reduce((a, s) => a + (s.standing_idle_seconds || 0), 0)
     const longIdleCount = todayData.reduce((a, s) => a + (s.long_idle_count || 0), 0)
+    const smoking = todayData.reduce((a, s) => a + (s.smoking_seconds || 0), 0)
     const nowWorking = liveData.filter(p => p.state === 'working' || p.activity === 'working').length
     const nowIdle    = liveData.filter(p => p.state === 'idle').length
+    const nowSmoking = liveData.filter(p => p.state === 'smoking').length
     return {
       workers: todayData.length,
       activeNow: nowWorking,
       idleNow: nowIdle,
+      smokingNow: nowSmoking,
       workingTime: fmtMinutes(working),
       idleTime: fmtMinutes(idle),
+      smokingTime: fmtMinutes(smoking),
       sittingIdleTime: fmtMinutes(sittingIdle),
       standingIdleTime: fmtMinutes(standingIdle),
       longIdleCount,
@@ -284,6 +292,7 @@ export default function ActivityDashboard({ role = 'public' }) {
         <DayStat label="Working now" value={dayStats.activeNow} sub="classified as working" accent="var(--success)" icon={Activity} />
         <DayStat label="Working time today" value={dayStats.workingTime} sub="sum across workers" icon={Clock} />
         <DayStat label="Idle time today" value={dayStats.idleTime} sub={`Sitting: ${dayStats.sittingIdleTime} · Stand: ${dayStats.standingIdleTime}`} accent="var(--warning)" icon={Armchair} />
+        <DayStat label="Smoking breaks (est.)" value={dayStats.smokingNow} sub={`${dayStats.smokingTime} today · hand-to-mouth estimate`} accent="var(--warning)" icon={Cigarette} />
         <DayStat label="Activity ratio" value={dayStats.pct == null ? '—' : `${dayStats.pct}%`} sub="working ÷ total logged" accent={dayStats.pct != null && dayStats.pct >= 70 ? 'var(--success)' : 'var(--secondary)'} />
       </div>
 
@@ -423,7 +432,7 @@ export default function ActivityDashboard({ role = 'public' }) {
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
             <thead>
               <tr style={{ borderBottom: '1px solid var(--border)', textAlign: 'left' }}>
-                {['Person', 'Role', 'Working Time', 'Idle (Standing)', 'Idle (Sitting)', 'Total Idle', 'Long Idle (>5m)', 'Working %'].map(h => (
+                {['Person', 'Role', 'Working Time', 'Idle (Standing)', 'Idle (Sitting)', 'Total Idle', 'Long Idle (>5m)', 'Smoking (est.)', 'Working %'].map(h => (
                   <th key={h} style={{ padding: '9px 8px', fontSize: '0.64rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-subtle)' }}>{h}</th>
                 ))}
               </tr>
@@ -442,13 +451,16 @@ export default function ActivityDashboard({ role = 'public' }) {
                   <td style={{ padding: '9px 8px', fontWeight: 600, color: (s.long_idle_count || 0) > 0 ? 'var(--danger)' : 'var(--text-subtle)' }}>
                     {s.long_idle_count || 0}
                   </td>
+                  <td style={{ padding: '9px 8px', fontWeight: 600, color: (s.smoking_seconds || 0) > 0 ? 'var(--warning)' : 'var(--text-subtle)' }}>
+                    {(s.smoking_seconds || 0) > 0 ? `${fmtMinutes(s.smoking_seconds)} · ${s.smoking_episodes || 0}×` : '—'}
+                  </td>
                   <td style={{ padding: '9px 8px', fontWeight: 800, color: s.working_pct >= 70 ? 'var(--success)' : s.working_pct >= 40 ? 'var(--warning)' : 'var(--danger)' }}>
                     {s.working_pct.toFixed(1)}%
                   </td>
                 </tr>
               ))}
               {summaryData.length === 0 && (
-                <tr><td colSpan={8} style={{ padding: '22px', textAlign: 'center', color: 'var(--text-subtle)' }}>No data for the selected range.</td></tr>
+                <tr><td colSpan={9} style={{ padding: '22px', textAlign: 'center', color: 'var(--text-subtle)' }}>No data for the selected range.</td></tr>
               )}
             </tbody>
           </table>
@@ -459,6 +471,7 @@ export default function ActivityDashboard({ role = 'public' }) {
           <div>• <strong>Posture Classification:</strong> Standing (upright torso, straight knees &ge; 135°) vs. Sitting (knee flexion &le; 115°, hip angle &le; 125°) derived from torso-normalised 17-keypoint skeletal features.</div>
           <div>• <strong>Minor-Movement Band:</strong> Small weight shifts, scratching, and head turns below the movement threshold remain classified as non-productive idle and do not reset the idle timer.</div>
           <div>• <strong>Long-Idle Alert:</strong> Flagged when continuous idle duration exceeds 5 minutes (300 seconds).</div>
+          <div>• <strong>Smoking (estimate):</strong> A sustained hand-to-mouth pose (wrist near the mouth, elbow sharply bent) held with low body motion. This is <em>not</em> cigarette detection — drinking, phone calls and eating can trigger it. Counted as neither working nor idle; shown for human review only, never for automatic penalty.</div>
         </div>
       </CardRaised>
 

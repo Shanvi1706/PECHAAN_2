@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { AlertTriangle } from 'lucide-react'
+import { TrafficLights } from './Neumorph.jsx'
 import { playAlertSound } from '../utils/alertSound.js'
 
 /* Real-time popup shown the instant a Suspect-flagged person is recognized on
    any camera (pushed via the 'suspect_detected' SSE event — see LiveFeed.jsx).
-   Modeled on the existing SnapshotModal overlay/close pattern in this app. */
+   Liquid Glass window with a red danger accent and macOS traffic lights. */
 export default function SuspectAlertModal({ alert, onClose }) {
   const [snapshots, setSnapshots] = useState([])
 
@@ -39,49 +42,40 @@ export default function SuspectAlertModal({ alert, onClose }) {
     alert.detected_at.endsWith('Z') ? alert.detected_at : alert.detected_at + 'Z'
   ) : null
 
-  return (
+  return createPortal(
     <>
       <style>{`
-        @keyframes suspect-modal-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
-        @keyframes suspect-modal-content-in {
-          from { opacity: 0; transform: translateY(20px) scale(0.95); }
+        @keyframes suspect-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes suspect-window-in {
+          from { opacity: 0; transform: translateY(18px) scale(0.96); }
           to   { opacity: 1; transform: translateY(0) scale(1); }
         }
-        @keyframes suspect-alert-flash {
-          0%, 100% { box-shadow: 0 0 0 0 rgba(220,38,38,0.55); }
-          50%      { box-shadow: 0 0 0 10px rgba(220,38,38,0); }
+        @keyframes suspect-danger-flash {
+          0%, 100% { box-shadow: var(--shadow-lg), 0 0 0 0 rgba(220,38,38,0.5); }
+          50%      { box-shadow: var(--shadow-lg), 0 0 0 12px rgba(220,38,38,0); }
         }
       `}</style>
       <div onClick={e => e.target === e.currentTarget && onClose()} style={{
         position: 'fixed', inset: 0, zIndex: 500,
-        background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(3px)',
+        background: 'var(--overlay)',
+        backdropFilter: 'blur(14px) saturate(140%)',
+        WebkitBackdropFilter: 'blur(14px) saturate(140%)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px',
-        animation: 'suspect-modal-backdrop-in 0.25s ease both',
+        animation: 'suspect-backdrop-in 0.22s ease both',
       }}>
-        <div style={{
-          background: 'linear-gradient(135deg, var(--surface) 0%, var(--surface-2) 100%)',
-          border: '2px solid #dc2626', borderRadius: '16px',
+        <div className="mac-window" style={{
           width: '100%', maxWidth: '460px', maxHeight: '90vh', overflow: 'auto',
-          animation: 'suspect-modal-content-in 0.35s cubic-bezier(0.16,1,0.3,1) both, suspect-alert-flash 1.6s ease-in-out infinite',
-          boxShadow: '0 25px 50px rgba(0,0,0,0.4)',
+          borderColor: 'var(--danger)',
+          animation: 'suspect-window-in 0.32s cubic-bezier(0.16,1,0.3,1) both, suspect-danger-flash 1.7s ease-in-out infinite',
         }}>
-          {/* Header */}
-          <div style={{
-            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-            padding: '16px 20px', borderBottom: '1.5px solid var(--border)',
-            background: 'linear-gradient(135deg, #dc2626, #991b1b)',
-            borderRadius: '14px 14px 0 0',
+          {/* Title bar */}
+          <div className="mac-window-titlebar" style={{
+            background: 'linear-gradient(180deg, var(--danger-soft) 0%, transparent 90%)',
+            color: 'var(--danger)',
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '1.1rem' }}>⚠</span>
-              <span style={{ fontWeight: 800, fontSize: '0.95rem', color: '#fff', letterSpacing: '0.3px' }}>
-                RESTRICTED PERSON DETECTED
-              </span>
-            </div>
-            <button onClick={onClose} style={{
-              background: 'none', border: 'none', color: '#fff',
-              cursor: 'pointer', fontSize: '1.2rem', padding: '2px 6px', fontFamily: 'inherit',
-            }}>✕</button>
+            <TrafficLights onClose={onClose} />
+            <AlertTriangle size={15} />
+            <span style={{ fontWeight: 800, letterSpacing: '0.02em' }}>RESTRICTED PERSON DETECTED</span>
           </div>
 
           {/* Body */}
@@ -91,7 +85,7 @@ export default function SuspectAlertModal({ alert, onClose }) {
                 {alert.person_name || 'Unknown'}
               </div>
               {alert.pehchaan_id && (
-                <div style={{ fontFamily: 'monospace', fontSize: '0.72rem', fontWeight: 700, color: 'var(--accent-strong)', marginTop: '2px' }}>
+                <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: '0.72rem', fontWeight: 700, color: 'var(--accent)', marginTop: '2px' }}>
                   {alert.pehchaan_id}
                 </div>
               )}
@@ -106,8 +100,8 @@ export default function SuspectAlertModal({ alert, onClose }) {
 
             {alert.suspect_reason && (
               <div style={{
-                background: '#fef2f2', border: '1.5px solid #fecaca', borderRadius: '8px',
-                padding: '10px 14px', color: '#991b1b', fontSize: '0.82rem', fontWeight: 600,
+                background: 'var(--danger-soft)', border: '1px solid var(--danger)', borderRadius: 'var(--radius-sm)',
+                padding: '10px 14px', color: 'var(--danger)', fontSize: '0.82rem', fontWeight: 600,
               }}>
                 {alert.suspect_reason}
               </div>
@@ -118,23 +112,20 @@ export default function SuspectAlertModal({ alert, onClose }) {
                 {snapshots.map((p, i) => (
                   <img key={i} src={`/storage/${p}`} alt={`snapshot ${i + 1}`} style={{
                     width: '100%', aspectRatio: '1', objectFit: 'cover',
-                    borderRadius: '8px', border: '1.5px solid #fca5a5',
+                    borderRadius: 'var(--radius-sm)', border: '1px solid var(--danger)',
                   }} />
                 ))}
               </div>
             )}
 
-            <button onClick={onClose} style={{
-              marginTop: '4px', padding: '10px', borderRadius: '8px', border: 'none',
-              background: '#dc2626', color: '#fff', fontWeight: 700, fontSize: '0.85rem',
-              cursor: 'pointer', fontFamily: 'inherit',
-            }}>
+            <button onClick={onClose} className="btn btn-danger" style={{ marginTop: '4px', width: '100%' }}>
               Dismiss
             </button>
           </div>
         </div>
       </div>
-    </>
+    </>,
+    document.body
   )
 }
 
@@ -142,13 +133,13 @@ function InfoChip({ label, value, danger }) {
   return (
     <div style={{
       display: 'flex', flexDirection: 'column', gap: '1px',
-      padding: '5px 10px', borderRadius: '7px',
-      background: danger ? '#fef2f2' : 'var(--surface-2)',
-      border: `1px solid ${danger ? '#fca5a5' : 'var(--border)'}`,
+      padding: '5px 10px', borderRadius: 'var(--radius-sm)',
+      background: danger ? 'var(--danger-soft)' : 'var(--surface-2)',
+      border: `1px solid ${danger ? 'var(--danger)' : 'var(--border)'}`,
     }}>
       <span style={{ fontSize: '0.6rem', fontWeight: 700, textTransform: 'uppercase',
-        letterSpacing: '0.06em', color: danger ? '#dc2626' : 'var(--text-subtle)' }}>{label}</span>
-      <span style={{ fontSize: '0.78rem', fontWeight: 700, color: danger ? '#dc2626' : 'var(--text)' }}>{value}</span>
+        letterSpacing: '0.06em', color: danger ? 'var(--danger)' : 'var(--text-subtle)' }}>{label}</span>
+      <span style={{ fontSize: '0.78rem', fontWeight: 700, color: danger ? 'var(--danger)' : 'var(--text)' }}>{value}</span>
     </div>
   )
 }

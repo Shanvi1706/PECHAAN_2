@@ -15,11 +15,53 @@ L_KN, R_KN = 13, 14
 L_AN, R_AN = 15, 16
 
 LIMB_KPS = [L_EL, R_EL, L_WR, R_WR]
+HEAD_KPS = [NOSE, L_EYE, R_EYE, L_EAR, R_EAR]
 
 
 def euclidean_dist(p1: np.ndarray | Tuple[float, float], p2: np.ndarray | Tuple[float, float]) -> float:
     """Euclidean distance between two 2D points."""
     return float(math.hypot(p1[0] - p2[0], p1[1] - p2[1]))
+
+
+def _angle_deg(a, b, c) -> float:
+    """Interior angle at vertex b (degrees) for 2D points a-b-c."""
+    ba = (a[0] - b[0], a[1] - b[1])
+    bc = (c[0] - b[0], c[1] - b[1])
+    nba = math.hypot(*ba)
+    nbc = math.hypot(*bc)
+    if nba < 1e-5 or nbc < 1e-5:
+        return 180.0
+    cosv = (ba[0] * bc[0] + ba[1] * bc[1]) / (nba * nbc + 1e-6)
+    return math.degrees(math.acos(max(-1.0, min(1.0, cosv))))
+
+
+def compute_hand_to_mouth(
+    kpts: np.ndarray,
+    torso_scale: float,
+    keypoint_conf: float = 0.35,
+    elbow_angle_max_deg: float = 75.0,
+    wrist_head_dist_torsos: float = 0.55,
+) -> bool:
+    """True when a wrist is held near the mouth/nose with an acutely bent elbow —
+    an approximate hand-to-mouth pose (smoking / drinking / phone). Heuristic."""
+    scores = kpts[:, 2] if kpts.shape[1] >= 3 else np.ones(17)
+    if scores[NOSE] >= keypoint_conf:
+        mouth = kpts[NOSE, :2]
+    elif scores[L_EAR] >= keypoint_conf and scores[R_EAR] >= keypoint_conf:
+        mouth = (kpts[L_EAR, :2] + kpts[R_EAR, :2]) / 2.0
+    else:
+        return False
+    scale = max(torso_scale, 1.0)
+    for wr, el, sh in ((L_WR, L_EL, L_SH), (R_WR, R_EL, R_SH)):
+        if scores[wr] < keypoint_conf or scores[el] < keypoint_conf or scores[sh] < keypoint_conf:
+            continue
+        d = euclidean_dist(kpts[wr, :2], mouth) / scale
+        # wrist near the mouth AND at/above the shoulder line (not resting low)
+        if d >= wrist_head_dist_torsos or kpts[wr, 1] > kpts[sh, 1] + 0.15 * scale:
+            continue
+        if _angle_deg(kpts[sh, :2], kpts[el, :2], kpts[wr, :2]) < elbow_angle_max_deg:
+            return True
+    return False
 
 
 def compute_scales(

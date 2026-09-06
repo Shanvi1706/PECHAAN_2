@@ -220,6 +220,13 @@ class RuntimeManager:
             rs._recognizer_singleton = None
         except Exception:
             pass
+        # Drop the shared pose model bundle so per-camera pose workers rebuild
+        # their sessions with the new provider list on the next frame.
+        try:
+            from . import pose_estimator as pe
+            pe.reset_pose_models()
+        except Exception:
+            pass
 
 
 def get_runtime_manager() -> RuntimeManager:

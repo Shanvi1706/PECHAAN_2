@@ -780,6 +780,8 @@ export default function LiveFeed({ role = 'public' }) {
   const [fullscreenCam, setFullscreenCam] = useState(null)
   const [purgeWarn,    setPurgeWarn]    = useState(null)   // advance auto-purge warning
   const [rightPanelOpen, setRightPanelOpen] = useState(true)
+  const [poseOn,       setPoseOn]       = useState(null)   // body/pose overlay master switch
+  const [poseBusy,     setPoseBusy]     = useState(false)
 
   const showCamCtrl = role === 'superadmin'
   const imgKey      = `${selectedCam}-${retryCount}`
@@ -792,6 +794,29 @@ export default function LiveFeed({ role = 'public' }) {
   selectedCamRef.current = selectedCam
   const camerasRef = useRef(cameras)
   camerasRef.current = cameras
+
+  /* ── Body / pose overlay master switch ─────────────────────────────────── */
+  useEffect(() => {
+    let alive = true
+    fetch(`${API}/api/system/pose-settings`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (alive && d) setPoseOn(!!d.enabled) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [])
+
+  const togglePose = useCallback(async () => {
+    if (poseOn == null) return
+    setPoseBusy(true)
+    try {
+      const r = await fetch(`${API}/api/system/pose-settings`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: !poseOn }),
+      })
+      if (r.ok) { const d = await r.json(); setPoseOn(!!d.enabled) }
+    } catch {}
+    setPoseBusy(false)
+  }, [poseOn])
 
   /* ── Auto-retry stream on error (handles camera warm-up on first load) ─── */
   useEffect(() => {
@@ -1159,6 +1184,17 @@ export default function LiveFeed({ role = 'public' }) {
               title={viewMode === 'single' ? 'Show multi-camera grid' : 'Show single camera'}>
               <BtnTxt>{viewMode === 'single' ? '▦ Grid' : '▢ Single'}</BtnTxt>
             </Button3D>
+
+            {role !== 'public' && poseOn != null && (
+              <Button3D onClick={togglePose} disabled={poseBusy} green={poseOn}
+                title={poseOn
+                  ? 'Body detection ON — skeletons & activity on every camera. Click to turn off.'
+                  : 'Body detection OFF. Click to overlay skeletons + working/idle/smoking on all cameras.'}>
+                <BtnTxt color={poseOn ? undefined : 'var(--text-subtle)'}>
+                  {poseBusy ? '…' : poseOn ? '◉ Body Detection' : '○ Body Detection'}
+                </BtnTxt>
+              </Button3D>
+            )}
 
             {showCamCtrl && (
               <Button3D onClick={toggleCamera}
@@ -1763,6 +1799,61 @@ export default function LiveFeed({ role = 'public' }) {
                   )}
                 </div>
               ))}
+            </div>
+          )}
+
+          {/* Live Activity strip — what each visible person is doing */}
+          {status?.pose_enabled && (
+            <div style={{
+              padding: '10px 14px', flexShrink: 0,
+              background: 'linear-gradient(135deg, var(--accent-soft) 0%, var(--surface-2) 100%)',
+              borderBottom: '1.5px solid var(--accent)',
+            }}>
+              <div style={{
+                fontSize: '0.6rem', fontWeight: 800, color: 'var(--accent)',
+                letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '8px',
+                display: 'flex', alignItems: 'center', gap: '6px',
+              }}>
+                <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent)', animation: 'live-pulse 1.4s ease-in-out infinite' }} />
+                Live Activity
+              </div>
+              {(status.live_activity?.length > 0) ? status.live_activity.map((a, i, arr) => {
+                const c = a.state === 'working' ? 'var(--success)'
+                  : a.state === 'smoking' ? 'var(--warning)'
+                  : a.state === 'idle' ? (a.long_idle ? 'var(--danger)' : 'var(--warning)')
+                  : 'var(--text-subtle)'
+                const label = a.state === 'working' ? 'Working'
+                  : a.state === 'smoking' ? 'Smoking (est.)'
+                  : a.state === 'idle' ? `Idle${a.posture && a.posture !== 'unclear' ? ` · ${a.posture}` : ''}${a.long_idle ? ' · >5m' : ''}`
+                  : 'Analyzing…'
+                return (
+                  <div key={i} style={{
+                    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                    marginBottom: i < arr.length - 1 ? '6px' : 0,
+                  }}>
+                    <span style={{ fontSize: '0.78rem', fontWeight: 800, color: a.identified ? 'var(--text)' : 'var(--text-subtle)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '120px' }}>
+                      {a.name}{a.role ? <span style={{ fontWeight: 500, color: 'var(--text-subtle)' }}> · {a.role}</span> : null}
+                    </span>
+                    <span style={{
+                      fontSize: '0.66rem', fontWeight: 800, color: c, background: 'var(--surface)',
+                      borderRadius: '5px', padding: '2px 7px', flexShrink: 0,
+                      boxShadow: '0 1px 3px rgba(0,0,0,0.08)', textTransform: 'uppercase', letterSpacing: '0.3px',
+                    }}>
+                      {label}
+                    </span>
+                  </div>
+                )
+              }) : (
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-subtle)' }}>
+                  Waiting for a full-body view… stand back so the camera sees your torso and legs.
+                </div>
+              )}
+            </div>
+          )}
+
+          {status && status.pose_enabled === false && (
+            <div style={{ padding: '9px 14px', flexShrink: 0, fontSize: '0.68rem', color: 'var(--text-subtle)', borderBottom: '1px solid var(--surface-3)' }}>
+              Body detection is off — turn on <strong>Body Detection</strong> in the header to see skeletons and what each worker is doing.
             </div>
           )}
 

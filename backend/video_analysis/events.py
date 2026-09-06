@@ -12,7 +12,7 @@ from .config import VideoAnalysisConfig
 class VideoEvent:
     event_id: str
     track_id: int
-    type: str  # IDLE | PROLONGED_IDLE | LYING
+    type: str  # IDLE | PROLONGED_IDLE | LYING | SMOKING (SMOKING is an estimate)
     start_ts: float
     end_ts: float
     duration_seconds: float
@@ -52,6 +52,7 @@ class EventManager:
         self.config = config
         self.snapshot_dir = snapshot_dir
         self.open_episodes: Dict[int, VideoEvent] = {}  # track_id -> open event
+        self.open_smoking: Dict[int, VideoEvent] = {}   # track_id -> open SMOKING event
         self.completed_events: List[VideoEvent] = []
         self._event_counter = 1
 
@@ -65,10 +66,14 @@ class EventManager:
         limb: float,
         frame: Optional[np.ndarray] = None,
         bbox: Optional[List[float]] = None,
+        is_smoking: bool = False,
     ):
         """
         Updates event state for a given person track.
         """
+        # SMOKING is an independent, overlapping estimate — track it in parallel.
+        self._update_smoking(track_id, is_smoking, posture, timestamp, speed, limb, frame, bbox)
+
         trigger_state = None
         if posture == "LYING":
             trigger_state = "LYING"
@@ -124,6 +129,47 @@ class EventManager:
             if current_open is not None:
                 self._close_episode(track_id, timestamp)
 
+    def _update_smoking(self, track_id, is_smoking, posture, timestamp, speed, limb, frame, bbox):
+        """Opens / extends / closes an overlapping SMOKING (estimate) episode."""
+        current = self.open_smoking.get(track_id)
+        if is_smoking:
+            if current is None:
+                event_id = f"EVT-{self._event_counter:04d}"
+                self._event_counter += 1
+                snap_path = None
+                if frame is not None and self.config.output.save_snapshots \
+                        and "SMOKING" in self.config.events.snapshot_on:
+                    snap_path = self._save_snapshot(track_id, "SMOKING", timestamp, frame, bbox)
+                ev = VideoEvent(
+                    event_id=event_id, track_id=track_id, type="SMOKING",
+                    start_ts=timestamp, end_ts=timestamp, duration_seconds=0.0,
+                    posture_during=posture, avg_speed=speed, avg_limb_activity=limb,
+                    confidence=0.55, snapshot=snap_path,
+                )
+                ev.speeds.append(speed); ev.limbs.append(limb); ev.postures.append(posture)
+                self.open_smoking[track_id] = ev
+            else:
+                current.end_ts = timestamp
+                current.duration_seconds = max(0.0, timestamp - current.start_ts)
+                current.speeds.append(speed); current.limbs.append(limb); current.postures.append(posture)
+        elif current is not None:
+            self._close_smoking(track_id, timestamp)
+
+    def _close_smoking(self, track_id: int, timestamp: float):
+        ev = self.open_smoking.pop(track_id, None)
+        if not ev:
+            return
+        ev.end_ts = timestamp
+        ev.duration_seconds = max(0.0, ev.end_ts - ev.start_ts)
+        if ev.speeds:
+            ev.avg_speed = float(np.mean(ev.speeds))
+        if ev.limbs:
+            ev.avg_limb_activity = float(np.mean(ev.limbs))
+        if ev.postures:
+            from collections import Counter
+            ev.posture_during = Counter(ev.postures).most_common(1)[0][0]
+        self.completed_events.append(ev)
+
     def _close_episode(self, track_id: int, timestamp: float):
         ev = self.open_episodes.pop(track_id, None)
         if not ev:
@@ -146,6 +192,8 @@ class EventManager:
         """Closes any remaining open episodes and performs merge + filter debouncing."""
         for tid in list(self.open_episodes.keys()):
             self._close_episode(tid, final_timestamp)
+        for tid in list(self.open_smoking.keys()):
+            self._close_smoking(tid, final_timestamp)
 
         # Merge episodes on same track with gap < merge_gap_seconds
         merged: List[VideoEvent] = []
@@ -157,7 +205,9 @@ class EventManager:
             prev = merged[-1]
             if prev.track_id == ev.track_id and prev.type == ev.type:
                 gap = ev.start_ts - prev.end_ts
-                if gap <= self.config.events.merge_gap_seconds:
+                _merge_gap = (self.config.gesture.merge_gap_seconds
+                              if ev.type == "SMOKING" else self.config.events.merge_gap_seconds)
+                if gap <= _merge_gap:
                     # Merge into prev
                     prev.end_ts = ev.end_ts
                     prev.duration_seconds = max(0.0, prev.end_ts - prev.start_ts)
@@ -172,11 +222,11 @@ class EventManager:
 
             merged.append(ev)
 
-        # Filter out episodes shorter than min_event_seconds
-        filtered = [
-            ev for ev in merged
-            if ev.duration_seconds >= self.config.events.min_event_seconds
-        ]
+        # Filter out episodes shorter than their min_event_seconds
+        def _min_len(ev):
+            return (self.config.gesture.min_event_seconds
+                    if ev.type == "SMOKING" else self.config.events.min_event_seconds)
+        filtered = [ev for ev in merged if ev.duration_seconds >= _min_len(ev)]
 
         return [ev.to_dict() for ev in filtered]
 

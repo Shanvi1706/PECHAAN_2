@@ -26,6 +26,7 @@ from ..config import (
     CAMERA_CAPTURE_WIDTH, CAMERA_CAPTURE_HEIGHT,
     SIMILARITY_THRESHOLD, STORAGE_DIR, CPU_COUNT, logger,
     BOX_SMOOTHING, get_pose_enabled,
+    POSE_INTERVAL, POSE_INTERVAL_NETWORK, POSE_SKIP_IF_NO_FACES,
 )
 
 # Let OpenCV use every available core for decode, resize, and color conversion
@@ -1158,6 +1159,7 @@ class CameraSource:
         self._frame_count   = 0
         self._recog_cache: list = []
         self.live_faces:   list = []   # [{'name': str, 'status': str, 'sim': float}]
+        self.live_activity: list = []  # [{'name','state','posture','raw','confidence','long_idle'}]
         self._unknown_seq_counter = 0
         self._unknown_seq_map: dict[int, int] = {}
         self._unknown_crops: deque = deque(maxlen=60)
@@ -1178,17 +1180,26 @@ class CameraSource:
             self._init_pose()
 
     def _init_pose(self):
-        """Initialize pose estimator and activity manager. Called on startup and when pose is enabled."""
+        """Spin up this camera's OWN pose worker + activity manager. The heavy
+        ONNX sessions are shared process-wide; only the frame/result slots and
+        track state are per-camera, so skeletons never bleed between cameras."""
         if self._pose_initialized:
             return
         try:
-            from .pose_estimator import get_pose_estimator
-            from .activity_classifier import get_activity_manager, SKELETON_EDGES
-            self._pose_estimator = get_pose_estimator()
-            self._activity_manager = get_activity_manager()
+            from .pose_estimator import create_pose_estimator
+            from .activity_classifier import create_activity_manager, SKELETON_EDGES
+            interval = POSE_INTERVAL_NETWORK if isinstance(self.url, str) else POSE_INTERVAL
+            self._pose_estimator = create_pose_estimator(camera_id=self.source_id, interval=interval)
+            if self._pose_estimator is None:
+                logger.warning(f'Camera {self.source_id}: pose models unavailable — pose stays off')
+                self._activity_manager = None
+                self._skeleton_edges = None
+                self._pose_initialized = False
+                return
+            self._activity_manager = create_activity_manager()
             self._skeleton_edges = SKELETON_EDGES
             self._pose_initialized = True
-            logger.info(f'Camera {self.source_id}: Pose estimation initialized')
+            logger.info(f'Camera {self.source_id}: per-camera pose estimation initialized')
         except Exception as e:
             logger.warning(f'Camera {self.source_id}: Pose init failed: {e}')
             self._pose_estimator = None
@@ -1196,15 +1207,15 @@ class CameraSource:
             self._skeleton_edges = None
 
     def _cleanup_pose(self):
-        """Clean up pose estimator when disabled at runtime."""
+        """Stop THIS camera's pose worker only — never the shared model bundle."""
         if self._pose_estimator is not None:
             try:
-                from .pose_estimator import reset_pose_estimator
-                reset_pose_estimator()
+                self._pose_estimator.stop()
+                self._pose_estimator.join(timeout=2.0)
             except Exception:
                 pass
             self._pose_estimator = None
-        self._activity_manager = None
+        self._activity_manager = None   # WeakSet drops it from the registry
         self._skeleton_edges = None
         self._pose_initialized = False
         logger.info(f'Camera {self.source_id}: Pose estimation disabled')
@@ -1227,6 +1238,13 @@ class CameraSource:
                 # so we must not block. The reader releases its own capture as
                 # soon as it leaves read() — safe without waiting here.
                 reader.stop(join_timeout=0.0)
+            except Exception:
+                pass
+        # Signal this camera's pose worker to exit (no join here — don't block
+        # the event loop; the daemon thread ends on its next loop check).
+        if self._pose_estimator is not None:
+            try:
+                self._pose_estimator.stop()
             except Exception:
                 pass
         with self._lock:
@@ -1484,84 +1502,94 @@ class CameraSource:
                     prev_gray = gray
                     tracker.cull(now_t)
 
-                    # PECHAAN 2.0: Pose estimation + activity recognition
+                    # PECHAAN 2.0: Pose estimation + activity recognition (per camera)
                     activity_results = []
-                    pose_enabled = get_pose_enabled()
+                    pose_enabled = get_pose_enabled(self.source_id)
                     if pose_enabled and not self._pose_initialized:
                         self._init_pose()
                     if pose_enabled and self._pose_estimator and self._activity_manager:
                         try:
-                            # Submit frame to pose estimator (non-blocking)
-                            self._pose_estimator.submit(frame)
+                            # Optionally skip pose on cameras with nobody in view
+                            if not (POSE_SKIP_IF_NO_FACES and not tracker.active()):
+                                self._pose_estimator.submit(frame)
                             # Get latest pose results
                             skeletons = self._pose_estimator.get()
-                            
+
                             if skeletons:
                                 # Prepare face data for matching
                                 face_boxes = [tr.box for tr in tracker.active()]
                                 face_person_ids = [tr.pid for tr in tracker.active()]
-                                
+                                face_names = {tr.pid: tr.name for tr in tracker.active() if tr.pid}
+
                                 # Run activity classification
                                 activity_results = self._activity_manager.update(
                                     skeletons, face_boxes, face_person_ids
                                 )
-                                
-                                # Draw skeletons and activity badges
+
+                                live_act = []
                                 for act in activity_results:
-                                    bbox = act['bbox']
-                                    kpts = act['keypoints']
-                                    sc = act['scores']
-                                    valid = act['valid']
                                     state = act['state']
                                     role = act['role']
                                     posture = act.get('posture', 'unclear')
                                     long_idle = act.get('long_idle', False)
-                                    
-                                    # Draw skeleton
-                                    self._draw_skeleton(annotated, kpts, sc, valid, self._skeleton_edges)
-                                    
-                                    # Draw activity & posture badge near person bounding box
-                                    x1, y1, x2, y2 = bbox
-                                    if state == 'working':
-                                        badge_color = (0, 220, 0)
-                                        badge_text = f'WORKING ({role})'
-                                    elif state == 'idle':
-                                        badge_color = (0, 0, 220) if long_idle else (0, 165, 255)
-                                        posture_str = f'IDLE ({posture.upper()})' if posture != 'unclear' else 'IDLE'
-                                        badge_text = f'{posture_str}{" [>5m]" if long_idle else ""}'
-                                    else:
-                                        badge_color = (128, 128, 128)
-                                        badge_text = 'ANALYZING'
-                                    
-                                    (bw, bh), _ = cv2.getTextSize(badge_text, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
-                                    cv2.rectangle(annotated, (x1, y1 - bh - 10), (x1 + bw + 10, y1), badge_color, -1)
-                                    cv2.putText(annotated, badge_text, (x1 + 5, y1 - 5),
-                                                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
-                                    
-                                    # Log activity transition
                                     pid = act.get('person_id')
+                                    pname = face_names.get(pid) or (f'Person {pid}' if pid else 'Unidentified')
+
+                                    # --- draw skeleton + badge (never let a draw error
+                                    #     abort logging for the rest of the people) ---
+                                    try:
+                                        self._draw_skeleton(annotated, act['keypoints'], act['scores'],
+                                                            act['valid'], self._skeleton_edges)
+                                        x1, y1 = int(act['bbox'][0]), int(act['bbox'][1])
+                                        if state == 'working':
+                                            badge_color, badge_text = (0, 220, 0), f'WORKING ({role})'
+                                        elif state == 'smoking':
+                                            badge_color, badge_text = (0, 200, 255), f'SMOKING? ({role})'
+                                        elif state == 'idle':
+                                            badge_color = (0, 0, 220) if long_idle else (0, 165, 255)
+                                            pstr = f'IDLE ({posture.upper()})' if posture != 'unclear' else 'IDLE'
+                                            badge_text = f'{pstr}{" [>5m]" if long_idle else ""}'
+                                        else:
+                                            badge_color, badge_text = (128, 128, 128), 'ANALYZING'
+                                        label_txt = f'{pname}: {badge_text}' if pid else badge_text
+                                        (bw, bh), _ = cv2.getTextSize(label_txt, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+                                        cv2.rectangle(annotated, (x1, y1 - bh - 10), (x1 + bw + 10, y1), badge_color, -1)
+                                        cv2.putText(annotated, label_txt, (x1 + 5, y1 - 5),
+                                                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
+                                    except Exception as de:
+                                        logger.warning(f'[cam-{self.source_id}] activity draw error: {de!r}')
+
+                                    live_act.append({
+                                        'name': pname, 'state': state, 'raw': act.get('raw', state),
+                                        'posture': posture, 'confidence': round(float(act.get('confidence', 0)), 2),
+                                        'long_idle': bool(long_idle), 'role': role,
+                                        'identified': bool(pid),
+                                    })
+
+                                    # Persist transitions for known people
                                     if pid:
                                         prev_rec = self._prev_activity_states.get(pid, {})
-                                        prev_state = prev_rec.get('state')
-                                        prev_posture = prev_rec.get('posture')
-                                        prev_long_idle = prev_rec.get('long_idle', False)
-                                        
                                         self._log_activity_transition(
-                                            pid, act.get('person_name', f'Person {pid}'),
-                                            role, act['raw'], state, act['confidence'],
+                                            pid, pname, role, act['raw'], state, act['confidence'],
                                             self.label, posture=posture, long_idle=long_idle,
-                                            prev_state=prev_state, prev_posture=prev_posture,
-                                            prev_long_idle=prev_long_idle
+                                            prev_state=prev_rec.get('state'),
+                                            prev_posture=prev_rec.get('posture'),
+                                            prev_long_idle=prev_rec.get('long_idle', False),
                                         )
                                         self._prev_activity_states[pid] = {
                                             'state': state, 'posture': posture, 'long_idle': long_idle
                                         }
-                        
+
+                                self.live_activity = live_act
+                            else:
+                                self.live_activity = []
+
                         except Exception as e:
-                            logger.debug(f'[cam-{self.source_id}] pose error: {e}')
+                            logger.warning(f'[cam-{self.source_id}] pose pipeline error: {e!r}')
                     elif not pose_enabled and self._pose_initialized:
                         # Pose was disabled at runtime - clean up
                         self._cleanup_pose()
+                        self.live_activity = []
 
                     # Draw from the tracker + publish live state.
                     active = tracker.active()
@@ -1602,6 +1630,8 @@ class CameraSource:
         # The reader owns and releases its capture — single-threaded, crash-free.
         reader.stop()
         self._reader = None
+        # Tear down this camera's pose worker so its thread dies with the camera.
+        self._cleanup_pose()
         with self._lock:
             self._annotated.clear()
             self._raw_frame = None
@@ -2031,9 +2061,12 @@ class CameraManager:
         primary     = self._sources.get(0)
         total_faces = sum(s.faces_detected for s in self._sources.values())
         live_faces  = []
+        live_activity = []
         for sid, src in self._sources.items():
             for f in src.live_faces:
                 live_faces.append({**f, 'camera': src.label, 'camera_id': sid})
+            for a in getattr(src, 'live_activity', []):
+                live_activity.append({**a, 'camera': src.label, 'camera_id': sid})
 
         # Report the *real* active execution provider and threshold rather than
         # static config, so Super-Admin sees whether the GPU is actually in use.
@@ -2054,6 +2087,8 @@ class CameraManager:
             'cuda':           face_engine.using_gpu(),
             'provider':       provider_label,
             'live_faces':     live_faces,
+            'live_activity':  live_activity,
+            'pose_enabled':   get_pose_enabled(),
         }
 
     def _position(self, sid: int) -> int:

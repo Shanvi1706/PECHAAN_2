@@ -1,0 +1,13 @@
+{
+  "name": "PECHAAN 2.0 — Worker & Factory Intelligence",
+  "short_name": "PECHAAN 2.0",
+  "description": "Offline AI worker attendance, activity and productivity intelligence.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#edf1f7",
+  "theme_color": "#22d3ee",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" },
+    { "src": "/src/assets/logo.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

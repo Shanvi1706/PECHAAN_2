@@ -76,3 +76,11 @@ Thumbs.db
 # Compiled JavaScript (Bytenode)
 *.jsc
 
+
+# Video test / analysis inputs (large — never commit; GitHub caps files at 100 MB)
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.m4v

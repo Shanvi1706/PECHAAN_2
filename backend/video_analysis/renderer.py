@@ -21,6 +21,8 @@ STATE_COLORS_BGR = {
     "UNKNOWN": (184, 163, 148),       # #94A3B8 (Grey)
 }
 
+SMOKING_COLOR_BGR = (0, 200, 255)     # amber — estimate only
+
 # Skeleton Connections (COCO-17 pairs)
 SKELETON_CONNECTIONS = [
     (NOSE, L_EYE), (NOSE, R_EYE), (L_EYE, L_EAR), (R_EYE, R_EAR),
@@ -63,7 +65,10 @@ class VideoOverlayRenderer:
         # 1. Draw Skeleton and Person Bounding Boxes
         for track in tracks:
             state_key = "LYING" if track.posture == "LYING" else track.state
-            color = STATE_COLORS_BGR.get(state_key, STATE_COLORS_BGR["UNKNOWN"])
+            if getattr(track, "is_smoking", False):
+                color = SMOKING_COLOR_BGR
+            else:
+                color = STATE_COLORS_BGR.get(state_key, STATE_COLORS_BGR["UNKNOWN"])
 
             if not track.bbox_history:
                 continue
@@ -156,7 +161,9 @@ class VideoOverlayRenderer:
         s = int(track.quiet_seconds % 60)
         time_str = f"{m:02d}:{s:02d}"
 
-        if track.state == "ACTIVE":
+        if getattr(track, "is_smoking", False):
+            line2 = "SMOKING? (est.)"
+        elif track.state == "ACTIVE":
             line2 = "WORKING" if track.posture != "WALKING" else "WALKING"
         elif track.state == "LOW_MOVEMENT":
             line2 = f"LOW MOVEMENT"
@@ -235,6 +242,7 @@ class VideoOverlayRenderer:
         low_cnt = sum(1 for t in active_tracks if t.state == "LOW_MOVEMENT")
         idle_cnt = sum(1 for t in active_tracks if t.state == "IDLE")
         prolonged_cnt = sum(1 for t in active_tracks if t.state == "PROLONGED_IDLE")
+        smoking_cnt = sum(1 for t in active_tracks if getattr(t, "is_smoking", False))
 
         cur_m, cur_s = int(current_time_s // 60), int(current_time_s % 60)
         tot_m, tot_s = int(duration_s // 60), int(duration_s % 60)
@@ -245,7 +253,7 @@ class VideoOverlayRenderer:
             f"file    : {filename[:28]}",
             f"time    : {time_str}   frame {frame_idx}/{total_frames}",
             f"persons : {len(active_tracks)} in frame  ({total_unique} total)",
-            f"active {active_cnt} | low {low_cnt} | idle {idle_cnt} | not working {prolonged_cnt}",
+            f"active {active_cnt} | low {low_cnt} | idle {idle_cnt} | not working {prolonged_cnt} | smoking(est) {smoking_cnt}",
         ]
 
         line_h = int(18 * (hud_scale / 0.45))
