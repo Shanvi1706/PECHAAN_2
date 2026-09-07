@@ -28,6 +28,7 @@ export default function SystemLogManager() {
   const [source, setSource] = useState('app')
   const [level, setLevel] = useState('ALL')
   const [search, setSearch] = useState('')
+  const [dateFilter, setDateFilter] = useState('')
   const [toast, setToast] = useState(null)
   const [showFlushModal, setShowFlushModal] = useState(false)
   const [showCleanupModal, setShowCleanupModal] = useState(false)
@@ -54,10 +55,11 @@ export default function SystemLogManager() {
   const fetchLogs = useCallback(async (showIndicator = false) => {
     if (showIndicator) setRefreshing(true)
     try {
-      const p = new URLSearchParams({ source, limit: '400' })
+      const p = new URLSearchParams({ source, limit: dateFilter ? '2000' : '400' })
       if (level && level !== 'ALL') p.set('level', level)
       if (search.trim()) p.set('search', search.trim())
-      
+      if (dateFilter) p.set('date', dateFilter)
+
       const r = await fetch(`${API}/api/logs/recent?${p}`)
       if (r.ok) {
         const data = await r.json()
@@ -68,7 +70,7 @@ export default function SystemLogManager() {
     } finally {
       if (showIndicator) setRefreshing(false)
     }
-  }, [source, level, search])
+  }, [source, level, search, dateFilter])
 
   const loadAll = async () => {
     setLoading(true)
@@ -82,7 +84,7 @@ export default function SystemLogManager() {
 
   useEffect(() => {
     fetchLogs(false)
-  }, [source, level, search, fetchLogs])
+  }, [source, level, search, dateFilter, fetchLogs])
 
   // Polling loop when autoRefresh is enabled
   useEffect(() => {
@@ -279,6 +281,19 @@ export default function SystemLogManager() {
                 style={{ padding: '7px 12px 7px 28px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem', width: '180px' }}
               />
             </div>
+
+            <input
+              type="date"
+              value={dateFilter}
+              onChange={e => setDateFilter(e.target.value)}
+              title="Show only this day's log lines"
+              style={{ padding: '7px 10px', borderRadius: '8px', border: `1px solid ${dateFilter ? 'var(--accent)' : 'var(--border)'}`, background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }}
+            />
+            {dateFilter && (
+              <Button3D onClick={() => setDateFilter('')} title="Clear date filter">
+                <BtnTxt>All dates</BtnTxt>
+              </Button3D>
+            )}
 
             <Button3D onClick={() => fetchLogs(true)} disabled={refreshing} title="Refresh Logs">
               <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} />

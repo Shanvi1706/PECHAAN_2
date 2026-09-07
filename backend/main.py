@@ -195,6 +195,27 @@ def _run_migrations():
             conn.commit()
         logger.info('Migration: created activity_logs table')
 
+    # ── PECHAAN 2.0: manual Daily-Review working/not-working overrides ────────────
+    if 'activity_overrides' not in inspector.get_table_names():
+        with engine.connect() as conn:
+            conn.execute(text('''
+                CREATE TABLE activity_overrides (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    person_id INTEGER NOT NULL,
+                    day TEXT NOT NULL,
+                    start_ts TIMESTAMP NOT NULL,
+                    end_ts TIMESTAMP NOT NULL,
+                    verdict TEXT NOT NULL,
+                    note TEXT,
+                    reviewed_by TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(person_id) REFERENCES persons(id)
+                )
+            '''))
+            conn.execute(text('CREATE INDEX ix_override_person_day ON activity_overrides(person_id, day)'))
+            conn.commit()
+        logger.info('Migration: created activity_overrides table')
+
     _backfill_pehchaan_ids()
 
 

@@ -30,6 +30,7 @@ from ..config import (
     POSE_INPUT_SIZE, POSE_SIMCC_RATIO, POSE_KPT_THRESH, IDLE_GRACE_SECONDS,
     get_pose_enabled, set_pose_enabled, set_pose_enabled_for, get_pose_enabled_map,
     get_smoking_enabled, set_smoking_enabled,
+    POSE_ENGINES, get_pose_engine, set_pose_engine,
 )
 
 router = APIRouter(prefix='/api/system', tags=['system'])
@@ -241,6 +242,8 @@ async def get_pose_settings():
         'enabled': get_pose_enabled(),                 # master switch (all cameras)
         'per_camera': get_pose_enabled_map(),          # {camera_id: bool} opt-outs
         'smoking_estimate': get_smoking_enabled(),
+        'engine': get_pose_engine(),
+        'engines': [{'id': k, 'label': v['label']} for k, v in POSE_ENGINES.items()],
         'det_model': POSE_DET_MODEL,
         'pose_model': POSE_MODEL,
         'interval': POSE_INTERVAL,
@@ -267,4 +270,6 @@ async def set_pose_settings(body: dict = Body({})):
         set_pose_enabled(bool(enabled))
     if body.get('smoking_estimate') is not None:
         set_smoking_enabled(bool(body.get('smoking_estimate')))
+    if body.get('engine'):
+        set_pose_engine(str(body.get('engine')))
     return await get_pose_settings()

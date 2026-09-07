@@ -6,7 +6,7 @@ import {
   Upload, FileVideo, Play, Pause, X, RotateCcw, Clock, Users, Activity,
   Download, Trash2, CheckCircle2, AlertTriangle, RefreshCw, FileText,
   Eye, CornerDownRight, ChevronRight, BarChart2, ShieldAlert, FastForward,
-  Rewind, Maximize2, Check, Copy
+  Rewind, Maximize2, Check, Copy, Pencil
 } from 'lucide-react'
 
 const API_BASE = '/api/video-analysis'
@@ -209,9 +209,10 @@ export default function VideoAnalyze() {
   // ── Delete Analysis ──────────────────────────────────────────────────────────
   const handleDelete = async (id, e) => {
     if (e) e.stopPropagation()
+    if (!id || id === 'undefined') { console.warn('delete: missing id'); loadHistory(); return }
     if (!confirm('Are you sure you want to delete this analysis record and all video artifacts?')) return
     try {
-      await fetch(`${API_BASE}/${id}`, { method: 'DELETE' })
+      await fetch(`${API_BASE}/${encodeURIComponent(id)}`, { method: 'DELETE' })
       if (currentAnalysisId === id) {
         setCurrentAnalysisId(null)
         setAnalysisDetails(null)
@@ -221,6 +222,31 @@ export default function VideoAnalyze() {
     } catch (err) {
       console.error('Delete failed:', err)
     }
+  }
+
+  const handleRename = async (job, e) => {
+    if (e) e.stopPropagation()
+    const cur = job.display_name || job.source_filename || ''
+    const next = window.prompt('Rename this analysis (label only — the stored file is unchanged):', cur)
+    if (next == null || next.trim() === cur) return
+    try {
+      await fetch(`${API_BASE}/${encodeURIComponent(job.analysis_id)}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ display_name: next.trim() }),
+      })
+      loadHistory()
+    } catch (err) { console.error('Rename failed:', err) }
+  }
+
+  const handlePurge = async () => {
+    if (!confirm('Delete every CANCELLED / FAILED / unknown analysis? This cannot be undone.')) return
+    try {
+      await fetch(`${API_BASE}/purge`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ statuses: ['CANCELLED', 'FAILED', 'UNKNOWN'] }),
+      })
+      loadHistory()
+    } catch (err) { console.error('Purge failed:', err) }
   }
 
   // ── Video Controls ───────────────────────────────────────────────────────────
@@ -234,10 +260,20 @@ export default function VideoAnalyze() {
     }
   }
 
+  // Seek and keep playing (used by the timeline scrubber)
   const seekVideo = (seconds) => {
     if (videoRef.current) {
       videoRef.current.currentTime = Math.max(0, seconds)
       videoRef.current.play().then(() => setIsPlaying(true)).catch(() => {})
+    }
+  }
+
+  // Seek and PAUSE there (used by the Persons Breakdown cards)
+  const seekVideoPaused = (seconds) => {
+    if (videoRef.current) {
+      videoRef.current.currentTime = Math.max(0, seconds)
+      videoRef.current.pause()
+      setIsPlaying(false)
     }
   }
 
@@ -420,7 +456,7 @@ export default function VideoAnalyze() {
                   >
                     <div>
                       <div style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '2px', wordBreak: 'break-all' }}>
-                        {job.source_filename}
+                        {job.display_name || job.source_filename}
                       </div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)' }}>
                         {fmtDate(job.started_at)}
@@ -515,28 +551,28 @@ export default function VideoAnalyze() {
 
             <CardRaised style={{ padding: '14px 16px' }}>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', textTransform: 'uppercase', fontWeight: 700 }}>
-                Overall Activity Rate
+                Working Rate
               </div>
               <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#22c55e', marginTop: '4px' }}>
                 {Math.round((analysisDetails.summary?.aggregate?.activity_rate || 0) * 100)}%
               </div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                Active: {fmtDuration(analysisDetails.summary?.aggregate?.active_seconds)}
+                Working: {fmtDuration(analysisDetails.summary?.aggregate?.working_seconds ?? analysisDetails.summary?.aggregate?.active_seconds)}
               </div>
             </CardRaised>
 
             <CardRaised style={{ padding: '14px 16px' }}>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', textTransform: 'uppercase', fontWeight: 700 }}>
-                Total Idle Time
+                Not-Working Time
               </div>
-              <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#f97316', marginTop: '4px' }}>
-                {fmtDuration(
+              <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#ef4444', marginTop: '4px' }}>
+                {fmtDuration(analysisDetails.summary?.aggregate?.not_working_seconds ?? (
                   (analysisDetails.summary?.aggregate?.idle_seconds || 0) +
                   (analysisDetails.summary?.aggregate?.prolonged_idle_seconds || 0)
-                )}
+                ))}
               </div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                Low movement: {fmtDuration(analysisDetails.summary?.aggregate?.low_movement_seconds)}
+                Lying / still / off-task
               </div>
             </CardRaised>
 
@@ -809,13 +845,14 @@ export default function VideoAnalyze() {
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '680px', overflowY: 'auto', paddingRight: '4px' }}>
                 {analysisDetails.summary?.persons?.map((person) => {
-                  const stateColor = STATE_COLORS[person.final_state] || '#94a3b8'
+                  const notWorking = person.final_verdict === 'not_working'
+                  const stateColor = notWorking ? '#ef4444' : (STATE_COLORS[person.final_state] || '#22c55e')
                   const isVisibleNow = currentTime >= person.first_seen && currentTime <= person.last_seen
 
                   return (
                     <div
                       key={person.track_id}
-                      onClick={() => seekVideo(person.first_seen)}
+                      onClick={() => seekVideoPaused(person.first_seen)}
                       style={{
                         padding: '14px 16px', borderRadius: '12px',
                         background: isVisibleNow ? 'rgba(34, 211, 238, 0.08)' : 'var(--surface-2)',
@@ -852,25 +889,25 @@ export default function VideoAnalyze() {
                         </div>
 
                         <span style={{
-                          fontSize: '0.72rem', fontWeight: 700,
+                          fontSize: '0.72rem', fontWeight: 800,
                           color: stateColor, textTransform: 'uppercase'
                         }}>
-                          {person.final_state}
+                          {notWorking ? 'Not Working' : 'Working'}
                         </span>
                       </div>
 
                       {/* Stats grid */}
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', fontSize: '0.74rem', color: 'var(--text-subtle)' }}>
                         <div>Visible: <strong>{fmtDuration(person.visible_seconds)}</strong> ({fmtDuration(person.first_seen)} → {fmtDuration(person.last_seen)})</div>
-                        <div>Active: <strong style={{ color: '#22c55e' }}>{fmtDuration(person.active_seconds)}</strong></div>
-                        <div>Idle: <strong style={{ color: '#f97316' }}>{fmtDuration(person.idle_seconds)}</strong></div>
-                        <div>Longest Idle: <strong>{fmtDuration(person.longest_idle_seconds)}</strong> ({person.idle_episodes} eps)</div>
+                        <div>Working: <strong style={{ color: '#22c55e' }}>{fmtDuration(person.working_seconds ?? person.active_seconds)}</strong></div>
+                        <div>Not working: <strong style={{ color: '#ef4444' }}>{fmtDuration(person.not_working_seconds ?? person.idle_seconds)}</strong></div>
+                        <div>Move score: <strong>{Math.round((person.avg_move_score || 0) * 100)}%</strong></div>
                       </div>
 
-                      {/* Activity Rate Progress Bar */}
+                      {/* Working Rate Progress Bar */}
                       <div style={{ marginTop: '10px' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.70rem', marginBottom: '3px' }}>
-                          <span>Activity Rate</span>
+                          <span>Working %</span>
                           <strong>{Math.round(person.activity_rate * 100)}%</strong>
                         </div>
                         <div style={{ height: '6px', borderRadius: '3px', background: 'var(--surface)', overflow: 'hidden' }}>
@@ -1021,8 +1058,8 @@ export default function VideoAnalyze() {
                 <div style={{ marginBottom: '14px' }}>
                   <div style={{ fontWeight: 700, fontSize: '0.84rem', marginBottom: '4px' }}>Overall Metrics</div>
                   <ul style={{ margin: '0 0 10px 18px', padding: 0 }}>
-                    <li>Combined Active Time: <strong>{fmtDuration(analysisDetails.summary?.aggregate?.active_seconds)} ({Math.round((analysisDetails.summary?.aggregate?.activity_rate || 0) * 100)}%)</strong></li>
-                    <li>Combined Idle Time: <strong>{fmtDuration(analysisDetails.summary?.aggregate?.idle_seconds)}</strong></li>
+                    <li>Combined Working Time: <strong>{fmtDuration(analysisDetails.summary?.aggregate?.working_seconds ?? analysisDetails.summary?.aggregate?.active_seconds)} ({Math.round((analysisDetails.summary?.aggregate?.activity_rate || 0) * 100)}%)</strong></li>
+                    <li>Combined Not-Working Time: <strong>{fmtDuration(analysisDetails.summary?.aggregate?.not_working_seconds ?? analysisDetails.summary?.aggregate?.idle_seconds)}</strong></li>
                     {(analysisDetails.summary?.aggregate?.smoking_est_seconds || 0) > 0 && (
                       <li>Possible Smoking (estimate): <strong>{fmtDuration(analysisDetails.summary?.aggregate?.smoking_est_seconds)}</strong> <span style={{ color: 'var(--text-subtle)' }}>— hand-to-mouth gesture, review the footage</span></li>
                     )}
@@ -1048,7 +1085,7 @@ export default function VideoAnalyze() {
                   <div style={{ fontWeight: 700, fontSize: '0.84rem', marginBottom: '4px' }}>Per-Person Details</div>
                   {analysisDetails.summary?.persons?.map(p => (
                     <div key={p.track_id} style={{ marginBottom: '6px', fontSize: '0.76rem' }}>
-                      • <strong>{formatTrackName(p.track_id)} ({p.dominant_posture}):</strong> Active {fmtDuration(p.active_seconds)} ({Math.round(p.activity_rate * 100)}%), Idle {fmtDuration(p.idle_seconds)}, Final: {p.final_state}
+                      • <strong>{formatTrackName(p.track_id)} ({p.dominant_posture}):</strong> Working {fmtDuration(p.working_seconds ?? p.active_seconds)} ({Math.round(p.activity_rate * 100)}%), Not working {fmtDuration(p.not_working_seconds ?? p.idle_seconds)}, Verdict: {p.final_verdict === 'not_working' ? 'NOT WORKING' : 'WORKING'}
                       {(p.smoking_seconds || 0) > 0 && (
                         <span style={{ color: 'var(--warning)' }}> · Smoking (est.) {fmtDuration(p.smoking_seconds)} / {p.smoking_episodes || 0}×</span>
                       )}
@@ -1103,12 +1140,20 @@ export default function VideoAnalyze() {
           ═══════════════════════════════════════════════════════════════════════ */}
       {activeView === 'history' && (
         <CardRaised style={{ padding: '24px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', gap: '8px', flexWrap: 'wrap' }}>
             <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>Past Video Analyses</h2>
-            <Button3D onClick={loadHistory} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
-              <RefreshCw size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
-              <BtnTxt>Refresh</BtnTxt>
-            </Button3D>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              {historyList.some(j => ['CANCELLED', 'FAILED', 'UNKNOWN'].includes(j.status)) && (
+                <Button3D danger onClick={handlePurge} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
+                  <Trash2 size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                  <BtnTxt>Clear cancelled / failed</BtnTxt>
+                </Button3D>
+              )}
+              <Button3D onClick={loadHistory} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
+                <RefreshCw size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                <BtnTxt>Refresh</BtnTxt>
+              </Button3D>
+            </div>
           </div>
 
           {historyList.length === 0 ? (
@@ -1138,7 +1183,12 @@ export default function VideoAnalyze() {
                         key={job.analysis_id}
                         style={{ borderBottom: '1px solid var(--glass-border-soft)' }}
                       >
-                        <td style={{ padding: '10px 8px', fontWeight: 600 }}>{job.source_filename}</td>
+                        <td style={{ padding: '10px 8px', fontWeight: 600 }}>
+                          {job.display_name || job.source_filename}
+                          {job.display_name && (
+                            <div style={{ fontWeight: 400, fontSize: '0.68rem', color: 'var(--text-subtle)' }}>{job.source_filename}</div>
+                          )}
+                        </td>
                         <td style={{ padding: '10px 8px', fontFamily: 'monospace', fontSize: '0.74rem', color: 'var(--text-subtle)' }}>
                           {job.analysis_id}
                         </td>
@@ -1174,6 +1224,13 @@ export default function VideoAnalyze() {
                                 <BtnTxt>Open</BtnTxt>
                               </Button3D>
                             )}
+                            <Button3D
+                              onClick={(e) => handleRename(job, e)}
+                              style={{ padding: '4px 8px', fontSize: '0.72rem' }}
+                              title="Rename this analysis"
+                            >
+                              <Pencil size={12} />
+                            </Button3D>
                             <Button3D
                               danger
                               onClick={(e) => handleDelete(job.analysis_id, e)}

@@ -44,11 +44,16 @@ gesture:                       # smoking / cigarette-pose ESTIMATE (hand-to-mout
   min_event_seconds: 5.0
   merge_gap_seconds: 12.0
 
+work:                          # universal working / not-working verdict (posture + movement)
+  work_body_speed_min: 0.04    # body-heights/s — a little movement still counts as working
+  work_limb_min: 0.06          # torso-lengths/s
+  still_grace_seconds: 15.0    # a motionless sitter/stander stays 'working' this long
+
 state_machine:
   active_min_seconds: 0.7
-  low_movement_seconds: 10.0
-  idle_seconds: 30.0
-  prolonged_idle_seconds: 90.0
+  low_movement_seconds: 4.0
+  idle_seconds: 12.0
+  prolonged_idle_seconds: 40.0
   track_timeout_seconds: 2.0
 
 events:

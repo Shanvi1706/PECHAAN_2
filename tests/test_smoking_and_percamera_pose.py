@@ -124,21 +124,46 @@ def test_activity_managers_are_per_instance_but_roles_broadcast():
     assert b.get_person_role(42) == "welder"   # shared role cache
 
 
-def test_pose_estimator_factory_shares_bundle_only(monkeypatch):
+def test_pose_estimator_workers_are_independent():
     from backend.services import pose_estimator as pe
 
-    sentinel = object()
-    monkeypatch.setattr(pe, "get_pose_model_bundle", lambda: sentinel)
-
-    p1 = pe.PoseEstimator(sentinel, camera_id=1, interval=0.2)
-    p2 = pe.PoseEstimator(sentinel, camera_id=2, interval=0.3)
+    infer = lambda frame: []
+    p1 = pe.PoseEstimator(infer, camera_id=1, interval=0.2, engine="rtmpose")
+    p2 = pe.PoseEstimator(infer, camera_id=2, interval=0.3, engine="yolov8m")
     assert p1 is not p2
-    assert p1._bundle is p2._bundle is sentinel
+    assert p1._infer is p2._infer is infer     # shared inference fn / model
     assert p1._interval == 0.2 and p2._interval == 0.3
-    # newest-frame-wins slots are independent
-    p1.submit("frameA")
-    p2.submit("frameB")
+    assert p1.engine == "rtmpose" and p2.engine == "yolov8m"
+    p1.submit("frameA"); p2.submit("frameB")
     assert p1._latest == "frameA" and p2._latest == "frameB"
+
+
+def test_pose_engine_setting_roundtrip():
+    from backend import config as cfg
+    assert cfg.get_pose_engine() in cfg.POSE_ENGINES
+    cfg.set_pose_engine("yolov8m")
+    assert cfg.get_pose_engine() == "yolov8m"
+    cfg.set_pose_engine("bogus")            # ignored
+    assert cfg.get_pose_engine() == "yolov8m"
+    cfg.set_pose_engine("rtmpose")
+
+
+def test_lying_never_working_live_classifier():
+    import numpy as np
+    from backend.services import activity_classifier as ac
+    t = ac.Track(track_id=9)
+    sc = np.ones(17); v = np.ones(17, dtype=bool)
+    # horizontal torso: shoulders left, hips far right, on one image row
+    kp = np.zeros((17, 2))
+    kp[ac.L_SH] = [100, 300]; kp[ac.R_SH] = [110, 305]
+    kp[ac.L_HIP] = [300, 300]; kp[ac.R_HIP] = [305, 305]
+    kp[ac.L_KN] = [400, 300]; kp[ac.R_KN] = [405, 305]
+    kp[ac.L_AN] = [480, 300]; kp[ac.R_AN] = [485, 305]
+    kp[ac.NOSE] = [80, 298]
+    for _ in range(15):
+        t.add(kp, sc, v)
+    assert t.classify_posture_full(bbox=[70, 280, 500, 340]) == "LYING"
+    assert t.classify(posture="LYING") == "idle"       # lying is never 'working'
 
 
 def test_get_pose_enabled_per_camera_optout():

@@ -115,6 +115,7 @@ def get_recent_logs(
     source: str = Query("app", description="Log file: app, backend-out, backend-error, pm2, all"),
     level: Optional[str] = Query(None, description="Filter by level: INFO, WARNING, ERROR, DEBUG"),
     search: Optional[str] = Query(None, description="Text search filter"),
+    date: Optional[str] = Query(None, description="Only lines from this day (YYYY-MM-DD)"),
     limit: int = Query(250, ge=1, le=2000, description="Max lines to return")
 ):
     """Retrieve recent parsed log entries."""
@@ -122,6 +123,7 @@ def get_recent_logs(
     limit_num = int(limit) if isinstance(limit, int) else 250
     level_str = level if isinstance(level, str) else None
     search_str = search if isinstance(search, str) else None
+    date_filter = date.strip() if isinstance(date, str) and date.strip() else None
 
     files_to_read = []
     all_files = _collect_log_files()
@@ -138,12 +140,14 @@ def get_recent_logs(
         if app_log.exists():
             files_to_read = [app_log]
             
+    # When a day is requested, scan more history so older days are reachable.
+    tail_n = 20000 if date_filter else 1000
     lines = []
     for f in files_to_read:
         try:
             with open(f, "r", encoding="utf-8", errors="replace") as fh:
                 file_lines = fh.readlines()
-                lines.extend(file_lines[-1000:])
+                lines.extend(file_lines[-tail_n:])
         except Exception as exc:
             logger.warning(f"Failed to read {f}: {exc}")
             
@@ -171,6 +175,8 @@ def get_recent_logs(
         if level_filter and lvl != level_filter:
             continue
         if search_filter and search_filter not in line.lower():
+            continue
+        if date_filter and not ts.startswith(date_filter):
             continue
             
         parsed_items.append(LogItem(

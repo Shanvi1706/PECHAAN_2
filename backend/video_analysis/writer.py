@@ -34,7 +34,7 @@ class ArtifactWriter:
         self._csv_writer.writerow([
             "frame", "timestamp", "track_id",
             "x1", "y1", "x2", "y2", "det_conf",
-            "posture", "posture_source", "state",
+            "posture", "posture_source", "state", "verdict", "move_score",
             "speed", "limb_activity", "stability", "quiet_seconds", "smoking_est"
         ])
 
@@ -59,6 +59,8 @@ class ArtifactWriter:
             track.posture,
             track.posture_source,
             track.state,
+            "working" if getattr(track, "working", True) else "not_working",
+            round(getattr(track, "move_score", 0.0), 3),
             round(track.speed_ema, 4),
             round(track.limb_ema, 4),
             round(track.stability, 4),
@@ -113,12 +115,12 @@ class ArtifactWriter:
         num_persons = summary.get("unique_persons", 0)
 
         agg = summary.get("aggregate", {})
-        active_s = agg.get("active_seconds", 0.0)
-        idle_s = agg.get("idle_seconds", 0.0)
+        work_s = agg.get("working_seconds", agg.get("active_seconds", 0.0))
+        notwork_s = agg.get("not_working_seconds", agg.get("idle_seconds", 0.0))
         rate = agg.get("activity_rate", 0.0)
 
-        act_m, act_sec = int(active_s // 60), int(active_s % 60)
-        idl_m, idl_sec = int(idle_s // 60), int(idle_s % 60)
+        act_m, act_sec = int(work_s // 60), int(work_s % 60)
+        idl_m, idl_sec = int(notwork_s // 60), int(notwork_s % 60)
 
         persons = summary.get("persons", [])
 
@@ -137,8 +139,8 @@ class ArtifactWriter:
             f"**Analysed duration:** {dur_m}m {dur_sec:02d}s · **People detected:** {num_persons}",
             "",
             "## Overall Summary",
-            f"- **Combined active time:** {act_m}m {act_sec:02d}s ({int(rate * 100)}%)",
-            f"- **Combined idle time:** {idl_m}m {idl_sec:02d}s",
+            f"- **Working time:** {act_m}m {act_sec:02d}s ({int(rate * 100)}%)",
+            f"- **Not-working time:** {idl_m}m {idl_sec:02d}s (lying / still / off-task)",
             f"- **Longest single idle episode:** {lim_m}m {lim_sec:02d}s ({longest_idle_person})",
             "",
             "## Posture Breakdown",
@@ -172,20 +174,20 @@ class ArtifactWriter:
             vis_s = p.get("visible_seconds", 0.0)
             vm, vs = int(vis_s // 60), int(vis_s % 60)
 
-            p_act_s = p.get("active_seconds", 0.0)
+            p_act_s = p.get("working_seconds", p.get("active_seconds", 0.0))
             pam, pas = int(p_act_s // 60), int(p_act_s % 60)
             p_rate = int(p.get("activity_rate", 0.0) * 100)
 
-            p_idl_s = p.get("idle_seconds", 0.0)
+            p_idl_s = p.get("not_working_seconds", p.get("idle_seconds", 0.0))
             pim, pis = int(p_idl_s // 60), int(p_idl_s % 60)
             episodes = p.get("idle_episodes", 0)
-            final_st = p.get("final_state", "UNKNOWN")
+            final_st = p.get("final_verdict", p.get("final_state", "UNKNOWN"))
 
             lines.append(f"### Person #{tid:02d} — mostly {dom_post}")
             lines.append(
-                f"Visible {vm}m {vs:02d}s. Active {pam}m {pas:02d}s ({p_rate}%). "
-                f"Idle {pim}m {pis:02d}s across {episodes} episode(s). "
-                f"Final state: {final_st}."
+                f"Visible {vm}m {vs:02d}s. Working {pam}m {pas:02d}s ({p_rate}%). "
+                f"Not working {pim}m {pis:02d}s across {episodes} episode(s). "
+                f"Final verdict: {final_st}."
             )
             smk_s = p.get("smoking_seconds", 0.0)
             if smk_s and smk_s > 0:

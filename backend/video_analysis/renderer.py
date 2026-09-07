@@ -64,11 +64,15 @@ class VideoOverlayRenderer:
 
         # 1. Draw Skeleton and Person Bounding Boxes
         for track in tracks:
-            state_key = "LYING" if track.posture == "LYING" else track.state
+            working = getattr(track, "working", True)
             if getattr(track, "is_smoking", False):
                 color = SMOKING_COLOR_BGR
+            elif track.posture == "LYING":
+                color = STATE_COLORS_BGR["LYING"]
+            elif not working:
+                color = STATE_COLORS_BGR["PROLONGED_IDLE"]   # red — not working
             else:
-                color = STATE_COLORS_BGR.get(state_key, STATE_COLORS_BGR["UNKNOWN"])
+                color = STATE_COLORS_BGR["ACTIVE"]           # green — working
 
             if not track.bbox_history:
                 continue
@@ -161,20 +165,19 @@ class VideoOverlayRenderer:
         s = int(track.quiet_seconds % 60)
         time_str = f"{m:02d}:{s:02d}"
 
+        working = getattr(track, "working", True)
         if getattr(track, "is_smoking", False):
             line2 = "SMOKING? (est.)"
-        elif track.state == "ACTIVE":
-            line2 = "WORKING" if track.posture != "WALKING" else "WALKING"
-        elif track.state == "LOW_MOVEMENT":
-            line2 = f"LOW MOVEMENT"
-        elif track.state == "IDLE":
-            line2 = f"IDLE {time_str}"
-        elif track.state == "PROLONGED_IDLE":
+        elif track.posture == "LYING":
+            line2 = "LYING · NOT WORKING"
+        elif working:
+            line2 = "WALKING" if track.posture == "WALKING" else "WORKING"
+        elif track.state in ("IDLE", "PROLONGED_IDLE"):
             line2 = f"NOT WORKING {time_str}"
         else:
-            line2 = track.state
+            line2 = "NOT WORKING"
 
-        line3 = f"spd {track.speed_ema:.2f} | hand {track.limb_ema:.2f}"
+        line3 = f"move {int(getattr(track, 'move_score', 0.0) * 100):02d}%  spd {track.speed_ema:.2f} hand {track.limb_ema:.2f}"
 
         lines = [line1, line2, line3]
         line_height = int(18 * (badge_scale / 0.5))
@@ -238,10 +241,9 @@ class VideoOverlayRenderer:
         hud_scale = max(0.38, font_scale * 0.82)
         thickness = 1
 
-        active_cnt = sum(1 for t in active_tracks if t.state == "ACTIVE")
-        low_cnt = sum(1 for t in active_tracks if t.state == "LOW_MOVEMENT")
-        idle_cnt = sum(1 for t in active_tracks if t.state == "IDLE")
-        prolonged_cnt = sum(1 for t in active_tracks if t.state == "PROLONGED_IDLE")
+        working_cnt = sum(1 for t in active_tracks if getattr(t, "working", True))
+        notworking_cnt = len(active_tracks) - working_cnt
+        lying_cnt = sum(1 for t in active_tracks if t.posture == "LYING")
         smoking_cnt = sum(1 for t in active_tracks if getattr(t, "is_smoking", False))
 
         cur_m, cur_s = int(current_time_s // 60), int(current_time_s % 60)
@@ -253,7 +255,7 @@ class VideoOverlayRenderer:
             f"file    : {filename[:28]}",
             f"time    : {time_str}   frame {frame_idx}/{total_frames}",
             f"persons : {len(active_tracks)} in frame  ({total_unique} total)",
-            f"active {active_cnt} | low {low_cnt} | idle {idle_cnt} | not working {prolonged_cnt} | smoking(est) {smoking_cnt}",
+            f"working {working_cnt} | not working {notworking_cnt} | lying {lying_cnt} | smoking(est) {smoking_cnt}",
         ]
 
         line_h = int(18 * (hud_scale / 0.45))

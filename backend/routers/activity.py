@@ -22,7 +22,7 @@ from sqlalchemy import func, and_, or_
 
 from ..config import LONG_IDLE_THRESHOLD_SECONDS, logger
 from ..database import get_session
-from ..models import Person, WorkerRole, ActivityLog
+from ..models import Person, WorkerRole, ActivityLog, ActivityOverride
 from ..services.export_service import persons_to_csv, persons_to_xlsx, persons_to_pdf
 
 
@@ -61,13 +61,16 @@ class ProductivitySummary(BaseModel):
     person_name: str
     role: str
     working_seconds: int
-    idle_seconds: int
+    idle_seconds: int                         # = not_working_seconds (kept name for back-compat)
+    not_working_seconds: Optional[int] = 0
     working_pct: float
     standing_idle_seconds: Optional[int] = 0
     sitting_idle_seconds: Optional[int] = 0
+    lying_seconds: Optional[int] = 0
     long_idle_count: Optional[int] = 0
     smoking_seconds: Optional[int] = 0        # estimated hand-to-mouth gesture time
     smoking_episodes: Optional[int] = 0
+    manual_override_seconds: Optional[int] = 0  # time reclassified by a human reviewer
 
 
 class RoleAssign(BaseModel):
@@ -213,9 +216,9 @@ def summary(
     from collections import defaultdict
     agg = defaultdict(lambda: {
         "working": 0.0, "idle": 0.0,
-        "standing_idle": 0.0, "sitting_idle": 0.0,
+        "standing_idle": 0.0, "sitting_idle": 0.0, "lying": 0.0,
         "long_idle_count": 0,
-        "smoking": 0.0, "smoking_ep": 0,
+        "smoking": 0.0, "smoking_ep": 0, "manual": 0.0,
         "name": "", "role": ""
     })
 
@@ -248,8 +251,26 @@ def summary(
                 agg[key]["standing_idle"] += duration
             elif log.posture == "sitting":
                 agg[key]["sitting_idle"] += duration
+            elif log.posture == "lying":
+                agg[key]["lying"] += duration
             if log.long_idle or duration >= LONG_IDLE_THRESHOLD_SECONDS:
                 agg[key]["long_idle_count"] += 1
+
+    # Apply manual Daily-Review overrides (human corrections win).
+    ov_rows = db.query(ActivityOverride).filter(
+        ActivityOverride.start_ts >= start_dt, ActivityOverride.start_ts < end_dt,
+    ).all()
+    for o in ov_rows:
+        if o.person_id not in agg:
+            continue
+        dur = max(0.0, (o.end_ts - o.start_ts).total_seconds())
+        agg[o.person_id]["manual"] += dur
+        if o.verdict == "working":
+            agg[o.person_id]["idle"] = max(0.0, agg[o.person_id]["idle"] - dur)
+            agg[o.person_id]["working"] += dur
+        else:
+            agg[o.person_id]["working"] = max(0.0, agg[o.person_id]["working"] - dur)
+            agg[o.person_id]["idle"] += dur
 
     result = []
     for pid, data in agg.items():
@@ -261,12 +282,15 @@ def summary(
             role=data["role"],
             working_seconds=int(data["working"]),
             idle_seconds=int(data["idle"]),
+            not_working_seconds=int(data["idle"]),
             working_pct=round(pct, 1),
             standing_idle_seconds=int(data["standing_idle"]),
             sitting_idle_seconds=int(data["sitting_idle"]),
+            lying_seconds=int(data["lying"]),
             long_idle_count=int(data["long_idle_count"]),
             smoking_seconds=int(data["smoking"]),
             smoking_episodes=int(data["smoking_ep"]),
+            manual_override_seconds=int(data["manual"]),
         ))
     
     return sorted(result, key=lambda x: x.person_name)
@@ -404,3 +428,240 @@ def export(
         io.BytesIO(data), media_type=media,
         headers={"Content-Disposition": f'attachment; filename="{base}.{ext}"'}
     )
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  DAILY REVIEW — per-person day timeline + manual working/not-working override
+# ════════════════════════════════════════════════════════════════════════════
+
+def _verdict_of(state: str, activity: str) -> str:
+    s = (state or activity or "").lower()
+    if s == "working":
+        return "working"
+    if s == "smoking":
+        return "smoking"
+    return "not_working"
+
+
+def _day_bounds(date_str: str):
+    d = _parse_date(date_str)
+    start = d.replace(hour=0, minute=0, second=0, microsecond=0)
+    return start, start + datetime.timedelta(days=1)
+
+
+def _auto_segments(db: Session, person_id: int, day_start, day_end):
+    """ActivityLog rows for the day -> [{start,end,verdict,posture,state,source}]."""
+    rows = db.query(ActivityLog).filter(
+        ActivityLog.person_id == person_id,
+        ActivityLog.started_at < day_end,
+        or_(ActivityLog.ended_at == None, ActivityLog.ended_at > day_start),  # noqa: E711
+    ).order_by(ActivityLog.started_at).all()
+    now = datetime.datetime.utcnow()
+    segs = []
+    for r in rows:
+        s = max(r.started_at, day_start)
+        e = min(r.ended_at or now, day_end)
+        if e <= s:
+            continue
+        segs.append({
+            "start": s.isoformat(), "end": e.isoformat(),
+            "verdict": _verdict_of(r.state, r.activity),
+            "posture": r.posture or "", "state": r.state or "",
+            "camera": r.camera_source or "", "source": "auto",
+        })
+    return segs
+
+
+def _apply_overrides(segments, overrides):
+    """Overrides win: clip auto segments where an override covers them, then add
+    the override spans. Returns the effective timeline sorted by start."""
+    ov = [{
+        "start": o.start_ts, "end": o.end_ts, "verdict": o.verdict,
+        "source": "manual", "note": o.note or "", "id": o.id,
+    } for o in overrides]
+
+    def _dt(x):
+        return x if isinstance(x, datetime.datetime) else datetime.datetime.fromisoformat(x)
+
+    eff = []
+    for seg in segments:
+        pieces = [(_dt(seg["start"]), _dt(seg["end"]))]
+        for o in ov:
+            os_, oe = _dt(o["start"]), _dt(o["end"])
+            nxt = []
+            for ps, pe in pieces:
+                if oe <= ps or os_ >= pe:
+                    nxt.append((ps, pe))
+                    continue
+                if ps < os_:
+                    nxt.append((ps, os_))
+                if oe < pe:
+                    nxt.append((oe, pe))
+            pieces = nxt
+        for ps, pe in pieces:
+            if pe > ps:
+                eff.append({**seg, "start": ps.isoformat(), "end": pe.isoformat()})
+    for o in ov:
+        eff.append({
+            "start": _dt(o["start"]).isoformat(), "end": _dt(o["end"]).isoformat(),
+            "verdict": o["verdict"], "source": "manual", "note": o["note"], "id": o["id"],
+        })
+    eff.sort(key=lambda s: s["start"])
+    return eff
+
+
+def _totals(effective):
+    def _dur(s):
+        a = datetime.datetime.fromisoformat(s["start"])
+        b = datetime.datetime.fromisoformat(s["end"])
+        return max(0.0, (b - a).total_seconds())
+    working = sum(_dur(s) for s in effective if s["verdict"] == "working")
+    smoking = sum(_dur(s) for s in effective if s["verdict"] == "smoking")
+    notw = sum(_dur(s) for s in effective if s["verdict"] == "not_working")
+    manual = sum(_dur(s) for s in effective if s.get("source") == "manual")
+    denom = working + notw
+    return {
+        "working_seconds": int(working),
+        "not_working_seconds": int(notw),
+        "smoking_seconds": int(smoking),
+        "manual_override_seconds": int(manual),
+        "working_pct": round(working / denom * 100, 1) if denom > 0 else 0.0,
+    }
+
+
+class OverrideIn(BaseModel):
+    date: str
+    start: str
+    end: str
+    verdict: str            # working | not_working
+    note: Optional[str] = ""
+    reviewed_by: Optional[str] = ""
+
+
+@router.get("/daily/{person_id}")
+def daily_review(person_id: int, date: str = Query(..., description="YYYY-MM-DD"),
+                 db: Session = Depends(get_session)):
+    person = db.query(Person).filter(Person.id == person_id).first()
+    if not person:
+        raise HTTPException(404, "Person not found")
+    day_start, day_end = _day_bounds(date)
+    segs = _auto_segments(db, person_id, day_start, day_end)
+    overrides = db.query(ActivityOverride).filter(
+        ActivityOverride.person_id == person_id, ActivityOverride.day == date,
+    ).order_by(ActivityOverride.start_ts).all()
+    effective = _apply_overrides(segs, overrides)
+    return {
+        "person": {"id": person.id, "name": person.name, "pehchaan_id": getattr(person, "pehchaan_id", "")},
+        "date": date,
+        "day_start": day_start.isoformat(), "day_end": day_end.isoformat(),
+        "auto_segments": segs,
+        "overrides": [{
+            "id": o.id, "start": o.start_ts.isoformat(), "end": o.end_ts.isoformat(),
+            "verdict": o.verdict, "note": o.note or "", "reviewed_by": o.reviewed_by or "",
+            "created_at": o.created_at.isoformat() if o.created_at else "",
+        } for o in overrides],
+        "effective": effective,
+        "totals": _totals(effective),
+    }
+
+
+@router.post("/daily/{person_id}/override")
+def add_override(person_id: int, body: OverrideIn, db: Session = Depends(get_session)):
+    if body.verdict not in ("working", "not_working"):
+        raise HTTPException(400, "verdict must be 'working' or 'not_working'")
+    if not db.query(Person).filter(Person.id == person_id).first():
+        raise HTTPException(404, "Person not found")
+    try:
+        st = datetime.datetime.fromisoformat(body.start.replace("Z", "+00:00")).replace(tzinfo=None)
+        et = datetime.datetime.fromisoformat(body.end.replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        raise HTTPException(400, "start/end must be ISO datetimes")
+    if et <= st:
+        raise HTTPException(400, "end must be after start")
+    row = ActivityOverride(
+        person_id=person_id, day=body.date, start_ts=st, end_ts=et,
+        verdict=body.verdict, note=(body.note or "")[:500], reviewed_by=(body.reviewed_by or "")[:120],
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id}
+
+
+@router.delete("/daily/override/{override_id}")
+def delete_override(override_id: int, db: Session = Depends(get_session)):
+    row = db.query(ActivityOverride).filter(ActivityOverride.id == override_id).first()
+    if not row:
+        raise HTTPException(404, "Override not found")
+    db.delete(row)
+    db.commit()
+    return {"detail": "deleted"}
+
+
+@router.get("/daily/{person_id}/report")
+def daily_report(person_id: int, date: str = Query(...), fmt: str = Query("csv"),
+                 db: Session = Depends(get_session)):
+    data = daily_review(person_id, date, db)  # reuse the assembler
+    name = data["person"]["name"]
+    totals = data["totals"]
+    fmt = fmt.lower()
+
+    def hms(sec):
+        sec = int(sec); return f"{sec // 3600}h {sec % 3600 // 60}m {sec % 60}s"
+
+    if fmt == "pdf":
+        try:
+            from reportlab.lib.pagesizes import A4
+            from reportlab.lib.units import mm
+            from reportlab.pdfgen import canvas as pdfcanvas
+        except ImportError:
+            raise HTTPException(503, "PDF export unavailable (reportlab not installed)")
+        buf = io.BytesIO()
+        c = pdfcanvas.Canvas(buf, pagesize=A4)
+        W, H = A4
+        y = H - 25 * mm
+        c.setFont("Helvetica-Bold", 16); c.drawString(20 * mm, y, "PECHAAN 2.0 — Daily Work Review")
+        y -= 9 * mm
+        c.setFont("Helvetica", 11)
+        for line in [
+            f"Worker: {name}   ({data['person'].get('pehchaan_id','')})",
+            f"Date: {date}",
+            f"Working: {hms(totals['working_seconds'])}   ({totals['working_pct']}%)",
+            f"Not working: {hms(totals['not_working_seconds'])}",
+            f"Smoking (est.): {hms(totals['smoking_seconds'])}",
+            f"Manually reviewed span: {hms(totals['manual_override_seconds'])}",
+        ]:
+            c.drawString(20 * mm, y, line); y -= 7 * mm
+        y -= 4 * mm
+        c.setFont("Helvetica-Bold", 12); c.drawString(20 * mm, y, "Effective timeline"); y -= 7 * mm
+        c.setFont("Helvetica", 9)
+        for s in data["effective"]:
+            if y < 20 * mm:
+                c.showPage(); y = H - 20 * mm; c.setFont("Helvetica", 9)
+            st = s["start"][11:19]; en = s["end"][11:19]
+            tag = "MANUAL" if s.get("source") == "manual" else ""
+            c.drawString(20 * mm, y, f"{st} – {en}   {s['verdict'].replace('_',' ').upper():<12} {s.get('note','')} {tag}")
+            y -= 5.5 * mm
+        c.showPage(); c.save()
+        buf.seek(0)
+        return StreamingResponse(buf, media_type="application/pdf", headers={
+            "Content-Disposition": f'attachment; filename="daily_review_{name}_{date}.pdf"'})
+
+    # CSV
+    import csv as _csv
+    sio = io.StringIO()
+    w = _csv.writer(sio)
+    w.writerow(["PECHAAN 2.0 Daily Work Review"])
+    w.writerow(["Worker", name, "PEHCHAAN ID", data["person"].get("pehchaan_id", "")])
+    w.writerow(["Date", date])
+    w.writerow(["Working seconds", totals["working_seconds"], "Working %", totals["working_pct"]])
+    w.writerow(["Not-working seconds", totals["not_working_seconds"]])
+    w.writerow(["Smoking (est.) seconds", totals["smoking_seconds"]])
+    w.writerow(["Manually reviewed seconds", totals["manual_override_seconds"]])
+    w.writerow([])
+    w.writerow(["start", "end", "verdict", "source", "posture", "camera", "note"])
+    for s in data["effective"]:
+        w.writerow([s["start"], s["end"], s["verdict"], s.get("source", "auto"),
+                    s.get("posture", ""), s.get("camera", ""), s.get("note", "")])
+    return StreamingResponse(io.BytesIO(sio.getvalue().encode()), media_type="text/csv", headers={
+        "Content-Disposition": f'attachment; filename="daily_review_{name}_{date}.csv"'})

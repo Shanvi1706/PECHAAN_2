@@ -527,7 +527,17 @@ Open **http://localhost:5173** — add a camera on the **Cameras** page, registe
 
 ## ✦ PECHAAN 2.0 Changelog
 
-### Latest — Body detection on every camera, smoking estimate, Liquid Glass
+### Latest — Universal "working vs not working", live model switch, Daily Review
+
+- **One universal work rule** (`backend/services/work_rule.py`), shared by the live and offline engines: **LYING is never working**; WALKING / BENDING is working; a SITTING / STANDING person is working while they keep moving even a little, and becomes **not working** only after ~15 s of true stillness. Job roles no longer gate the verdict.
+- **`#analyze` formulas fixed** — the state machine no longer *starts* in ACTIVE, LYING detection is much looser (couch / reclined poses register), demo thresholds lowered so short clips classify correctly, and `activity_rate` / the report / the person cards are now **Working vs Not-Working** (a lying-still clip reads ~0 % working). Clicking a Persons-Breakdown card now **seeks and pauses**.
+- **Live model switch** — a **Model** selector under the Live header toggles the pose engine per the running system: **RTMPose-m (fast)** / **YOLOv8-m Pose (accurate)** / **YOLOv8-n Pose (light)** (`POST /api/system/pose-settings {engine}`). The live overlay now matches `#analyze`: verdict-coloured box + skeleton, a multi-line `#id NAME · POSTURE / WORKING|NOT WORKING / move NN%` badge, and a bottom-left `working N | not working M | lying L` HUD.
+- **Skeleton accuracy** — a `_clean_skeleton` gate drops garbage detections (needs ≥6 confident joints, a real torso, keypoints inside a plausible person box), fixing "lines drawn on random objects".
+- **Activity dashboard rework** — header no longer clips; per-worker **daily timeline bars** (green working / red not-working / amber smoking), a **movement score + sparkline** per person, live **posture + seconds-since-movement**, and Working-vs-Not-Working framing instead of just "idle".
+- **Daily Review** (new page, `/#dailyreview`) — pick a worker + day, drag across the timeline to mark a span **Working** / **Not working** with a note; overrides win in every total and in a downloadable **per-worker-per-day report** (CSV + PDF). Backed by a new `activity_overrides` table and `/api/activity/daily/*` endpoints.
+- **Settings → Logs** — a **date filter** shows only that day's log lines.
+
+### Body detection on every camera, smoking estimate, Liquid Glass
 
 - **Per-camera body detection** — the pose worker and activity manager are now instantiated **once per camera** (heavy ONNX sessions shared process-wide via `PoseModelBundle`). Skeletons + working/idle badges now render correctly on **every** camera in the Live grid instead of bleeding between streams. Safeguards added: `POSE_MAX_PERSONS`, `POSE_DOWNSCALE_LONGSIDE`, a global in-flight semaphore, and a slower `POSE_INTERVAL_NETWORK` for RTSP/phone cameras.
 - **Live "Body Detection" toggle** — one click in the Live Monitoring header turns the overlay on/off for all cameras (`POST /api/system/pose-settings`); a per-camera opt-out map is supported too. Master toggle also remains in Settings.

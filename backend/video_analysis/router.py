@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List
 import cv2
 
-from fastapi import APIRouter, UploadFile, File, HTTPException, Header, Response, status
+from fastapi import APIRouter, UploadFile, File, HTTPException, Header, Response, status, Body
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 
 from .service import get_analysis_service
@@ -286,7 +286,28 @@ async def download_artifact(analysis_id: str, artifact: str):
 async def delete_analysis(analysis_id: str):
     """Deletes analysis directory, generated video, and all stored data."""
     service = get_analysis_service()
+    if analysis_id in ("undefined", "null", ""):
+        raise HTTPException(status_code=400, detail="Missing analysis id")
     deleted = service.delete_job(analysis_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Analysis not found")
     return {"status": "DELETED", "analysis_id": analysis_id}
+
+
+@router.patch("/{analysis_id}")
+async def rename_analysis(analysis_id: str, body: dict = Body(...)):
+    """Give an analysis a human-friendly name (does not touch the stored file)."""
+    service = get_analysis_service()
+    name = (body or {}).get("display_name", "")
+    if not service.rename_job(analysis_id, name):
+        raise HTTPException(status_code=404, detail="Analysis not found")
+    return {"status": "RENAMED", "analysis_id": analysis_id, "display_name": name}
+
+
+@router.post("/purge")
+async def purge_analyses(body: dict = Body(default={})):
+    """Bulk-delete jobs by status. Body: {"statuses": ["CANCELLED", "FAILED"]}."""
+    service = get_analysis_service()
+    statuses = (body or {}).get("statuses") or ["CANCELLED", "FAILED"]
+    removed = service.purge_jobs(statuses)
+    return {"status": "PURGED", "removed": removed}

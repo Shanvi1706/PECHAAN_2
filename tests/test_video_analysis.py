@@ -185,28 +185,43 @@ def test_posture_rules():
         assert raw_posture == expected_posture, f"Expected {expected_posture}, got {raw_posture} (source: {source})"
 
 
-# ── TEST 5: Idle Allows Small Movement ────────────────────────────────────────
-def test_idle_allows_small_movement():
-    """A synthetic track with speed 0.05 and limb 0.08 for 40s is classified IDLE, not ACTIVE."""
+# ── TEST 5: Small movement counts as WORKING; only true stillness is NOT WORKING ──
+def test_small_movement_counts_as_working():
+    """Per the universal work rule: a sitter who keeps moving a little is WORKING,
+    even though the timeline state chip may still read IDLE."""
     cfg = load_config()
-    fsm = ActivityStateMachine(cfg_state=cfg.state_machine, cfg_movement=cfg.movement)
-
+    fsm = ActivityStateMachine(cfg_state=cfg.state_machine, cfg_movement=cfg.movement,
+                               cfg_work=cfg.work)
     fps = 10
-    total_seconds = 40.0
-    state = "UNKNOWN"
-
-    for step in range(int(total_seconds * fps)):
+    for step in range(int(40.0 * fps)):
         t = step / float(fps)
-        # Small movement below stationary threshold (0.08) and limb threshold (0.12)
-        state, quiet_sec, label = fsm.update(
-            timestamp=t,
-            speed_ema=0.05,
-            limb_ema=0.08,
-            posture="SITTING",
-        )
+        fsm.update(timestamp=t, speed_ema=0.05, limb_ema=0.08, posture="SITTING")
+    assert fsm.working is True                       # 0.05 > work_body_speed_min (0.04)
+    assert "WORKING" in fsm.format_combined_label("SITTING", fsm.current_state,
+                                                  fsm.cumulative_quiet_seconds, fsm.working)
 
-    assert state == "IDLE", f"Expected IDLE after 40s quiet, got {state}"
-    assert "IDLE" in label
+
+def test_true_stillness_is_not_working_after_grace():
+    cfg = load_config()
+    fsm = ActivityStateMachine(cfg_state=cfg.state_machine, cfg_movement=cfg.movement,
+                               cfg_work=cfg.work)
+    fps = 10
+    for step in range(int(40.0 * fps)):
+        t = step / float(fps)
+        fsm.update(timestamp=t, speed_ema=0.0, limb_ema=0.0, posture="STANDING")
+    assert fsm.working is False
+    assert fsm.cumulative_quiet_seconds >= cfg.work.still_grace_seconds
+
+
+def test_lying_is_never_working():
+    cfg = load_config()
+    fsm = ActivityStateMachine(cfg_state=cfg.state_machine, cfg_movement=cfg.movement,
+                               cfg_work=cfg.work)
+    # even with clear limb movement, lying down is not working
+    for step in range(20):
+        fsm.update(timestamp=step / 10.0, speed_ema=0.3, limb_ema=0.4, posture="LYING")
+    assert fsm.working is False
+    assert "NOT WORKING" in fsm.format_combined_label("LYING", fsm.current_state, 0.0, fsm.working)
 
 
 # ── TEST 6: Active Resets Idle ────────────────────────────────────────────────

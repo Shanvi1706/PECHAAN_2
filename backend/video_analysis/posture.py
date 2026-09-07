@@ -103,9 +103,20 @@ def classify_frame_posture(
         ankles_y.append(kpts[R_AN, 1])
     mean_ankles_y = float(np.mean(ankles_y)) if ankles_y else mean_knees_y + torso_len
 
+    # Vertical span from shoulders to ankles, normalised by torso — a lying person
+    # is "collapsed" vertically even when the bbox aspect ratio is ambiguous.
+    body_v_span = (mean_ankles_y - sh_mid[1]) / torso_len
+
     # Rules evaluated in strict order:
-    # 1. LYING: torso_angle > 65° and aspect_ratio > 1.20 and stationary >= 3s
-    if torso_angle > cfg_posture.torso_bending_max_deg and aspect_ratio > cfg_posture.lying_aspect_ratio and stationary_duration >= 3.0:
+    # 1. LYING — reclined/horizontal torso. Catches couch/bed/floor poses that the
+    #    old (angle>65 AND aspect>1.2 AND stationary) rule missed.
+    lying_now = (
+        torso_angle > 70.0                                   # torso ~horizontal
+        or (torso_angle > 50.0 and aspect_ratio > 1.05)      # leaning + wide bbox
+        or (torso_angle > 45.0 and body_v_span < 1.6         # short vertical body
+            and stationary_duration >= 2.0)
+    )
+    if lying_now:
         return "LYING", "pose"
 
     # 2. BENDING: 35° < torso_angle <= 65° and hips above knees in image space (hips_y < knees_y)
@@ -134,12 +145,12 @@ def classify_frame_posture(
 
 def _classify_bbox_fallback(aspect_ratio: float, speed_ema: float, cfg_movement: MovementConfig) -> Tuple[str, str]:
     """Fallback when pose keypoints are occluded or too distant."""
-    if aspect_ratio > 1.20:
+    if aspect_ratio > 1.10:            # clearly wider than tall = lying
         return "LYING", "bbox_fallback"
-    if 0.55 <= aspect_ratio <= 0.95 and speed_ema <= cfg_movement.stationary_speed:
-        return "SITTING", "bbox_fallback"
     if speed_ema > cfg_movement.walk_speed:
         return "WALKING", "bbox_fallback"
+    if aspect_ratio >= 0.85 and speed_ema <= cfg_movement.stationary_speed:
+        return "SITTING", "bbox_fallback"
     return "STANDING", "bbox_fallback"
 
 

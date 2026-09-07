@@ -67,11 +67,19 @@ class GestureConfig:
 
 
 @dataclass
+class WorkRuleConfig:
+    """Universal working / not-working verdict (posture + movement, no job roles)."""
+    work_body_speed_min: float = 0.04   # body-heights/s — "a little movement" = working
+    work_limb_min: float = 0.06         # torso-lengths/s
+    still_grace_seconds: float = 15.0   # a still sitter/stander stays 'working' this long
+
+
+@dataclass
 class StateMachineConfig:
     active_min_seconds: float = 0.7
-    low_movement_seconds: float = 10.0
-    idle_seconds: float = 30.0
-    prolonged_idle_seconds: float = 90.0
+    low_movement_seconds: float = 4.0
+    idle_seconds: float = 12.0
+    prolonged_idle_seconds: float = 40.0
     track_timeout_seconds: float = 2.0
 
 
@@ -101,6 +109,7 @@ class VideoAnalysisConfig:
     movement: MovementConfig = field(default_factory=MovementConfig)
     posture: PostureConfig = field(default_factory=PostureConfig)
     gesture: GestureConfig = field(default_factory=GestureConfig)
+    work: WorkRuleConfig = field(default_factory=WorkRuleConfig)
     state_machine: StateMachineConfig = field(default_factory=StateMachineConfig)
     events: EventsConfig = field(default_factory=EventsConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
@@ -143,6 +152,7 @@ def load_config(config_path: Optional[str] = None) -> VideoAnalysisConfig:
     movement_dict = raw.get("movement", {})
     posture_dict = raw.get("posture", {})
     gesture_dict = raw.get("gesture", {})
+    work_dict = raw.get("work", {})
     state_dict = raw.get("state_machine", {})
     events_dict = raw.get("events", {})
     output_dict = raw.get("output", {})
@@ -154,6 +164,7 @@ def load_config(config_path: Optional[str] = None) -> VideoAnalysisConfig:
         movement=MovementConfig(**{k: v for k, v in movement_dict.items() if hasattr(MovementConfig, k)}),
         posture=PostureConfig(**{k: v for k, v in posture_dict.items() if hasattr(PostureConfig, k)}),
         gesture=GestureConfig(**{k: v for k, v in gesture_dict.items() if hasattr(GestureConfig, k)}),
+        work=WorkRuleConfig(**{k: v for k, v in work_dict.items() if hasattr(WorkRuleConfig, k)}),
         state_machine=StateMachineConfig(**{k: v for k, v in state_dict.items() if hasattr(StateMachineConfig, k)}),
         events=EventsConfig(**{k: v for k, v in events_dict.items() if hasattr(EventsConfig, k)}),
         output=OutputConfig(**{k: v for k, v in output_dict.items() if hasattr(OutputConfig, k)}),

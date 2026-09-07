@@ -176,3 +176,23 @@ def get_smoking_enabled() -> bool:
 
 def set_smoking_enabled(v: bool) -> None:
     _runtime['smoking_enabled'] = bool(v)
+
+# ── Live pose engine (which model runs the live #live overlay) ────────────────
+#   'rtmpose'  = YOLOX-nano + RTMPose-m (ONNX)      — fastest, default
+#   'yolov8m'  = YOLOv8-m Pose (ultralytics)        — most accurate, heavier
+#   'yolov8n'  = YOLOv8-n Pose (ultralytics)        — light YOLO fallback
+POSE_ENGINES = {
+    'rtmpose': {'label': 'RTMPose-m (fast)',        'file': 'models/pose/rtmpose_m.onnx'},
+    'yolov8m': {'label': 'YOLOv8-m Pose (accurate)', 'file': 'models/yolov8m-pose.pt'},
+    'yolov8n': {'label': 'YOLOv8-n Pose (light)',    'file': 'models/yolov8n-pose.pt'},
+}
+POSE_ENGINE_DEFAULT = os.getenv('POSE_ENGINE', 'rtmpose').lower()
+
+def get_pose_engine() -> str:
+    e = _runtime.get('pose_engine', POSE_ENGINE_DEFAULT)
+    return e if e in POSE_ENGINES else 'rtmpose'
+
+def set_pose_engine(v: str) -> None:
+    v = (v or '').lower()
+    if v in POSE_ENGINES:
+        _runtime['pose_engine'] = v

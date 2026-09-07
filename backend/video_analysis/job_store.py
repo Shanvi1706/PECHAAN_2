@@ -82,29 +82,52 @@ class JobStore:
             return jobs
 
         for folder in self.storage_root.iterdir():
-            if folder.is_dir():
-                meta = self.get_meta(folder.name)
-                if meta:
-                    # Also try to attach headline numbers from summary.json if completed
-                    summary_path = folder / "data" / "summary.json"
-                    if summary_path.is_file():
-                        try:
-                            with open(summary_path, "r", encoding="utf-8") as f:
-                                summary = json.load(f)
-                                meta["summary"] = {
-                                    "duration_seconds": summary.get("duration_seconds"),
-                                    "unique_persons": summary.get("unique_persons"),
-                                    "activity_rate": summary.get("aggregate", {}).get("activity_rate"),
-                                }
-                        except Exception:
-                            pass
-                    jobs.append(meta)
+            if not folder.is_dir():
+                continue
+            meta = self.get_meta(folder.name) or {}
+            # Always fill the essentials so the row is identifiable + deletable
+            # even when meta.json is old / partial / missing.
+            meta.setdefault("analysis_id", folder.name)
+            meta["analysis_id"] = meta.get("analysis_id") or folder.name
+            if not meta.get("source_filename"):
+                meta["source_filename"] = f"(unnamed · {folder.name})"
+            meta.setdefault("status", "UNKNOWN")
+            if not meta.get("started_at"):
+                try:
+                    meta["started_at"] = datetime.datetime.fromtimestamp(
+                        folder.stat().st_mtime).isoformat()
+                except Exception:
+                    meta["started_at"] = ""
+            # Attach headline numbers from summary.json if completed
+            summary_path = folder / "data" / "summary.json"
+            if summary_path.is_file():
+                try:
+                    with open(summary_path, "r", encoding="utf-8") as f:
+                        summary = json.load(f)
+                        meta["summary"] = {
+                            "duration_seconds": summary.get("duration_seconds"),
+                            "unique_persons": summary.get("unique_persons"),
+                            "activity_rate": summary.get("aggregate", {}).get("activity_rate"),
+                        }
+                except Exception:
+                    pass
+            jobs.append(meta)
 
-        # Sort newest first (by started_at)
         jobs.sort(key=lambda j: j.get("started_at", ""), reverse=True)
         return jobs
 
+    def rename_job(self, analysis_id: str, display_name: str) -> bool:
+        """Set a human label for the analysis (does not touch the stored file)."""
+        if not self.get_analysis_dir(analysis_id).is_dir():
+            return False
+        self.update_meta(analysis_id, display_name=(display_name or "").strip()[:200])
+        return True
+
     def delete_job(self, analysis_id: str) -> bool:
+        # Guard against path traversal, then remove the folder if present.
+        analysis_id = (analysis_id or "").strip().strip("/").split("/")[-1]
+        if not analysis_id or analysis_id in (".", ".."):
+            return False
         analysis_dir = self.get_analysis_dir(analysis_id)
         if analysis_dir.is_dir():
             shutil.rmtree(analysis_dir, ignore_errors=True)

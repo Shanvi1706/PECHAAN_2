@@ -81,10 +81,56 @@ function fmtMinutes(sec) {
   return `${Math.floor(m / 60)}h ${m % 60}m`
 }
 
+function LegendDot({ c }) {
+  return <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: c, verticalAlign: 'middle', marginRight: 3 }} />
+}
+
+/* tiny inline movement sparkline */
+function Sparkline({ data = [], color = 'var(--accent)', w = 90, h = 22 }) {
+  if (data.length < 2) return <div style={{ width: w, height: h, background: 'var(--surface-3)', borderRadius: 4 }} />
+  const max = Math.max(100, ...data)
+  const step = w / (data.length - 1)
+  const pts = data.map((v, i) => `${(i * step).toFixed(1)},${(h - (v / max) * h).toFixed(1)}`).join(' ')
+  return (
+    <svg width={w} height={h} style={{ display: 'block' }}>
+      <polyline points={pts} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+/* one worker's day as a green/red/amber segmented bar (from /timeline rows) */
+function DayBar({ rows = [] }) {
+  const segs = useMemo(() => {
+    if (!rows.length) return []
+    const t0 = new Date(rows[0].started_at).getTime()
+    const last = rows[rows.length - 1]
+    const t1 = new Date(last.ended_at || Date.now()).getTime()
+    const span = Math.max(1, t1 - t0)
+    return rows.map(r => {
+      const a = new Date(r.started_at).getTime()
+      const b = new Date(r.ended_at || Date.now()).getTime()
+      const st = (r.state || r.activity || '').toLowerCase()
+      const col = st === 'working' ? 'var(--success)' : st === 'smoking' ? 'var(--warning)' : 'var(--danger)'
+      return { left: ((a - t0) / span) * 100, width: Math.max(0.4, ((b - a) / span) * 100), col, title: `${st} · ${new Date(a).toLocaleTimeString()}` }
+    })
+  }, [rows])
+  return (
+    <div style={{ flex: 1, height: 16, borderRadius: 5, background: 'var(--surface-3)', position: 'relative', overflow: 'hidden' }}>
+      {segs.map((s, i) => (
+        <div key={i} title={s.title} style={{ position: 'absolute', top: 0, bottom: 0, left: `${s.left}%`, width: `${s.width}%`, background: s.col }} />
+      ))}
+      {segs.length === 0 && <div style={{ fontSize: '0.6rem', color: 'var(--text-subtle)', textAlign: 'center', lineHeight: '16px' }}>no data</div>}
+    </div>
+  )
+}
+
 export default function ActivityDashboard({ role = 'public' }) {
   const [liveData, setLiveData] = useState([])
+  const [liveNow, setLiveNow] = useState([])       // /stream/status live_activity (all cameras)
+  const [moveHist, setMoveHist] = useState({})     // name -> [move_score,...] sparkline
   const [summaryData, setSummaryData] = useState([])
   const [todayData, setTodayData] = useState([])
+  const [dayTimelines, setDayTimelines] = useState({})  // person_id -> timeline rows for today
   const [roles, setRoles] = useState([])
   const [persons, setPersons] = useState([])
   const [loading, setLoading] = useState(true)
@@ -105,6 +151,34 @@ export default function ActivityDashboard({ role = 'public' }) {
       const r = await fetch(`${API}/api/activity/live`)
       if (r.ok) setLiveData(await r.json())
     } catch {}
+    try {
+      const s = await fetch(`${API}/stream/status`)
+      if (s.ok) {
+        const j = await s.json()
+        const la = Array.isArray(j.live_activity) ? j.live_activity : []
+        setLiveNow(la)
+        setMoveHist(prev => {
+          const next = { ...prev }
+          la.forEach(a => {
+            const arr = (next[a.name] || []).concat(Math.round((a.move_score || 0) * 100))
+            next[a.name] = arr.slice(-40)
+          })
+          return next
+        })
+      }
+    } catch {}
+  }
+
+  const fetchDayTimelines = async (people) => {
+    const picks = (people || []).slice(0, 12)
+    const out = {}
+    await Promise.all(picks.map(async p => {
+      try {
+        const r = await fetch(`${API}/api/activity/timeline/${p.person_id}?start=${today}&end=${today}`)
+        if (r.ok) out[p.person_id] = await r.json()
+      } catch {}
+    }))
+    setDayTimelines(out)
   }
 
   const fetchSummary = async () => {
@@ -120,7 +194,11 @@ export default function ActivityDashboard({ role = 'public' }) {
   const fetchToday = async () => {
     try {
       const r = await fetch(`${API}/api/activity/summary?start=${today}&end=${today}`)
-      if (r.ok) setTodayData(await r.json())
+      if (r.ok) {
+        const j = await r.json()
+        setTodayData(j)
+        fetchDayTimelines(j)
+      }
     } catch {}
   }
 
@@ -157,28 +235,33 @@ export default function ActivityDashboard({ role = 'public' }) {
   /* ── Aggregates ────────────────────────────────────────────────────────── */
   const dayStats = useMemo(() => {
     const working = todayData.reduce((a, s) => a + (s.working_seconds || 0), 0)
-    const idle    = todayData.reduce((a, s) => a + (s.idle_seconds || 0), 0)
+    const idle    = todayData.reduce((a, s) => a + (s.not_working_seconds ?? s.idle_seconds ?? 0), 0)
     const sittingIdle = todayData.reduce((a, s) => a + (s.sitting_idle_seconds || 0), 0)
     const standingIdle = todayData.reduce((a, s) => a + (s.standing_idle_seconds || 0), 0)
+    const lying = todayData.reduce((a, s) => a + (s.lying_seconds || 0), 0)
     const longIdleCount = todayData.reduce((a, s) => a + (s.long_idle_count || 0), 0)
     const smoking = todayData.reduce((a, s) => a + (s.smoking_seconds || 0), 0)
-    const nowWorking = liveData.filter(p => p.state === 'working' || p.activity === 'working').length
-    const nowIdle    = liveData.filter(p => p.state === 'idle').length
-    const nowSmoking = liveData.filter(p => p.state === 'smoking').length
+    // live "now" counts come from the camera pose overlay (all cameras)
+    const src = liveNow.length ? liveNow : liveData.map(p => ({ verdict: p.state === 'working' ? 'working' : 'not_working', state: p.state, posture: (p.posture || '').toUpperCase() }))
+    const nowWorking = src.filter(a => a.verdict === 'working' && a.posture !== 'LYING' && a.state !== 'smoking').length
+    const nowNot     = src.filter(a => a.verdict === 'not_working' || a.posture === 'LYING').length
+    const nowSmoking = src.filter(a => a.state === 'smoking').length
     return {
       workers: todayData.length,
       activeNow: nowWorking,
-      idleNow: nowIdle,
+      notWorkingNow: nowNot,
       smokingNow: nowSmoking,
       workingTime: fmtMinutes(working),
       idleTime: fmtMinutes(idle),
+      notWorkingTime: fmtMinutes(idle),
       smokingTime: fmtMinutes(smoking),
       sittingIdleTime: fmtMinutes(sittingIdle),
       standingIdleTime: fmtMinutes(standingIdle),
+      lyingTime: fmtMinutes(lying),
       longIdleCount,
       pct: (working + idle) > 0 ? Math.round(working / (working + idle) * 100) : null,
     }
-  }, [todayData, liveData])
+  }, [todayData, liveData, liveNow])
 
   /* ── Categorized idle lists ────────────────────────────────────────────── */
   const sittingIdleWorkers = useMemo(() => {
@@ -245,56 +328,105 @@ export default function ActivityDashboard({ role = 'public' }) {
   }
 
   return (
-    <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px', overflowY: 'auto', height: '100%' }}>
-      {/* Header */}
-      <CardRaised className="glass-topline" style={{ padding: '18px 20px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap' }}>
-          <div>
-            <Text3D as="h2" style={{ margin: 0, fontSize: '1.15rem' }}>Activity Dashboard</Text3D>
-            <div style={{ fontSize: '0.74rem', color: 'var(--text-subtle)', marginTop: '4px', fontWeight: 500 }}>
-              Working, posture (sitting/standing) &amp; idle intelligence from pose analysis — AI-assisted estimates for human review.
-            </div>
+    <div style={{ padding: '28px 24px 48px', display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: 1500, margin: '0 auto', width: '100%', minHeight: '100%' }}>
+      {/* Header — title on its own row, controls wrap below */}
+      <CardRaised style={{ padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: '12px', flexShrink: 0, overflow: 'visible' }}>
+        <div>
+          <Text3D as="h2" style={{ margin: 0, fontSize: '1.25rem', lineHeight: 1.35, display: 'block' }}>Activity Dashboard</Text3D>
+          <div style={{ fontSize: '0.76rem', color: 'var(--text-subtle)', marginTop: '6px', fontWeight: 500 }}>
+            Is each worker <strong>working</strong> or <strong>not working</strong> — from body posture + movement. Lying down is never working; a still sitter / stander becomes “not working” after ~15 s. AI-assisted estimates for human review.
           </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              type="date"
-              value={dateRange.start}
-              onChange={e => setDateRange(d => ({...d, start: e.target.value}))}
-              style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }}
-            />
-            <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>to</span>
-            <input
-              type="date"
-              value={dateRange.end}
-              onChange={e => setDateRange(d => ({...d, end: e.target.value}))}
-              style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }}
-            />
-            <select
-              value={selectedRole}
-              onChange={e => setSelectedRole(e.target.value)}
-              style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }}
-            >
-              <option value="">All Roles</option>
-              <option value="carpenter">Carpenter</option>
-              <option value="welder">Welder</option>
-              <option value="security">Security</option>
-              <option value="laborer">Laborer</option>
-            </select>
-            <Button3D onClick={() => exportData('csv')}><BtnTxt>CSV</BtnTxt></Button3D>
-            <Button3D onClick={() => exportData('xlsx')}><BtnTxt>Excel</BtnTxt></Button3D>
-          </div>
+        </div>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <input type="date" value={dateRange.start}
+            onChange={e => setDateRange(d => ({ ...d, start: e.target.value }))}
+            style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }} />
+          <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>to</span>
+          <input type="date" value={dateRange.end}
+            onChange={e => setDateRange(d => ({ ...d, end: e.target.value }))}
+            style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }} />
+          <select value={selectedRole} onChange={e => setSelectedRole(e.target.value)}
+            style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }}>
+            <option value="">All Roles</option>
+            <option value="carpenter">Carpenter</option>
+            <option value="welder">Welder</option>
+            <option value="security">Security</option>
+            <option value="laborer">Laborer</option>
+          </select>
+          <div style={{ flex: 1 }} />
+          <Button3D onClick={() => exportData('csv')}><BtnTxt>CSV</BtnTxt></Button3D>
+          <Button3D onClick={() => exportData('xlsx')}><BtnTxt>Excel</BtnTxt></Button3D>
         </div>
       </CardRaised>
 
-      {/* Today at a glance KPI Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: '12px' }}>
+      {/* Today at a glance — Working vs Not-Working */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(168px, 1fr))', gap: '12px' }}>
         <DayStat label="Workers today" value={dayStats.workers} sub="with logged activity" accent="var(--accent)" icon={Users} />
-        <DayStat label="Working now" value={dayStats.activeNow} sub="classified as working" accent="var(--success)" icon={Activity} />
-        <DayStat label="Working time today" value={dayStats.workingTime} sub="sum across workers" icon={Clock} />
-        <DayStat label="Idle time today" value={dayStats.idleTime} sub={`Sitting: ${dayStats.sittingIdleTime} · Stand: ${dayStats.standingIdleTime}`} accent="var(--warning)" icon={Armchair} />
-        <DayStat label="Smoking breaks (est.)" value={dayStats.smokingNow} sub={`${dayStats.smokingTime} today · hand-to-mouth estimate`} accent="var(--warning)" icon={Cigarette} />
-        <DayStat label="Activity ratio" value={dayStats.pct == null ? '—' : `${dayStats.pct}%`} sub="working ÷ total logged" accent={dayStats.pct != null && dayStats.pct >= 70 ? 'var(--success)' : 'var(--secondary)'} />
+        <DayStat label="Working now" value={dayStats.activeNow} sub={`${dayStats.notWorkingNow} not working`} accent="var(--success)" icon={Activity} />
+        <DayStat label="Working time today" value={dayStats.workingTime} sub="sum across workers" accent="var(--success)" icon={Clock} />
+        <DayStat label="Not-working today" value={dayStats.notWorkingTime} sub={`Sit ${dayStats.sittingIdleTime} · Stand ${dayStats.standingIdleTime} · Lying ${dayStats.lyingTime}`} accent="var(--danger)" icon={Armchair} />
+        <DayStat label="Smoking breaks (est.)" value={dayStats.smokingNow} sub={`${dayStats.smokingTime} today`} accent="var(--warning)" icon={Cigarette} />
+        <DayStat label="Working ratio" value={dayStats.pct == null ? '—' : `${dayStats.pct}%`} sub="working ÷ (working + not working)" accent={dayStats.pct != null && dayStats.pct >= 70 ? 'var(--success)' : 'var(--danger)'} />
       </div>
+
+      {/* Live — who is working right now (posture + movement + time still) */}
+      {liveNow.length > 0 && (
+        <CardRaised style={{ padding: '16px 20px' }}>
+          <Text3D as="h3" style={{ margin: '0 0 4px', fontSize: '0.95rem' }}>Right Now — Working vs Not Working</Text3D>
+          <div style={{ fontSize: '0.7rem', color: 'var(--text-subtle)', marginBottom: '12px' }}>
+            Live from the camera pose overlay. Movement score is 0–100%; a person still for &gt; ~15 s flips to “not working”.
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '10px' }}>
+            {liveNow.map((a, i) => {
+              const nw = a.verdict === 'not_working' || a.posture === 'LYING'
+              const col = a.state === 'smoking' ? 'var(--warning)' : nw ? 'var(--danger)' : 'var(--success)'
+              const hist = moveHist[a.name] || []
+              return (
+                <div key={i} className="glass-inset" style={{ padding: '12px 14px', borderLeft: `3px solid ${col}` }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' }}>
+                    <span style={{ fontWeight: 800, fontSize: '0.88rem', color: a.identified ? 'var(--text)' : 'var(--text-subtle)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{a.name}</span>
+                    <span style={{ fontSize: '0.62rem', fontWeight: 800, textTransform: 'uppercase', color: col }}>
+                      {a.state === 'smoking' ? 'Smoking (est.)' : nw ? 'Not working' : 'Working'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.68rem', color: 'var(--text-subtle)', marginTop: '3px', textTransform: 'capitalize' }}>
+                    {a.posture ? a.posture.toLowerCase() : 'unknown'}
+                    {a.still_seconds ? ` · still ${a.still_seconds}s` : ''}
+                    {a.work_reason ? ` · ${a.work_reason}` : ''}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px' }}>
+                    <Sparkline data={hist} color={col} />
+                    <span style={{ fontSize: '0.72rem', fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", color: col }}>
+                      {Math.round((a.move_score || 0) * 100)}%
+                    </span>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </CardRaised>
+      )}
+
+      {/* Per-person daily timeline bars */}
+      {todayData.length > 0 && (
+        <CardRaised style={{ padding: '18px 20px' }}>
+          <Text3D as="h3" style={{ margin: '0 0 4px', fontSize: '0.95rem' }}>Today’s Timeline per Worker</Text3D>
+          <div style={{ fontSize: '0.7rem', color: 'var(--text-subtle)', marginBottom: '12px' }}>
+            <LegendDot c="var(--success)" /> Working &nbsp; <LegendDot c="var(--danger)" /> Not working &nbsp; <LegendDot c="var(--warning)" /> Smoking (est.)
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {todayData.map(p => (
+              <div key={p.person_id} style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <span style={{ width: 120, fontSize: '0.76rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.person_name}</span>
+                <DayBar rows={dayTimelines[p.person_id] || []} />
+                <span style={{ width: 46, textAlign: 'right', fontSize: '0.72rem', fontWeight: 800, color: p.working_pct >= 70 ? 'var(--success)' : p.working_pct >= 40 ? 'var(--warning)' : 'var(--danger)' }}>
+                  {Math.round(p.working_pct)}%
+                </span>
+              </div>
+            ))}
+          </div>
+        </CardRaised>
+      )}
 
       {/* Posture & Idle Breakdown (Sitting Idle, Standing Idle, Long Idle > 5m) */}
       <CardRaised style={{ padding: '18px 20px' }}>

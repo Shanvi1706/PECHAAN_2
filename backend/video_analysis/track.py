@@ -48,6 +48,13 @@ class PersonTrack:
     total_lying_s: float = 0.0
     total_unknown_s: float = 0.0
 
+    # Universal working / not-working verdict (posture + movement, no job roles)
+    working: bool = True
+    work_reason: str = ""
+    move_score: float = 0.0
+    total_working_s: float = 0.0
+    total_not_working_s: float = 0.0
+
     # Smoking / cigarette-pose ESTIMATE (overlays posture/state — not exclusive)
     is_smoking: bool = False
     total_smoking_s: float = 0.0
@@ -122,6 +129,7 @@ class TrackManager:
                 self.state_machines[track_id] = ActivityStateMachine(
                     cfg_state=self.config.state_machine,
                     cfg_movement=self.config.movement,
+                    cfg_work=self.config.work,
                 )
                 self.smoking_detectors[track_id] = SmokingDetector(self.config.gesture)
             else:
@@ -220,6 +228,16 @@ class TrackManager:
             track.quiet_seconds = quiet_sec
             track.combined_label = label
             track.state_counts[state] += 1
+
+            # Universal working / not-working verdict
+            sm = self.state_machines[track_id]
+            track.working = sm.working
+            track.work_reason = sm.work_reason
+            track.move_score = sm.move_score
+            if track.working:
+                track.total_working_s += dt
+            else:
+                track.total_not_working_s += dt
 
             # Smoking / cigarette-pose ESTIMATE (hand-to-mouth gesture)
             hand_at_mouth = compute_hand_to_mouth(

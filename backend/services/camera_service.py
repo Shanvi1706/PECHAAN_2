@@ -1176,6 +1176,7 @@ class CameraSource:
         self._skeleton_edges = None
         self._prev_activity_states: dict[int, str] = {}  # person_id -> prev state
         self._pose_initialized = False
+        self._pose_engine = None   # which model this camera's worker is running
         if get_pose_enabled():
             self._init_pose()
 
@@ -1188,18 +1189,21 @@ class CameraSource:
         try:
             from .pose_estimator import create_pose_estimator
             from .activity_classifier import create_activity_manager, SKELETON_EDGES
+            from ..config import get_pose_engine
+            engine = get_pose_engine()
             interval = POSE_INTERVAL_NETWORK if isinstance(self.url, str) else POSE_INTERVAL
-            self._pose_estimator = create_pose_estimator(camera_id=self.source_id, interval=interval)
+            self._pose_estimator = create_pose_estimator(camera_id=self.source_id, interval=interval, engine=engine)
             if self._pose_estimator is None:
                 logger.warning(f'Camera {self.source_id}: pose models unavailable — pose stays off')
                 self._activity_manager = None
                 self._skeleton_edges = None
                 self._pose_initialized = False
                 return
+            self._pose_engine = getattr(self._pose_estimator, 'engine', engine)
             self._activity_manager = create_activity_manager()
             self._skeleton_edges = SKELETON_EDGES
             self._pose_initialized = True
-            logger.info(f'Camera {self.source_id}: per-camera pose estimation initialized')
+            logger.info(f'Camera {self.source_id}: pose worker started (engine={self._pose_engine})')
         except Exception as e:
             logger.warning(f'Camera {self.source_id}: Pose init failed: {e}')
             self._pose_estimator = None
@@ -1208,6 +1212,8 @@ class CameraSource:
 
     def _cleanup_pose(self):
         """Stop THIS camera's pose worker only — never the shared model bundle."""
+        if not self._pose_initialized and self._pose_estimator is None:
+            return  # nothing to do — avoid log spam on repeated calls
         if self._pose_estimator is not None:
             try:
                 self._pose_estimator.stop()
@@ -1505,6 +1511,15 @@ class CameraSource:
                     # PECHAAN 2.0: Pose estimation + activity recognition (per camera)
                     activity_results = []
                     pose_enabled = get_pose_enabled(self.source_id)
+                    # Rebuild this camera's worker if the user switched the live pose model.
+                    if pose_enabled and self._pose_initialized:
+                        try:
+                            from ..config import get_pose_engine as _gpe
+                            if _gpe() != self._pose_engine:
+                                logger.info(f'Camera {self.source_id}: pose engine {self._pose_engine} -> {_gpe()}')
+                                self._cleanup_pose()
+                        except Exception:
+                            pass
                     if pose_enabled and not self._pose_initialized:
                         self._init_pose()
                     if pose_enabled and self._pose_estimator and self._activity_manager:
@@ -1530,55 +1545,82 @@ class CameraSource:
                                 for act in activity_results:
                                     state = act['state']
                                     role = act['role']
-                                    posture = act.get('posture', 'unclear')
+                                    posture = (act.get('posture') or 'UNKNOWN').upper()
                                     long_idle = act.get('long_idle', False)
+                                    working = act.get('working', state == 'working')
+                                    smoking = (state == 'smoking')
+                                    move_pct = int(round(float(act.get('move_score', 0)) * 100))
+                                    still_s = int(act.get('still_seconds', 0))
                                     pid = act.get('person_id')
-                                    pname = face_names.get(pid) or (f'Person {pid}' if pid else 'Unidentified')
+                                    tid = act.get('track_id')
+                                    pname = face_names.get(pid) or (f'Person {pid}' if pid else f'#{tid} Unknown')
 
-                                    # --- draw skeleton + badge (never let a draw error
-                                    #     abort logging for the rest of the people) ---
+                                    # verdict-coloured overlay (matches #analyze)
                                     try:
-                                        self._draw_skeleton(annotated, act['keypoints'], act['scores'],
-                                                            act['valid'], self._skeleton_edges)
-                                        x1, y1 = int(act['bbox'][0]), int(act['bbox'][1])
-                                        if state == 'working':
-                                            badge_color, badge_text = (0, 220, 0), f'WORKING ({role})'
-                                        elif state == 'smoking':
-                                            badge_color, badge_text = (0, 200, 255), f'SMOKING? ({role})'
-                                        elif state == 'idle':
-                                            badge_color = (0, 0, 220) if long_idle else (0, 165, 255)
-                                            pstr = f'IDLE ({posture.upper()})' if posture != 'unclear' else 'IDLE'
-                                            badge_text = f'{pstr}{" [>5m]" if long_idle else ""}'
+                                        if smoking:
+                                            col = (0, 200, 255)
+                                        elif posture == 'LYING' or not working:
+                                            col = (60, 60, 235)      # red — not working
                                         else:
-                                            badge_color, badge_text = (128, 128, 128), 'ANALYZING'
-                                        label_txt = f'{pname}: {badge_text}' if pid else badge_text
-                                        (bw, bh), _ = cv2.getTextSize(label_txt, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
-                                        cv2.rectangle(annotated, (x1, y1 - bh - 10), (x1 + bw + 10, y1), badge_color, -1)
-                                        cv2.putText(annotated, label_txt, (x1 + 5, y1 - 5),
-                                                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
+                                            col = (80, 200, 60)      # green — working
+                                        self._draw_skeleton(annotated, act['keypoints'], act['scores'],
+                                                            act['valid'], self._skeleton_edges, color=col)
+                                        bx1, by1, bx2, by2 = [int(c) for c in act['bbox']]
+                                        cv2.rectangle(annotated, (bx1, by1), (bx2, by2), col, 2)
+                                        if smoking:
+                                            l2 = 'SMOKING? (est.)'
+                                        elif posture == 'LYING':
+                                            l2 = 'LYING - NOT WORKING'
+                                        elif working:
+                                            l2 = 'WALKING' if posture == 'WALKING' else 'WORKING'
+                                        else:
+                                            l2 = f'NOT WORKING {still_s}s' if still_s else 'NOT WORKING'
+                                        lines = [f'#{tid} {pname} - {posture}', l2, f'move {move_pct:02d}%']
+                                        self._draw_activity_badge(annotated, bx1, by1, bx2, lines, col)
                                     except Exception as de:
                                         logger.warning(f'[cam-{self.source_id}] activity draw error: {de!r}')
 
                                     live_act.append({
-                                        'name': pname, 'state': state, 'raw': act.get('raw', state),
-                                        'posture': posture, 'confidence': round(float(act.get('confidence', 0)), 2),
+                                        'track_id': tid, 'name': pname, 'state': state,
+                                        'raw': act.get('raw', state),
+                                        'verdict': 'working' if working else 'not_working',
+                                        'work_reason': act.get('work_reason', ''),
+                                        'posture': posture, 'move_score': round(float(act.get('move_score', 0)), 2),
+                                        'still_seconds': still_s,
+                                        'confidence': round(float(act.get('confidence', 0)), 2),
                                         'long_idle': bool(long_idle), 'role': role,
                                         'identified': bool(pid),
                                     })
 
-                                    # Persist transitions for known people
+                                    # Persist transitions for known people (posture stored lower-case)
                                     if pid:
                                         prev_rec = self._prev_activity_states.get(pid, {})
                                         self._log_activity_transition(
                                             pid, pname, role, act['raw'], state, act['confidence'],
-                                            self.label, posture=posture, long_idle=long_idle,
+                                            self.label, posture=posture.lower(), long_idle=long_idle,
                                             prev_state=prev_rec.get('state'),
                                             prev_posture=prev_rec.get('posture'),
                                             prev_long_idle=prev_rec.get('long_idle', False),
                                         )
                                         self._prev_activity_states[pid] = {
-                                            'state': state, 'posture': posture, 'long_idle': long_idle
+                                            'state': state, 'posture': posture.lower(), 'long_idle': long_idle
                                         }
+
+                                # bottom-left HUD summary (matches #analyze)
+                                try:
+                                    w_n = sum(1 for a in live_act if a['verdict'] == 'working')
+                                    nw_n = len(live_act) - w_n
+                                    ly_n = sum(1 for a in live_act if a['posture'] == 'LYING')
+                                    hud = f'working {w_n} | not working {nw_n} | lying {ly_n}'
+                                    fh, fw = annotated.shape[:2]
+                                    (tw, th), _ = cv2.getTextSize(hud, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+                                    ov = annotated.copy()
+                                    cv2.rectangle(ov, (12, fh - th - 20), (24 + tw, fh - 8), (18, 20, 26), -1)
+                                    cv2.addWeighted(ov, 0.55, annotated, 0.45, 0, annotated)
+                                    cv2.putText(annotated, hud, (18, fh - 16),
+                                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (235, 235, 245), 1, cv2.LINE_AA)
+                                except Exception:
+                                    pass
 
                                 self.live_activity = live_act
                             else:
@@ -1817,25 +1859,43 @@ class CameraSource:
         cv2.circle(frame, (x2 - 8, y1 + 8), 5, dot, -1)
 
     @staticmethod
-    def _draw_skeleton(frame, keypoints, scores, valid, edges, conf_thresh=0.3):
-        """Draw COCO-17 skeleton on frame."""
-        # Colors for skeleton (BGR)
-        kpt_color = (0, 255, 0)      # green keypoints
-        edge_color = (255, 128, 0)   # orange edges
-        
-        # Draw edges (bones)
+    def _draw_skeleton(frame, keypoints, scores, valid, edges, conf_thresh=0.3, color=None):
+        """Draw COCO-17 skeleton on frame. `color` (BGR) tints the bones to match
+        the working/not-working verdict; joints stay white-cored for contrast."""
+        edge_color = color if color is not None else (255, 128, 0)
         for i, j in edges:
             if valid[i] and valid[j] and scores[i] > conf_thresh and scores[j] > conf_thresh:
                 pt1 = (int(keypoints[i][0]), int(keypoints[i][1]))
                 pt2 = (int(keypoints[j][0]), int(keypoints[j][1]))
-                cv2.line(frame, pt1, pt2, edge_color, 2)
-        
-        # Draw keypoints (joints)
+                cv2.line(frame, pt1, pt2, edge_color, 2, cv2.LINE_AA)
         for i in range(len(keypoints)):
             if valid[i] and scores[i] > conf_thresh:
                 pt = (int(keypoints[i][0]), int(keypoints[i][1]))
-                cv2.circle(frame, pt, 4, kpt_color, -1)
-                cv2.circle(frame, pt, 5, (0, 0, 0), 1)  # black outline
+                cv2.circle(frame, pt, 3, (255, 255, 255), -1, cv2.LINE_AA)
+                cv2.circle(frame, pt, 2, edge_color, -1, cv2.LINE_AA)
+
+    @staticmethod
+    def _draw_activity_badge(frame, x1, y1, x2, lines, color):
+        """Multi-line translucent activity badge above a person box (#analyze style)."""
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        fs = 0.44
+        line_h = 16
+        pad = 5
+        bw = max(130, max(cv2.getTextSize(t, font, fs, 1)[0][0] for t in lines) + pad * 2)
+        bh = len(lines) * line_h + pad * 2
+        fh, fw = frame.shape[:2]
+        by1 = y1 - bh - 2 if y1 - bh > 4 else y1 + 4
+        bx1 = min(max(0, x1), fw - bw - 2)
+        by2 = by1 + bh
+        ov = frame.copy()
+        cv2.rectangle(ov, (bx1, by1), (bx1 + bw, by2), (20, 24, 30), -1)
+        cv2.addWeighted(ov, 0.72, frame, 0.28, 0, frame)
+        cv2.rectangle(frame, (bx1, by1), (bx1 + bw, by2), color, 1)
+        ty = by1 + pad + 11
+        for k, t in enumerate(lines):
+            c = color if k == 1 else (240, 240, 245)
+            cv2.putText(frame, t, (bx1 + pad, ty), font, fs, c, 1, cv2.LINE_AA)
+            ty += line_h
 
     def _log_activity_transition(self, person_id, person_name, role, activity, state, 
                                   confidence, camera_source, posture="unclear", long_idle=False,

@@ -256,9 +256,13 @@ class VideoAnalysisPipeline:
         agg_low = sum(t.total_low_movement_s for t in all_tracks)
         agg_idle = sum(t.total_idle_s for t in all_tracks)
         agg_prolonged = sum(t.total_prolonged_idle_s for t in all_tracks)
-        total_person_time = agg_active + agg_low + agg_idle + agg_prolonged
 
-        activity_rate = (agg_active / total_person_time) if total_person_time > 0 else 0.0
+        # The verdict that matters: working vs not working (posture + movement).
+        agg_working = sum(getattr(t, "total_working_s", 0.0) for t in all_tracks)
+        agg_not_working = sum(getattr(t, "total_not_working_s", 0.0) for t in all_tracks)
+        total_person_time = agg_working + agg_not_working
+
+        activity_rate = (agg_working / total_person_time) if total_person_time > 0 else 0.0
 
         # Posture totals
         posture_seconds = {
@@ -282,8 +286,10 @@ class VideoAnalysisPipeline:
         for t in all_tracks:
             visible_s = max(0.1, t.last_ts - t.first_ts)
             dom_posture = t.posture_counts.most_common(1)[0][0] if t.posture_counts else "UNKNOWN"
-            p_total = t.total_active_s + t.total_low_movement_s + t.total_idle_s + t.total_prolonged_idle_s
-            p_rate = (t.total_active_s / p_total) if p_total > 0 else 0.0
+            p_work = getattr(t, "total_working_s", 0.0)
+            p_notwork = getattr(t, "total_not_working_s", 0.0)
+            p_total = p_work + p_notwork
+            p_rate = (p_work / p_total) if p_total > 0 else 0.0
 
             # Count idle episodes for this track
             t_events = [e for e in events_list if e.get("track_id") == t.track_id and e.get("type") in ("IDLE", "PROLONGED_IDLE")]
@@ -299,6 +305,9 @@ class VideoAnalysisPipeline:
                 "visible_seconds": round(visible_s, 2),
                 "dominant_posture": dom_posture,
                 "final_state": t.state,
+                "final_verdict": "working" if getattr(t, "working", True) else "not_working",
+                "working_seconds": round(p_work, 2),
+                "not_working_seconds": round(p_notwork, 2),
                 "active_seconds": round(t.total_active_s, 2),
                 "idle_seconds": round(t.total_idle_s + t.total_prolonged_idle_s, 2),
                 "activity_rate": round(p_rate, 2),
@@ -308,6 +317,7 @@ class VideoAnalysisPipeline:
                 "smoking_episodes": getattr(t, "smoking_episodes_count", 0),
                 "avg_speed": round(avg_spd, 4),
                 "avg_limb_activity": round(avg_lmb, 4),
+                "avg_move_score": round(getattr(t, "move_score", 0.0), 3),
             }
             persons_summary.append(p_entry)
 
@@ -337,6 +347,8 @@ class VideoAnalysisPipeline:
             "max_simultaneous_persons": max_simultaneous,
             "avg_simultaneous_persons": round(avg_simultaneous, 2),
             "aggregate": {
+                "working_seconds": round(agg_working, 1),
+                "not_working_seconds": round(agg_not_working, 1),
                 "active_seconds": round(agg_active, 1),
                 "low_movement_seconds": round(agg_low, 1),
                 "idle_seconds": round(agg_idle, 1),

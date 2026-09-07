@@ -18,6 +18,14 @@ from ..config import (
     SMOKING_MIN_HOLD_FRAC, SMOKING_RELEASE_SECONDS,
     get_smoking_enabled, logger,
 )
+from . import work_rule
+
+# Universal work rule (live pipeline, score-based) — a little movement = working,
+# sustained stillness (grace) = not working, lying = never working.
+import os as _os
+MOVE_MIN_SCORE      = float(_os.getenv('LIVE_WORK_MOVE_MIN', '0.14'))    # >= this 0..1 score = working now
+MOVE_RESET_SCORE    = float(_os.getenv('LIVE_WORK_MOVE_RESET', '0.10'))  # >= this resets the still-timer
+STILL_GRACE_SECONDS = float(_os.getenv('LIVE_WORK_STILL_GRACE', '15'))   # seconds still before 'not working'
 
 
 # COCO-17 keypoint indices
@@ -68,8 +76,14 @@ class Track:
     # Longer, cheap ring of (hand_at_mouth, motion_ok) booleans for the smoking
     # gesture — a held/repeated pose reads over seconds, not the 1.5 s motion buffer.
     smoke_buf: deque = field(default_factory=lambda: deque(maxlen=90))
-    fsm: 'ActivityFSM' = field(default_factory=lambda: ActivityFSM())
+    # classify() already applies the still-grace, so the FSM only needs a short
+    # anti-flicker grace on top (not the old 180 s idle grace).
+    fsm: 'ActivityFSM' = field(default_factory=lambda: ActivityFSM(min_dwell=1.5, idle_grace=2.0))
     last_update: float = 0.0
+    posture5: str = "UNKNOWN"          # LYING/BENDING/WALKING/SITTING/STANDING/UNKNOWN
+    move_score: float = 0.0            # 0..1 how much they're moving right now
+    _still_since: float = 0.0          # ts of the last real movement
+    work_reason: str = ""
 
     def add(self, kp: np.ndarray, sc: np.ndarray, valid: np.ndarray):
         """Add frame keypoints to buffer."""
@@ -172,35 +186,71 @@ class Track:
             wrist_head=wrist_head, smoke_elbow=smoke_elbow, hand_at_mouth=hand_at_mouth,
         )
     
+    def classify_posture_full(self, bbox=None) -> str:
+        """5-class posture (matches the offline #analyze engine):
+        LYING | BENDING | WALKING | SITTING | STANDING | UNKNOWN."""
+        kv = [(k, s, v) for k, s, v in self.buf if v.any()]
+        f = self.features()
+        if not kv or f is None:
+            return "UNKNOWN"
+        k, s, v = kv[-1]
+        T = torso_len(k)
+        sh = (k[L_SH] + k[R_SH]) / 2.0
+        hip = (k[L_HIP] + k[R_HIP]) / 2.0
+        tv = hip - sh
+        tl = max(float(np.linalg.norm(tv)), 1e-3)
+        # 0° = upright, 90° = horizontal (image y grows downward)
+        torso_angle = float(np.degrees(np.arccos(np.clip(tv[1] / tl, -1.0, 1.0))))
+
+        knee = f["knee"]
+        motion = f["motion"]
+        centroid = f["centroid"]
+
+        an_ys = [k[i][1] for i in (L_AN, R_AN) if v[i]]
+        body_v_span = ((float(np.mean(an_ys)) - sh[1]) / T) if an_ys else 2.0
+
+        ar = None
+        if bbox is not None:
+            x1, y1, x2, y2 = bbox
+            ar = (x2 - x1) / max(1.0, (y2 - y1))
+
+        # LYING — torso reclined / horizontal
+        if (torso_angle > 58.0
+                or (torso_angle > 45.0 and ar is not None and ar > 1.05)
+                or (torso_angle > 40.0 and body_v_span < 1.5 and motion < 0.05)):
+            return "LYING"
+        # WALKING — upright, legs fairly straight, translating across the frame
+        if torso_angle < 35.0 and knee >= 120.0 and centroid > 0.35:
+            return "WALKING"
+        # BENDING — torso pitched forward but not lying
+        if 32.0 < torso_angle <= 58.0:
+            return "BENDING"
+        # legs visible → SITTING vs STANDING from knee / hip flex
+        if f["leg_valid_ratio"] >= 0.35 and f["leg_conf"] >= 0.20:
+            if knee < 115.0 or (f["hip_flex"] < 125.0 and knee < 135.0) or body_v_span < 1.4:
+                return "SITTING"
+            if knee >= 130.0 and torso_angle < 32.0:
+                return "STANDING"
+        # legs occluded → torso-only guess
+        if torso_angle < 30.0:
+            return "STANDING"
+        return "UNKNOWN"
+
+    # Legacy 3-class alias (kept for callers/tests that expect standing/sitting/unclear)
     def classify_posture(self) -> str:
-        """Classify posture: standing | sitting | unclear."""
+        p = self.classify_posture_full()
+        return {"SITTING": "sitting", "STANDING": "standing"}.get(p, "unclear")
+
+    def compute_move_score(self) -> float:
+        """0..1 — how much this person is moving right now (body + wrists + travel)."""
         f = self.features()
         if f is None:
-            return "unclear"
-        
-        # If lower body keypoints are largely occluded or low confidence, return unclear
-        if f["leg_valid_ratio"] < 0.40 or f["leg_conf"] < 0.25:
-            return "unclear"
-        
-        knee = f["knee"]
-        hip_flex = f["hip_flex"]
-        lean = f["lean"]
-        
-        # Sitting: knee bent (~<110-115°) and hip flexed
-        if knee < 115.0 or (hip_flex < 125.0 and knee < 130.0):
-            return "sitting"
-        
-        # Standing: straight knee (>=135°), upright torso (lean < 35°), open hip
-        if knee >= 135.0 and lean < 35.0 and hip_flex >= 130.0:
-            return "standing"
-        
-        # Intermediate / edge cases
-        if knee >= 128.0 and lean < 30.0:
-            return "standing"
-        elif knee < 120.0:
-            return "sitting"
-
-        return "unclear"
+            return 0.0
+        m = min(1.0, f["motion"] / 0.12)
+        w = min(1.0, f["wrist_osc"] / 0.15)
+        c = min(1.0, f["centroid"] / 0.5)
+        h = min(1.0, f["hip_disp"] / 0.20)
+        return round(max(m, w, c, h), 3)
 
     def is_smoking_gesture(self) -> bool:
         """Sustained hand-to-mouth pose with low body motion. Heuristic estimate —
@@ -215,76 +265,35 @@ class Track:
         return bool(f["hand_at_mouth"])
 
     def classify(self, posture: Optional[str] = None) -> str:
-        """Rule-based activity classification per role with minor-movement filtering."""
+        """Universal working / idle / smoking verdict — posture + movement, no job
+        roles. LYING is never working; a little movement while sitting/standing IS
+        working; only sustained stillness (grace) is 'idle' (not working)."""
         f = self.features()
         if f is None:
             return "unknown"
 
         if posture is None:
-            posture = self.classify_posture()
+            posture = self.classify_posture_full()
 
-        # Smoking / cigarette-pose estimate takes precedence — a raised hand held
-        # at the mouth with low body motion is not productive work in any role.
+        # Smoking / cigarette-pose estimate takes precedence.
         if get_smoking_enabled() and self.is_smoking_gesture():
             return "smoking"
 
-        role = self.role
-        motion = f["motion"]
-        thresh = MINOR_MOVEMENT_THRESHOLD  # default 0.035
-        
-        # ── Role-specific activity rules ──────────────────────────────────────
-        if role == "carpenter":
-            # Hammering / sawing produces distinct wrist oscillation and motion
-            if f["wrist_osc"] > 0.08 and motion > 0.04:
-                return "working"
-            # Planing / fitting involves torso lean with sustained motion
-            if f["lean"] > 25 and motion > 0.035:
-                return "working"
-            # Minor fidgeting / standing/sitting idle
-            if motion < thresh:
-                return "idle"
-            return "working" if motion > 0.055 else "idle"
-        
-        if role == "welder":
-            # Steady welding crouch: bent knee or lean with subtle torch movement
-            if (f["knee"] < 140 or f["lean"] > 15) and 0.015 <= motion <= 0.065:
-                return "working"
-            # Minor fidgeting / not in welding pose
-            if motion < thresh:
-                return "idle"
-            return "idle"
-        
-        if role == "security":
-            # Active patrolling / walking across frame
-            if f["centroid"] > 0.45:
-                return "working"
-            # Alert standing guard (upright, standing posture, very low motion)
-            if posture == "standing" and f["lean"] < 15 and motion < 0.025:
-                return "working"
-            # Sitting, slouched, or looking at phone while stationary = idle
-            if posture == "sitting" or f["lean"] >= 20 or motion < thresh:
-                return "idle"
-            return "idle"
-        
-        if role == "laborer":
-            # Lifting / bending (hip vertical displacement)
-            if f["hip_disp"] > 0.15:
-                return "working"
-            # Carrying / moving
-            if f["centroid"] > 0.40:
-                return "working"
-            # Sustained active work (e.g. sweeping, shoveling)
-            if f["lean"] > 30 and motion > 0.035:
-                return "working"
-            # Minor fidgeting / standing/sitting around
-            if motion < thresh:
-                return "idle"
-            return "working" if motion > 0.055 else "idle"
-        
-        # Generic role fallback: requires sustained motion or centroid shift
-        if f["centroid"] > 0.45 or f["hip_disp"] > 0.15 or motion > 0.055:
-            return "working"
-        return "idle"
+        now = time.time()
+        ms = self.compute_move_score()
+        self.move_score = ms
+        if ms >= MOVE_RESET_SCORE:
+            self._still_since = now
+        elif self._still_since == 0.0:
+            self._still_since = now
+        still_seconds = now - self._still_since
+
+        verdict, reason = work_rule.verdict(
+            posture, ms, still_seconds,
+            move_min=MOVE_MIN_SCORE, still_grace_seconds=STILL_GRACE_SECONDS,
+        )
+        self.work_reason = reason
+        return "working" if verdict == work_rule.WORKING else "idle"
 
 
 class ActivityFSM:
@@ -483,18 +492,25 @@ class ActivityManager:
                     track.person_id = pid
                     track.role = self.get_person_role(pid)
             
-            # Classify posture and activity, then smooth via FSM
-            raw_posture = track.classify_posture()
+            # Classify posture (5-class) and the universal work verdict, then smooth
+            raw_posture = track.classify_posture_full(bbox)
+            track.posture5 = raw_posture
             raw = track.classify(posture=raw_posture)
             smoothed_state, smoothed_posture, is_long_idle, idle_sec = track.fsm.update(raw, raw_posture)
-            
+            working = (smoothed_state == "working")
+            still_seconds = max(0.0, now - track._still_since) if track._still_since else 0.0
+
             results.append({
                 "track_id": best_tid,
                 "person_id": track.person_id,
                 "role": track.role,
                 "raw": raw,
                 "state": smoothed_state,
+                "working": working,
+                "work_reason": track.work_reason,
                 "posture": smoothed_posture,
+                "move_score": track.move_score,
+                "still_seconds": int(still_seconds),
                 "long_idle": is_long_idle,
                 "idle_seconds": idle_sec,
                 "confidence": 0.6 if raw == "smoking" else (0.85 if raw != "unknown" else 0.3),

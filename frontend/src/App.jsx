@@ -3,6 +3,7 @@ import {
   Radio, ScrollText, UserPlus, BookOpen, Users, Archive, CalendarCheck,
   Building2, Cctv, FileVideo, Activity as ActivityIcon, SlidersHorizontal,
   LogIn, LogOut, Sun, Moon, ChevronLeft, ChevronRight, ShieldCheck, Star, Menu,
+  ClipboardCheck,
 } from 'lucide-react'
 import logo from './assets/logo.png'
 import LiveFeed       from './views/LiveFeed.jsx'
@@ -12,6 +13,7 @@ import Login          from './views/Login.jsx'
 import AdminDashboard from './views/AdminDashboard.jsx'
 import UserGuide      from './views/UserGuide.jsx'
 import ActivityDashboard from './views/ActivityDashboard.jsx'
+import DailyReview    from './views/DailyReview.jsx'
 import { useTheme }   from './theme.jsx'
 import { PulseDot }   from './components/Neumorph.jsx'
 
@@ -29,6 +31,7 @@ const ADMIN_ITEMS = [
   { id: 'cameras',  label: 'Cameras',       icon: 'cameras'  },
   { id: 'analyze',  label: 'Analyse Video', icon: 'analyze'  },
   { id: 'activity', label: 'Activity',      icon: 'activity' },
+  { id: 'dailyreview', label: 'Daily Review', icon: 'dailyreview' },
 ]
 const SUPERADMIN_ITEMS = [
   { id: 'system', label: 'Settings', icon: 'system' },
@@ -65,6 +68,7 @@ const ICONS = {
   cameras: Cctv,
   analyze: FileVideo,
   activity: ActivityIcon,
+  dailyreview: ClipboardCheck,
   system: SlidersHorizontal,
   login: LogIn,
   logout: LogOut,
@@ -382,12 +386,13 @@ export default function App() {
             </span>
           </div>
         )}
-        <div style={{ flex: 1, overflowY: ['register','datalog','guide'].includes(view) ? 'auto' : 'hidden', overflowX: 'hidden' }}>
+        <div style={{ flex: 1, overflowY: ['register','datalog','guide','activity','dailyreview'].includes(view) ? 'auto' : 'hidden', overflowX: 'hidden' }}>
           {view === 'live'     && <LiveFeed role={role} />}
           {view === 'datalog'  && <DataLog role={role} />}
           {view === 'register' && <Register onPersonCreated={() => { window.location.hash = 'persons' }} />}
           {view === 'guide'    && <UserGuide />}
           {view === 'activity' && <ActivityDashboard role={role} />}
+          {view === 'dailyreview' && <DailyReview role={role} />}
           {showLogin && <Login onLogin={nr => { setRole(nr); localStorage.setItem('pehchan_role', nr); window.location.hash = 'persons' }} />}
           {needsAuth && role !== 'public' && sectionAllowed && <AdminDashboard role={role} section={adminSection} />}
         </div>

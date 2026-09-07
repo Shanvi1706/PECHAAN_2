@@ -63,6 +63,19 @@ class VideoAnalysisService:
             self.cancelled_jobs.add(analysis_id)
         return self.job_store.delete_job(analysis_id)
 
+    def rename_job(self, analysis_id: str, display_name: str) -> bool:
+        return self.job_store.rename_job(analysis_id, display_name)
+
+    def purge_jobs(self, statuses) -> int:
+        """Delete every job whose status is in `statuses` (e.g. CANCELLED/FAILED)."""
+        wanted = {s.strip().upper() for s in statuses if s.strip()}
+        n = 0
+        for job in self.job_store.list_jobs():
+            if str(job.get("status", "")).upper() in wanted:
+                if self.job_store.delete_job(job.get("analysis_id")):
+                    n += 1
+        return n
+
     def _run_job_worker(self, analysis_id: str, input_path: Path, analysis_dir: Path):
         with self._lock:
             if analysis_id in self.cancelled_jobs:

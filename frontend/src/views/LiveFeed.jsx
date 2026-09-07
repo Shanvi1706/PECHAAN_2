@@ -782,6 +782,8 @@ export default function LiveFeed({ role = 'public' }) {
   const [rightPanelOpen, setRightPanelOpen] = useState(true)
   const [poseOn,       setPoseOn]       = useState(null)   // body/pose overlay master switch
   const [poseBusy,     setPoseBusy]     = useState(false)
+  const [poseEngine,   setPoseEngineState] = useState('rtmpose')
+  const [poseEngines,  setPoseEngines]  = useState([])     // [{id,label}]
 
   const showCamCtrl = role === 'superadmin'
   const imgKey      = `${selectedCam}-${retryCount}`
@@ -795,28 +797,41 @@ export default function LiveFeed({ role = 'public' }) {
   const camerasRef = useRef(cameras)
   camerasRef.current = cameras
 
-  /* ── Body / pose overlay master switch ─────────────────────────────────── */
+  /* ── Body / pose overlay master switch + model selector ────────────────── */
   useEffect(() => {
     let alive = true
     fetch(`${API}/api/system/pose-settings`)
       .then(r => r.ok ? r.json() : null)
-      .then(d => { if (alive && d) setPoseOn(!!d.enabled) })
+      .then(d => {
+        if (!alive || !d) return
+        setPoseOn(!!d.enabled)
+        if (d.engine) setPoseEngineState(d.engine)
+        if (Array.isArray(d.engines)) setPoseEngines(d.engines)
+      })
       .catch(() => {})
     return () => { alive = false }
   }, [])
 
-  const togglePose = useCallback(async () => {
-    if (poseOn == null) return
+  const postPose = useCallback(async (body) => {
     setPoseBusy(true)
     try {
       const r = await fetch(`${API}/api/system/pose-settings`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: !poseOn }),
+        body: JSON.stringify(body),
       })
-      if (r.ok) { const d = await r.json(); setPoseOn(!!d.enabled) }
+      if (r.ok) {
+        const d = await r.json()
+        setPoseOn(!!d.enabled)
+        if (d.engine) setPoseEngineState(d.engine)
+      }
     } catch {}
     setPoseBusy(false)
-  }, [poseOn])
+  }, [])
+
+  const togglePose = useCallback(() => {
+    if (poseOn == null) return
+    postPose({ enabled: !poseOn })
+  }, [poseOn, postPose])
 
   /* ── Auto-retry stream on error (handles camera warm-up on first load) ─── */
   useEffect(() => {
@@ -1041,6 +1056,49 @@ export default function LiveFeed({ role = 'public' }) {
           }
         }
 
+        /* one equal-shape, equal-height control used across the Live header */
+        .lf-ctl {
+          height: 38px;
+          min-width: 108px;
+          padding: 0 16px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          border-radius: 10px;
+          border: 1px solid var(--glass-border);
+          background: var(--glass);
+          -webkit-backdrop-filter: blur(14px) saturate(160%);
+          backdrop-filter: blur(14px) saturate(160%);
+          color: var(--text);
+          font-family: var(--font-ui);
+          font-size: 0.78rem;
+          font-weight: 700;
+          letter-spacing: 0.01em;
+          white-space: nowrap;
+          cursor: pointer;
+          box-shadow: var(--shadow-sm), inset 0 1px 0 0 var(--glass-sheen);
+          transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+        }
+        .lf-ctl:hover:not(:disabled)  { transform: translateY(-1px); border-color: var(--border-strong); }
+        .lf-ctl:active:not(:disabled) { transform: translateY(1px) scale(0.985); }
+        .lf-ctl:disabled              { opacity: 0.45; cursor: not-allowed; }
+        .lf-ctl:focus-visible         { outline: none; box-shadow: 0 0 0 3.5px var(--accent-ring); }
+        .lf-ctl-on {
+          border-color: var(--success);
+          background: color-mix(in srgb, var(--success) 16%, var(--glass));
+          color: var(--success);
+        }
+        .lf-ctl-go   { border-color: var(--success); color: var(--success); }
+        .lf-ctl-stop { border-color: var(--danger);  color: var(--danger); }
+        .lf-ctl-select {
+          -webkit-appearance: none; appearance: none;
+          padding-right: 30px;
+          background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+          background-repeat: no-repeat;
+          background-position: right 12px center;
+        }
+
         .cam-pill {
           transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
           will-change: transform, box-shadow, background;
@@ -1149,16 +1207,17 @@ export default function LiveFeed({ role = 'public' }) {
             </div>
           )}
 
-          {/* ── Header row 1: title + snapshot ───────────────────────────── */}
+          {/* ── Header row 1: title + one equal-height control bar ─────────── */}
           <div style={{
             display: 'flex',
-            alignItems: 'center',
-            gap: '12px',
+            alignItems: 'stretch',
+            gap: '10px',
             flexShrink: 0,
+            flexWrap: 'wrap',
             animation: 'header-fade-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both',
             willChange: 'opacity'
           }}>
-            <CardRaised style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, padding: '10px 14px' }}>
+            <CardRaised style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: 240, padding: '10px 14px' }}>
               <div style={{
                 width: '32px', height: '32px', borderRadius: '8px',
                 background: 'linear-gradient(135deg, var(--accent-strong) 0%, var(--accent) 100%)',
@@ -1170,7 +1229,7 @@ export default function LiveFeed({ role = 'public' }) {
                   <rect x="2" y="7" width="13" height="10" rx="2" ry="2" fill="rgba(255,255,255,0.15)" stroke="#fff" />
                 </svg>
               </div>
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <Text3D as="h2" style={{ fontSize: '0.9rem', letterSpacing: '0.08em', margin: 0, lineHeight: 1 }}>
                   Live Camera Feed
                 </Text3D>
@@ -1180,46 +1239,48 @@ export default function LiveFeed({ role = 'public' }) {
               </div>
             </CardRaised>
 
-            <Button3D onClick={() => setViewMode(m => m === 'single' ? 'grid' : 'single')}
-              title={viewMode === 'single' ? 'Show multi-camera grid' : 'Show single camera'}>
-              <BtnTxt>{viewMode === 'single' ? '▦ Grid' : '▢ Single'}</BtnTxt>
-            </Button3D>
+            {/* equal-height, equal-shape control cluster */}
+            <div style={{ display: 'flex', alignItems: 'stretch', gap: '8px', flexWrap: 'wrap' }}>
+              <button type="button" className="lf-ctl"
+                onClick={() => setViewMode(m => m === 'single' ? 'grid' : 'single')}
+                title={viewMode === 'single' ? 'Show multi-camera grid' : 'Show single camera'}>
+                {viewMode === 'single' ? '▦ Grid' : '▢ Single'}
+              </button>
 
-            {role !== 'public' && poseOn != null && (
-              <Button3D onClick={togglePose} disabled={poseBusy} green={poseOn}
-                title={poseOn
-                  ? 'Body detection ON — skeletons & activity on every camera. Click to turn off.'
-                  : 'Body detection OFF. Click to overlay skeletons + working/idle/smoking on all cameras.'}>
-                <BtnTxt color={poseOn ? undefined : 'var(--text-subtle)'}>
+              {role !== 'public' && poseOn != null && (
+                <button type="button" className={`lf-ctl${poseOn ? ' lf-ctl-on' : ''}`}
+                  onClick={togglePose} disabled={poseBusy}
+                  title={poseOn ? 'Body detection ON — click to turn off' : 'Body detection OFF — click to turn on'}>
                   {poseBusy ? '…' : poseOn ? '◉ Body Detection' : '○ Body Detection'}
-                </BtnTxt>
-              </Button3D>
-            )}
+                </button>
+              )}
 
-            {showCamCtrl && (
-              <Button3D onClick={toggleCamera}
-                title={isStopped ? 'Start selected camera' : 'Stop selected camera'}
-                style={{
-                  border: `1.5px solid ${isStopped ? '#86efac' : '#fca5a5'}`,
-                  background: isStopped ? '#f0fdf4' : '#fee2e2',
-                }}>
-                <BtnTxt color={isStopped ? '#22c55e' : '#ef4444'}>
+              {showCamCtrl && (
+                <button type="button"
+                  className={`lf-ctl ${isStopped ? 'lf-ctl-go' : 'lf-ctl-stop'}`}
+                  onClick={toggleCamera}
+                  title={isStopped ? 'Start selected camera' : 'Stop selected camera'}>
                   {isStopped ? '▶ Start' : '■ Stop'}
-                </BtnTxt>
-              </Button3D>
-            )}
+                </button>
+              )}
 
-              <Button3D onClick={handleSnapshot}
-              disabled={!streamLoaded || snapLoading || isStopped || viewMode === 'grid'}>
-                {snapLoading ? (
-                  <>
-                    <span style={{ width: '11px', height: '11px', border: '2px solid var(--border)', borderTopColor: 'var(--accent)', borderRadius: '50%', animation: 'spin 0.7s linear infinite', display: 'inline-block' }} />
-                    <BtnTxt>Analyzing…</BtnTxt>
-                  </>
-                ) : (
-                  <BtnTxt>Snapshot</BtnTxt>
-                )}
-            </Button3D>
+              <button type="button" className="lf-ctl"
+                onClick={handleSnapshot}
+                disabled={!streamLoaded || snapLoading || isStopped || viewMode === 'grid'}>
+                {snapLoading ? '⟳ Analyzing…' : '⧉ Snapshot'}
+              </button>
+
+              {role !== 'public' && poseOn && poseEngines.length > 0 && (
+                <select className="lf-ctl lf-ctl-select"
+                  value={poseEngine} disabled={poseBusy}
+                  onChange={e => postPose({ engine: e.target.value })}
+                  title="Which pose model runs the live body-detection overlay">
+                  {poseEngines.map(en => (
+                    <option key={en.id} value={en.id}>Model: {en.label}</option>
+                  ))}
+                </select>
+              )}
+            </div>
           </div>
 
           {/* ── Header row 2: camera selector + stop/start ───────────────── */}
@@ -1818,24 +1879,30 @@ export default function LiveFeed({ role = 'public' }) {
                 Live Activity
               </div>
               {(status.live_activity?.length > 0) ? status.live_activity.map((a, i, arr) => {
-                const c = a.state === 'working' ? 'var(--success)'
-                  : a.state === 'smoking' ? 'var(--warning)'
-                  : a.state === 'idle' ? (a.long_idle ? 'var(--danger)' : 'var(--warning)')
-                  : 'var(--text-subtle)'
-                const label = a.state === 'working' ? 'Working'
-                  : a.state === 'smoking' ? 'Smoking (est.)'
-                  : a.state === 'idle' ? `Idle${a.posture && a.posture !== 'unclear' ? ` · ${a.posture}` : ''}${a.long_idle ? ' · >5m' : ''}`
-                  : 'Analyzing…'
+                const smoking = a.state === 'smoking'
+                const notWorking = a.verdict === 'not_working' || a.posture === 'LYING'
+                const c = smoking ? 'var(--warning)' : notWorking ? 'var(--danger)' : 'var(--success)'
+                const label = smoking ? 'Smoking (est.)'
+                  : a.posture === 'LYING' ? 'Lying · Not working'
+                  : notWorking ? `Not working${a.still_seconds ? ` · ${a.still_seconds}s still` : ''}`
+                  : (a.posture === 'WALKING' ? 'Walking' : 'Working')
+                const pretty = a.posture && a.posture !== 'UNKNOWN'
+                  ? a.posture[0] + a.posture.slice(1).toLowerCase() : null
                 return (
                   <div key={i} style={{
                     display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                    marginBottom: i < arr.length - 1 ? '6px' : 0,
+                    marginBottom: i < arr.length - 1 ? '7px' : 0, gap: '8px',
                   }}>
-                    <span style={{ fontSize: '0.78rem', fontWeight: 800, color: a.identified ? 'var(--text)' : 'var(--text-subtle)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '120px' }}>
-                      {a.name}{a.role ? <span style={{ fontWeight: 500, color: 'var(--text-subtle)' }}> · {a.role}</span> : null}
+                    <span style={{ minWidth: 0, flex: 1 }}>
+                      <span style={{ fontSize: '0.78rem', fontWeight: 800, color: a.identified ? 'var(--text)' : 'var(--text-subtle)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block' }}>
+                        {a.name}
+                      </span>
+                      <span style={{ fontSize: '0.62rem', color: 'var(--text-subtle)' }}>
+                        {pretty ? `${pretty} · ` : ''}move {Math.round((a.move_score || 0) * 100)}%
+                      </span>
                     </span>
                     <span style={{
-                      fontSize: '0.66rem', fontWeight: 800, color: c, background: 'var(--surface)',
+                      fontSize: '0.64rem', fontWeight: 800, color: c, background: 'var(--surface)',
                       borderRadius: '5px', padding: '2px 7px', flexShrink: 0,
                       boxShadow: '0 1px 3px rgba(0,0,0,0.08)', textTransform: 'uppercase', letterSpacing: '0.3px',
                     }}>

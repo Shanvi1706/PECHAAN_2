@@ -146,6 +146,20 @@ class WorkerRole(Base):
     assigned_at = Column(DateTime, default=datetime.datetime.utcnow)
 
 
+class ActivityOverride(Base):
+    """Manual Daily-Review correction: a human marks a span working / not_working."""
+    __tablename__ = 'activity_overrides'
+    id          = Column(Integer, primary_key=True, index=True)
+    person_id   = Column(Integer, ForeignKey('persons.id'), nullable=False, index=True)
+    day         = Column(String, nullable=False, index=True)   # 'YYYY-MM-DD' (local)
+    start_ts    = Column(DateTime, nullable=False)
+    end_ts      = Column(DateTime, nullable=False)
+    verdict     = Column(String, nullable=False)               # working | not_working
+    note        = Column(String, nullable=True)
+    reviewed_by = Column(String, nullable=True)
+    created_at  = Column(DateTime, default=datetime.datetime.utcnow)
+
+
 class ActivityLog(Base):
     """Activity state transitions (working/idle) per person (PECHAAN 2.0)."""
     __tablename__ = 'activity_logs'
