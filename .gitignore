@@ -1,11 +1,19 @@
 # Python
 venv/
+venv*/
+.venv/
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
 env/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.hypothesis/
+.coverage
+htmlcov/
 build/
 develop-eggs/
 dist/
@@ -30,6 +38,15 @@ backend/.env
 models/
 backend/models/
 *.onnx
+*.pt
+*.pth
+*.safetensors
+*.ckpt
+*.bin
+# InsightFace face-recognition packs (downloaded on first run)
+buffalo_l/
+buffalo_sc/
+buffalo_*.zip
 
 # Database
 instance/
@@ -84,4 +101,12 @@ Thumbs.db
 *.mkv
 *.webm
 *.m4v
-*Unconfirmed 89982.crdownload
+*.crdownload
+*.part
+
+# Vendored / optional third-party models (SAM 3 etc. — clone locally, see README)
+third_party/
+
+# HuggingFace / Torch caches if placed in-repo
+.cache/
+*.hf_cache/

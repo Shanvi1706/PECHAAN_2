@@ -136,6 +136,28 @@ Camera frame ─► Person/body detection (YOLOX-nano)
 | `backup_service` | Super Export archive creation, validation, non-destructive import |
 | `logs.py` router | Backend log stats / search / download / flush / cleanup / auto-save to Downloads |
 
+### Repository layout
+
+```
+PECHAAN_2/
+├── backend/            FastAPI app — THE canonical backend
+│   ├── main.py         entrypoint (uvicorn backend.main:app)
+│   ├── routers/        cameras, activity, system, reports, retention, backup, logs, …
+│   ├── services/       camera_service, pose_estimator, activity_classifier, work_rule, …
+│   └── video_analysis/ offline YOLOv8-pose + ByteTrack pipeline
+├── frontend/           Vite + React SPA — canonical UI lives in frontend/src/
+│   └── src/            views/ (LiveFeed, ActivityDashboard, DailyReview, VideoAnalyze, …), components/
+├── config/             video_analysis.yaml (offline pipeline tuning)
+├── tests/              pytest suite
+├── docs/               integration-guide.md and design notes
+├── third_party/        vendored optional models (SAM 3) — git-ignored, clone locally
+├── models/  buffalo_*/  instance/  storage/  logs/   (all git-ignored, created at runtime)
+└── ecosystem.config.cjs  PM2 process config
+```
+
+> The old flattened copies at the repo root (`/main.py`, `/routers/`, `/services/`, …)
+> were a stale 1.x mirror and have been removed — everything runs from `backend/`.
+
 ---
 
 ## ✦ Activity & Idle Calculation
@@ -446,6 +468,29 @@ Pose models: YOLOX-nano and RTMPose-m are Apache-2.0 licensed; face models come 
 
 ---
 
+## ✦ Third-Party Models — SAM 3 (optional, experimental)
+
+[SAM 3](https://github.com/facebookresearch/sam3) (Meta "Segment Anything with Concepts") is an **optional** add-on for **on-demand text-prompt concept search** — e.g. type *"person lying down"* or *"person on phone"* and highlight matching people in a video frame or a Daily-Review snapshot. It is **not** part of the live pipeline and **not** an activity classifier.
+
+**Hardware reality:** SAM 3 targets an NVIDIA CUDA GPU. It has no MPS/Metal code path, so on Apple Silicon it runs via CPU/MPS-fallback at **~2–8 s per frame** — usable only for the on-demand button, never for live video. The service auto-detects `cuda → mps → cpu`.
+
+**Setup (free):**
+
+```bash
+# 1. Vendored code (git-ignored — not committed)
+git clone https://github.com/facebookresearch/sam3 third_party/sam3
+./venv/bin/pip install -e third_party/sam3 timm huggingface_hub
+
+# 2. Gated weights — accept the SAM License once, then authenticate
+#    https://huggingface.co/facebook/sam3   (click "Agree and access repository")
+#    https://huggingface.co/settings/tokens (create a READ token)
+./venv/bin/hf auth login          # paste the token   (or set HF_TOKEN in .env)
+```
+
+First use downloads `sam3.pt` (~2–4 GB) into the HuggingFace cache. Without setup, the SAM 3 panel shows *"not authenticated"* and nothing else is affected.
+
+---
+
 ## ✦ Environment Configuration
 
 Copy `.env.example` → `.env` and adjust. Placeholder values shown — never commit real secrets:
@@ -527,7 +572,13 @@ Open **http://localhost:5173** — add a camera on the **Cameras** page, registe
 
 ## ✦ PECHAAN 2.0 Changelog
 
-### Latest — Daily-Review snapshots, Analyse Video cleanup, layout fixes
+### Latest — Repo reorg
+
+- Deleted the stale flattened **1.x mirror at the repo root** (`/main.py` v1.2.6, `/routers/`, `/services/`, `/config.py`, `/models.py`, …). Everything already ran from `backend/`; nothing imported the root copies.
+- Vendored **SAM 3** moved to `third_party/sam3/` (inner `.git` removed) and **git-ignored** — clone it locally, see *Third-Party Models*.
+- Design docs moved to `docs/`. `.gitignore` hardened (`third_party/`, `*.pt`/`*.pth`/`*.safetensors`, `buffalo_*/`, `.pytest_cache/`, `.ruff_cache/`, `*.crdownload`). `pytest.ini` now pins `testpaths = tests` so third-party test suites aren't collected.
+
+### Daily-Review snapshots, Analyse Video cleanup, layout fixes
 
 - **Daily-Review filmstrip** — the live camera loop now saves a small person-crop (skeleton + verdict badge burned in) per face-matched worker every ~30 s (and on every state change), into `storage/activity_snapshots/` + a new `activity_snapshots` table, pruned after `ACTIVITY_SNAPSHOT_RETENTION_DAYS` (14). Daily Review shows a whole-day filmstrip and, when you drag a span, the snapshots inside it — so you can *see* whether someone was working before marking it. New `GET /api/activity/daily/{id}/snapshots`.
 - **Analyse Video — broken jobs & rename** — `list_jobs()` now always fills `analysis_id` / filename / status even for old or partial `meta.json`, so cancelled/failed rows are identifiable and deletable (the `DELETE /undefined` 404 is gone). Added row **checkboxes + "Delete selected"**, a **"Clear cancelled / failed"** button, per-row **✎ rename** (`PATCH /{id}` — label only), and `POST /bulk-delete`.
