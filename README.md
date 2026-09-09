@@ -527,7 +527,15 @@ Open **http://localhost:5173** — add a camera on the **Cameras** page, registe
 
 ## ✦ PECHAAN 2.0 Changelog
 
-### Latest — Universal "working vs not working", live model switch, Daily Review
+### Latest — Daily-Review snapshots, Analyse Video cleanup, layout fixes
+
+- **Daily-Review filmstrip** — the live camera loop now saves a small person-crop (skeleton + verdict badge burned in) per face-matched worker every ~30 s (and on every state change), into `storage/activity_snapshots/` + a new `activity_snapshots` table, pruned after `ACTIVITY_SNAPSHOT_RETENTION_DAYS` (14). Daily Review shows a whole-day filmstrip and, when you drag a span, the snapshots inside it — so you can *see* whether someone was working before marking it. New `GET /api/activity/daily/{id}/snapshots`.
+- **Analyse Video — broken jobs & rename** — `list_jobs()` now always fills `analysis_id` / filename / status even for old or partial `meta.json`, so cancelled/failed rows are identifiable and deletable (the `DELETE /undefined` 404 is gone). Added row **checkboxes + "Delete selected"**, a **"Clear cancelled / failed"** button, per-row **✎ rename** (`PATCH /{id}` — label only), and `POST /bulk-delete`.
+- **Analyse Video — layout** — video is now full width, the 106-person **Persons Breakdown is a bounded, scrollable grid below it**, the per-person timeline is capped + scrollable, and the whole page scrolls instead of running off-screen.
+- **#live control bar** — Grid / Body Detection / Start / Snapshot / Model are one equal-height, equal-shape row; the model selector moved to the end.
+- **#activity / #dailyreview** — header no longer clips; the page scrolls itself.
+
+### Universal "working vs not working", live model switch, Daily Review
 
 - **One universal work rule** (`backend/services/work_rule.py`), shared by the live and offline engines: **LYING is never working**; WALKING / BENDING is working; a SITTING / STANDING person is working while they keep moving even a little, and becomes **not working** only after ~15 s of true stillness. Job roles no longer gate the verdict.
 - **`#analyze` formulas fixed** — the state machine no longer *starts* in ACTIVE, LYING detection is much looser (couch / reclined poses register), demo thresholds lowered so short clips classify correctly, and `activity_rate` / the report / the person cards are now **Working vs Not-Working** (a lying-still clip reads ~0 % working). Clicking a Persons-Breakdown card now **seeks and pauses**.

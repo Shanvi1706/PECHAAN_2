@@ -176,3 +176,54 @@ def test_get_pose_enabled_per_camera_optout():
     assert cfg.get_pose_enabled(3) is False
     cfg.set_pose_enabled(False)
     assert cfg.get_pose_enabled(2) is False  # master off wins
+
+
+# ── job_store: broken/partial analyses stay identifiable + deletable ─────────
+def test_jobstore_fills_missing_ids_and_supports_rename(tmp_path):
+    import json
+    from backend.video_analysis.config import load_config
+    from backend.video_analysis.job_store import JobStore
+
+    cfg = load_config()
+    cfg.output.root = str(tmp_path)
+    js = JobStore(cfg)
+
+    (tmp_path / "20990101-000000-nometa").mkdir()
+    partial = tmp_path / "20990102-000000-partial"
+    partial.mkdir()
+    (partial / "meta.json").write_text(json.dumps({"status": "CANCELLED"}))
+
+    jobs = js.list_jobs()
+    assert len(jobs) == 2
+    assert all(j["analysis_id"] for j in jobs)          # never undefined
+    assert all(j["source_filename"] for j in jobs)
+
+    assert js.rename_job("20990102-000000-partial", "Renamed clip") is True
+    assert js.get_meta("20990102-000000-partial")["display_name"] == "Renamed clip"
+    assert js.delete_job("20990101-000000-nometa") is True
+    assert js.delete_job("undefined") is False
+    assert js.delete_job("../escape") is False          # path-traversal guard
+
+
+def test_activity_snapshot_prune_removes_old(tmp_path, monkeypatch):
+    import datetime
+    from backend.services import camera_service as cs
+    from backend.database import SessionLocal
+    from backend.models import ActivitySnapshot, Person
+
+    db = SessionLocal()
+    try:
+        person = db.query(Person).first()
+        if person is None:
+            pytest.skip("no person in DB")
+        old = ActivitySnapshot(
+            person_id=person.id, day="2000-01-01",
+            taken_at=datetime.datetime(2000, 1, 1), verdict="working",
+            posture="standing", camera_source="t", path="activity_snapshots/x/old.jpg",
+        )
+        db.add(old); db.commit()
+        removed = cs.prune_activity_snapshots(days=1)
+        assert removed >= 1
+        assert db.query(ActivitySnapshot).filter_by(day="2000-01-01").count() == 0
+    finally:
+        db.close()

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { CardRaised, Button3D, BtnTxt, Text3D } from '../components/Neumorph.jsx'
-import { CalendarDays, Download, Trash2, Check, X } from 'lucide-react'
+import { CalendarDays, Download, Trash2, Check, X, Images } from 'lucide-react'
 
 const API = ''
 const today = () => new Date().toISOString().split('T')[0]
@@ -76,6 +76,9 @@ export default function DailyReview({ role = 'public' }) {
   const [pending, setPending] = useState(null)   // {start,end}
   const [note, setNote] = useState('')
   const [err, setErr] = useState('')
+  const [daySnaps, setDaySnaps] = useState([])   // all snapshots for the day
+  const [spanSnaps, setSpanSnaps] = useState([]) // snapshots inside the selected span
+  const [lightbox, setLightbox] = useState(null) // snap being viewed large
 
   useEffect(() => {
     fetch(`${API}/persons?archived=false`).then(r => r.ok ? r.json() : []).then(p => {
@@ -86,16 +89,31 @@ export default function DailyReview({ role = 'public' }) {
 
   const load = useCallback(async () => {
     if (!personId) return
-    setLoading(true); setErr('')
+    setLoading(true); setErr(''); setPending(null); setSpanSnaps([])
     try {
       const r = await fetch(`${API}/api/activity/daily/${personId}?date=${date}`)
       if (r.ok) setData(await r.json())
       else { setData(null); setErr('No data') }
     } catch { setErr('Network error') }
+    try {
+      const s = await fetch(`${API}/api/activity/daily/${personId}/snapshots?date=${date}&limit=140`)
+      setDaySnaps(s.ok ? await s.json() : [])
+    } catch { setDaySnaps([]) }
     setLoading(false)
   }, [personId, date])
 
   useEffect(() => { load() }, [load])
+
+  // fetch snapshots inside the span the reviewer just dragged
+  useEffect(() => {
+    if (!pending) { setSpanSnaps([]); return }
+    let alive = true
+    fetch(`${API}/api/activity/daily/${personId}/snapshots?date=${date}&start=${encodeURIComponent(pending.start)}&end=${encodeURIComponent(pending.end)}&limit=24`)
+      .then(r => r.ok ? r.json() : [])
+      .then(j => { if (alive) setSpanSnaps(j) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [pending, personId, date])
 
   const saveOverride = async (verdict) => {
     if (!pending) return
@@ -166,16 +184,34 @@ export default function DailyReview({ role = 'public' }) {
               segments={data.effective} overrides={data.overrides}
               onSelect={(s, e) => { setPending({ start: s, end: e }); setNote('') }}
             />
+            {/* whole-day filmstrip so the reviewer can scan without picking a span */}
+            {daySnaps.length > 0 && (
+              <div style={{ marginTop: 12 }}>
+                <div style={{ fontSize: '0.66rem', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-subtle)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Images size={13} /> Snapshots ({daySnaps.length})
+                </div>
+                <Filmstrip snaps={daySnaps} onOpen={setLightbox} />
+              </div>
+            )}
+
             {pending && (
-              <div className="glass-inset" style={{ marginTop: 12, padding: '12px 14px', display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-                <span style={{ fontSize: '0.8rem', fontWeight: 700 }}>
-                  {clock(pending.start)} – {clock(pending.end)}
-                </span>
-                <input value={note} onChange={e => setNote(e.target.value)} placeholder="note (optional)"
-                  style={{ flex: 1, minWidth: 160, padding: '6px 10px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }} />
-                <Button3D green onClick={() => saveOverride('working')}><Check size={13} /><BtnTxt>Working</BtnTxt></Button3D>
-                <Button3D danger onClick={() => saveOverride('not_working')}><X size={13} /><BtnTxt>Not working</BtnTxt></Button3D>
-                <Button3D onClick={() => setPending(null)}><BtnTxt>Cancel</BtnTxt></Button3D>
+              <div className="glass-inset" style={{ marginTop: 12, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 700 }}>
+                    {clock(pending.start)} – {clock(pending.end)}
+                  </span>
+                  <input value={note} onChange={e => setNote(e.target.value)} placeholder="note (optional)"
+                    style={{ flex: 1, minWidth: 160, padding: '6px 10px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }} />
+                  <Button3D green onClick={() => saveOverride('working')}><Check size={13} /><BtnTxt>Working</BtnTxt></Button3D>
+                  <Button3D danger onClick={() => saveOverride('not_working')}><X size={13} /><BtnTxt>Not working</BtnTxt></Button3D>
+                  <Button3D onClick={() => setPending(null)}><BtnTxt>Cancel</BtnTxt></Button3D>
+                </div>
+                <div style={{ fontSize: '0.68rem', color: 'var(--text-subtle)' }}>
+                  {spanSnaps.length > 0
+                    ? `${spanSnaps.length} snapshot(s) in this span — check before deciding:`
+                    : 'No snapshots captured in this span.'}
+                </div>
+                {spanSnaps.length > 0 && <Filmstrip snaps={spanSnaps} big onOpen={setLightbox} />}
               </div>
             )}
           </CardRaised>
@@ -198,6 +234,38 @@ export default function DailyReview({ role = 'public' }) {
           </CardRaised>
         </>
       )}
+
+      {lightbox && (
+        <div onClick={() => setLightbox(null)} style={{
+          position: 'fixed', inset: 0, zIndex: 1000, background: 'var(--overlay)',
+          backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
+        }}>
+          <div className="glass-panel" style={{ padding: 14, maxWidth: '90vw', maxHeight: '90vh' }}>
+            <img src={lightbox.url} alt="" style={{ maxWidth: '82vw', maxHeight: '78vh', borderRadius: 8, display: 'block' }} />
+            <div style={{ marginTop: 8, fontSize: '0.78rem', color: 'var(--text-muted)', textTransform: 'capitalize' }}>
+              {clock(lightbox.ts)} · {(lightbox.verdict || '').replace('_', ' ')} · {(lightbox.posture || '').toLowerCase()} · {lightbox.camera}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Filmstrip({ snaps, big, onOpen }) {
+  return (
+    <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 4 }}>
+      {snaps.map(s => (
+        <button key={s.id} onClick={() => onOpen(s)} title={`${clock(s.ts)} · ${(s.verdict || '').replace('_', ' ')}`}
+          style={{
+            flexShrink: 0, padding: 0, border: `2px solid ${segColor(s.verdict)}`, borderRadius: 8,
+            background: 'none', cursor: 'pointer', lineHeight: 0, overflow: 'hidden',
+          }}>
+          <img src={s.url} alt="" loading="lazy"
+            style={{ height: big ? 96 : 62, width: 'auto', display: 'block' }} />
+        </button>
+      ))}
     </div>
   )
 }

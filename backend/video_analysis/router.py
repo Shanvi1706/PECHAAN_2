@@ -311,3 +311,12 @@ async def purge_analyses(body: dict = Body(default={})):
     statuses = (body or {}).get("statuses") or ["CANCELLED", "FAILED"]
     removed = service.purge_jobs(statuses)
     return {"status": "PURGED", "removed": removed}
+
+
+@router.post("/bulk-delete")
+async def bulk_delete_analyses(body: dict = Body(...)):
+    """Delete a specific set of analyses. Body: {"ids": ["<analysis_id>", ...]}."""
+    service = get_analysis_service()
+    ids = [str(i) for i in (body or {}).get("ids", []) if i and str(i) not in ("undefined", "null")]
+    removed = sum(1 for i in ids if service.delete_job(i))
+    return {"status": "DELETED", "removed": removed, "requested": len(ids)}

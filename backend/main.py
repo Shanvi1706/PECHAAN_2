@@ -195,6 +195,26 @@ def _run_migrations():
             conn.commit()
         logger.info('Migration: created activity_logs table')
 
+    # ── PECHAAN 2.0: Daily-Review activity snapshots ─────────────────────────────
+    if 'activity_snapshots' not in inspector.get_table_names():
+        with engine.connect() as conn:
+            conn.execute(text('''
+                CREATE TABLE activity_snapshots (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    person_id INTEGER NOT NULL,
+                    day TEXT NOT NULL,
+                    taken_at TIMESTAMP NOT NULL,
+                    verdict TEXT,
+                    posture TEXT,
+                    camera_source TEXT,
+                    path TEXT NOT NULL,
+                    FOREIGN KEY(person_id) REFERENCES persons(id)
+                )
+            '''))
+            conn.execute(text('CREATE INDEX ix_actsnap_person_time ON activity_snapshots(person_id, taken_at)'))
+            conn.commit()
+        logger.info('Migration: created activity_snapshots table')
+
     # ── PECHAAN 2.0: manual Daily-Review working/not-working overrides ────────────
     if 'activity_overrides' not in inspector.get_table_names():
         with engine.connect() as conn:
@@ -265,6 +285,11 @@ async def _daily_retention_loop():
         await asyncio.sleep(_seconds_until_2am())
         loop = asyncio.get_event_loop()
         await loop.run_in_executor(None, scheduled_purge_job, get_session)
+        try:
+            from .services.camera_service import prune_activity_snapshots
+            await loop.run_in_executor(None, prune_activity_snapshots)
+        except Exception as exc:
+            logger.warning(f'activity-snapshot prune failed: {exc}')
 
 
 @app.on_event('startup')

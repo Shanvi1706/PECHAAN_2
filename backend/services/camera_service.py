@@ -27,6 +27,9 @@ from ..config import (
     SIMILARITY_THRESHOLD, STORAGE_DIR, CPU_COUNT, logger,
     BOX_SMOOTHING, get_pose_enabled,
     POSE_INTERVAL, POSE_INTERVAL_NETWORK, POSE_SKIP_IF_NO_FACES,
+    ACTIVITY_SNAPSHOT_ENABLED, ACTIVITY_SNAPSHOT_INTERVAL,
+    ACTIVITY_SNAPSHOT_ON_TRANSITION, ACTIVITY_SNAPSHOT_RETENTION_DAYS,
+    ACTIVITY_SNAPSHOT_MAX_WIDTH,
 )
 
 # Let OpenCV use every available core for decode, resize, and color conversion
@@ -1175,6 +1178,7 @@ class CameraSource:
         self._activity_manager = None
         self._skeleton_edges = None
         self._prev_activity_states: dict[int, str] = {}  # person_id -> prev state
+        self._last_activity_snap: dict[int, float] = {}  # person_id -> ts of last saved crop
         self._pose_initialized = False
         self._pose_engine = None   # which model this camera's worker is running
         if get_pose_enabled():
@@ -1595,16 +1599,31 @@ class CameraSource:
                                     # Persist transitions for known people (posture stored lower-case)
                                     if pid:
                                         prev_rec = self._prev_activity_states.get(pid, {})
+                                        prev_state = prev_rec.get('state')
                                         self._log_activity_transition(
                                             pid, pname, role, act['raw'], state, act['confidence'],
                                             self.label, posture=posture.lower(), long_idle=long_idle,
-                                            prev_state=prev_rec.get('state'),
+                                            prev_state=prev_state,
                                             prev_posture=prev_rec.get('posture'),
                                             prev_long_idle=prev_rec.get('long_idle', False),
                                         )
                                         self._prev_activity_states[pid] = {
                                             'state': state, 'posture': posture.lower(), 'long_idle': long_idle
                                         }
+                                        # Daily-Review filmstrip: periodic (or on-transition) person crop
+                                        if ACTIVITY_SNAPSHOT_ENABLED:
+                                            due = (now_t - self._last_activity_snap.get(pid, 0.0)) >= ACTIVITY_SNAPSHOT_INTERVAL
+                                            on_tr = ACTIVITY_SNAPSHOT_ON_TRANSITION and prev_state and prev_state != state
+                                            if due or on_tr:
+                                                self._last_activity_snap[pid] = now_t
+                                                try:
+                                                    self._save_activity_snapshot(
+                                                        pid, annotated, act['bbox'],
+                                                        'not_working' if not working else ('smoking' if smoking else 'working'),
+                                                        posture.lower(),
+                                                    )
+                                                except Exception as se:
+                                                    logger.debug(f'[cam-{self.source_id}] activity snap: {se!r}')
 
                                 # bottom-left HUD summary (matches #analyze)
                                 try:
@@ -1897,7 +1916,51 @@ class CameraSource:
             cv2.putText(frame, t, (bx1 + pad, ty), font, fs, c, 1, cv2.LINE_AA)
             ty += line_h
 
-    def _log_activity_transition(self, person_id, person_name, role, activity, state, 
+    def _save_activity_snapshot(self, person_id, annotated, bbox, verdict, posture):
+        """Crop the person (skeleton + badge already drawn) and store a small JPEG
+        + an activity_snapshots row for the Daily-Review filmstrip."""
+        h, w = annotated.shape[:2]
+        x1, y1, x2, y2 = [int(c) for c in bbox]
+        mx = int((x2 - x1) * 0.14) + 6
+        my = int((y2 - y1) * 0.14) + 6
+        cx1, cy1 = max(0, x1 - mx), max(0, y1 - my)
+        cx2, cy2 = min(w, x2 + mx), min(h, y2 + my)
+        if cx2 - cx1 < 24 or cy2 - cy1 < 40:
+            return
+        crop = annotated[cy1:cy2, cx1:cx2]
+        if crop.size == 0:
+            return
+        if crop.shape[1] > ACTIVITY_SNAPSHOT_MAX_WIDTH:
+            s = ACTIVITY_SNAPSHOT_MAX_WIDTH / float(crop.shape[1])
+            crop = cv2.resize(crop, (ACTIVITY_SNAPSHOT_MAX_WIDTH, int(crop.shape[0] * s)))
+        ok, buf = cv2.imencode('.jpg', crop, [cv2.IMWRITE_JPEG_QUALITY, 78])
+        if not ok:
+            return
+        now = datetime.datetime.now()
+        day = now.strftime('%Y-%m-%d')
+        rel_dir = f'activity_snapshots/{person_id}/{day}'
+        abs_dir = STORAGE_DIR / rel_dir
+        abs_dir.mkdir(parents=True, exist_ok=True)
+        fname = f"{now.strftime('%H%M%S')}_{int(now.microsecond/1000):03d}_cam{self.source_id}.jpg"
+        (abs_dir / fname).write_bytes(buf.tobytes())
+        rel_path = f'{rel_dir}/{fname}'
+        try:
+            from ..database import SessionLocal
+            from ..models import ActivitySnapshot
+            db = SessionLocal()
+            try:
+                db.add(ActivitySnapshot(
+                    person_id=person_id, day=day, taken_at=now,
+                    verdict=verdict, posture=posture, camera_source=self.label,
+                    path=rel_path,
+                ))
+                db.commit()
+            finally:
+                db.close()
+        except Exception as e:
+            logger.debug(f'activity_snapshot db insert: {e!r}')
+
+    def _log_activity_transition(self, person_id, person_name, role, activity, state,
                                   confidence, camera_source, posture="unclear", long_idle=False,
                                   prev_state=None, prev_posture=None, prev_long_idle=False):
         """Log activity state transition to database (transition-only logging)."""
@@ -2316,6 +2379,47 @@ class CameraManager:
     def get_event_queue(self) -> _queue.Queue:
         """Return the event queue for SSE camera discovery events."""
         return self._event_queue
+
+
+def prune_activity_snapshots(days: int | None = None) -> int:
+    """Delete Daily-Review activity snapshots (rows + files) older than N days."""
+    cutoff_days = days if days is not None else ACTIVITY_SNAPSHOT_RETENTION_DAYS
+    cutoff = datetime.datetime.now() - datetime.timedelta(days=max(1, cutoff_days))
+    removed = 0
+    try:
+        from ..database import SessionLocal
+        from ..models import ActivitySnapshot
+        db = SessionLocal()
+        try:
+            old = db.query(ActivitySnapshot).filter(ActivitySnapshot.taken_at < cutoff).all()
+            for row in old:
+                try:
+                    (STORAGE_DIR / row.path).unlink(missing_ok=True)
+                except Exception:
+                    pass
+                db.delete(row)
+                removed += 1
+            db.commit()
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning(f'prune_activity_snapshots: {e!r}')
+    # sweep empty day folders
+    try:
+        base = STORAGE_DIR / 'activity_snapshots'
+        if base.is_dir():
+            for pdir in base.iterdir():
+                for ddir in (pdir.iterdir() if pdir.is_dir() else []):
+                    try:
+                        if ddir.is_dir() and not any(ddir.iterdir()):
+                            ddir.rmdir()
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+    if removed:
+        logger.info(f'Pruned {removed} activity snapshots older than {cutoff_days}d')
+    return removed
 
 
 # ── Singleton ─────────────────────────────────────────────────────────────────

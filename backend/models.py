@@ -146,6 +146,19 @@ class WorkerRole(Base):
     assigned_at = Column(DateTime, default=datetime.datetime.utcnow)
 
 
+class ActivitySnapshot(Base):
+    """A periodic person-crop for the Daily-Review filmstrip (PECHAAN 2.0)."""
+    __tablename__ = 'activity_snapshots'
+    id            = Column(Integer, primary_key=True, index=True)
+    person_id     = Column(Integer, ForeignKey('persons.id'), nullable=False, index=True)
+    day           = Column(String, nullable=False, index=True)   # 'YYYY-MM-DD'
+    taken_at      = Column(DateTime, nullable=False, index=True)
+    verdict       = Column(String, nullable=True)                # working | not_working | smoking
+    posture       = Column(String, nullable=True)
+    camera_source = Column(String, nullable=True)
+    path          = Column(String, nullable=False)               # relative to STORAGE_DIR
+
+
 class ActivityOverride(Base):
     """Manual Daily-Review correction: a human marks a span working / not_working."""
     __tablename__ = 'activity_overrides'

@@ -60,6 +60,7 @@ export default function VideoAnalyze() {
   const [timelineRows, setTimelineRows] = useState([])
   const [historyList, setHistoryList] = useState([])
   const [historyLoading, setHistoryLoading] = useState(false)
+  const [selectedIds, setSelectedIds] = useState(() => new Set())
 
   // Video Player State
   const [isPlaying, setIsPlaying] = useState(false)
@@ -245,8 +246,31 @@ export default function VideoAnalyze() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ statuses: ['CANCELLED', 'FAILED', 'UNKNOWN'] }),
       })
+      setSelectedIds(new Set())
       loadHistory()
     } catch (err) { console.error('Purge failed:', err) }
+  }
+
+  const toggleSelect = (id) => setSelectedIds(prev => {
+    const n = new Set(prev)
+    n.has(id) ? n.delete(id) : n.add(id)
+    return n
+  })
+  const toggleSelectAll = () => setSelectedIds(prev =>
+    prev.size === historyList.length ? new Set() : new Set(historyList.map(j => j.analysis_id)))
+
+  const handleDeleteSelected = async () => {
+    const ids = [...selectedIds]
+    if (!ids.length) return
+    if (!confirm(`Delete ${ids.length} selected analysis record(s)? This cannot be undone.`)) return
+    try {
+      await fetch(`${API_BASE}/bulk-delete`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      })
+      setSelectedIds(new Set())
+      loadHistory()
+    } catch (err) { console.error('Bulk delete failed:', err) }
   }
 
   // ── Video Controls ───────────────────────────────────────────────────────────
@@ -589,10 +613,8 @@ export default function VideoAnalyze() {
             </CardRaised>
           </div>
 
-          {/* Main Grid: Left = Video Player + Timeline; Right = Person Cards */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.35fr) minmax(0, 1fr)', gap: '20px' }}>
-
-            {/* Left Column: Annotated Video Player & Interactive Timeline Strip */}
+          {/* Video full-width, then everything else below in equal bounded cards */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <CardRaised style={{ padding: '14px', overflow: 'hidden' }}>
                 <div style={{
@@ -622,7 +644,7 @@ export default function VideoAnalyze() {
                       controls
                       playsInline
                       preload="auto"
-                      style={{ width: '100%', maxHeight: '520px', borderRadius: '12px', display: 'block' }}
+                      style={{ width: '100%', maxHeight: '66vh', borderRadius: '12px', display: 'block' }}
                       src={`${API_BASE}/${currentAnalysisId}/video`}
                       onPlay={() => setIsPlaying(true)}
                       onPause={() => setIsPlaying(false)}
@@ -712,8 +734,8 @@ export default function VideoAnalyze() {
                   </span>
                 </div>
 
-                {/* Timeline Bands Container */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', position: 'relative' }}>
+                {/* Timeline Bands Container — bounded + scrollable for long videos */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', position: 'relative', maxHeight: '300px', overflowY: 'auto', paddingRight: '4px' }}>
                   {analysisDetails.summary?.persons?.map((person) => {
                     const pRows = timelineRows.filter(r => parseInt(r.track_id) === person.track_id)
 
@@ -834,16 +856,16 @@ export default function VideoAnalyze() {
               </CardRaised>
             </div>
 
-            {/* Right Column: Per-Person Breakdown Cards */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            {/* Persons Breakdown — full-width grid of equal cards, bounded + scrollable */}
+            <CardRaised style={{ padding: '16px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '6px' }}>
                 <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>
                   Persons Breakdown ({analysisDetails.summary?.persons?.length || 0})
                 </h3>
-                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Click card to jump to appearance</span>
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Click a card to jump &amp; pause at that appearance</span>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '680px', overflowY: 'auto', paddingRight: '4px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(232px, 1fr))', gap: '10px', maxHeight: '56vh', overflowY: 'auto', paddingRight: '4px' }}>
                 {analysisDetails.summary?.persons?.map((person) => {
                   const notWorking = person.final_verdict === 'not_working'
                   const stateColor = notWorking ? '#ef4444' : (STATE_COLORS[person.final_state] || '#22c55e')
@@ -923,7 +945,7 @@ export default function VideoAnalyze() {
                   )
                 })}
               </div>
-            </div>
+            </CardRaised>
           </div>
 
           {/* Events Table & Styled Executive Report */}
@@ -1142,7 +1164,13 @@ export default function VideoAnalyze() {
         <CardRaised style={{ padding: '24px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', gap: '8px', flexWrap: 'wrap' }}>
             <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>Past Video Analyses</h2>
-            <div style={{ display: 'flex', gap: '8px' }}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {selectedIds.size > 0 && (
+                <Button3D danger onClick={handleDeleteSelected} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
+                  <Trash2 size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                  <BtnTxt>Delete selected ({selectedIds.size})</BtnTxt>
+                </Button3D>
+              )}
               {historyList.some(j => ['CANCELLED', 'FAILED', 'UNKNOWN'].includes(j.status)) && (
                 <Button3D danger onClick={handlePurge} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
                   <Trash2 size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
@@ -1165,6 +1193,12 @@ export default function VideoAnalyze() {
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
                 <thead>
                   <tr style={{ borderBottom: '1px solid var(--glass-border)', textAlign: 'left', color: 'var(--text-muted)' }}>
+                    <th style={{ padding: '10px 8px', width: 34 }}>
+                      <input type="checkbox"
+                        checked={historyList.length > 0 && selectedIds.size === historyList.length}
+                        ref={el => { if (el) el.indeterminate = selectedIds.size > 0 && selectedIds.size < historyList.length }}
+                        onChange={toggleSelectAll} />
+                    </th>
                     <th style={{ padding: '10px 8px' }}>File Name</th>
                     <th style={{ padding: '10px 8px' }}>Analysis ID</th>
                     <th style={{ padding: '10px 8px' }}>Date</th>
@@ -1181,8 +1215,13 @@ export default function VideoAnalyze() {
                     return (
                       <tr
                         key={job.analysis_id}
-                        style={{ borderBottom: '1px solid var(--glass-border-soft)' }}
+                        style={{ borderBottom: '1px solid var(--glass-border-soft)', background: selectedIds.has(job.analysis_id) ? 'var(--accent-soft)' : undefined }}
                       >
+                        <td style={{ padding: '10px 8px' }}>
+                          <input type="checkbox"
+                            checked={selectedIds.has(job.analysis_id)}
+                            onChange={() => toggleSelect(job.analysis_id)} />
+                        </td>
                         <td style={{ padding: '10px 8px', fontWeight: 600 }}>
                           {job.display_name || job.source_filename}
                           {job.display_name && (

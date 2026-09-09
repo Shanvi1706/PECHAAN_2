@@ -22,7 +22,7 @@ from sqlalchemy import func, and_, or_
 
 from ..config import LONG_IDLE_THRESHOLD_SECONDS, logger
 from ..database import get_session
-from ..models import Person, WorkerRole, ActivityLog, ActivityOverride
+from ..models import Person, WorkerRole, ActivityLog, ActivityOverride, ActivitySnapshot
 from ..services.export_service import persons_to_csv, persons_to_xlsx, persons_to_pdf
 
 
@@ -586,6 +586,36 @@ def add_override(person_id: int, body: OverrideIn, db: Session = Depends(get_ses
     db.commit()
     db.refresh(row)
     return {"id": row.id}
+
+
+@router.get("/daily/{person_id}/snapshots")
+def daily_snapshots(person_id: int, date: str = Query(...),
+                    start: Optional[str] = Query(None), end: Optional[str] = Query(None),
+                    limit: int = Query(60, ge=1, le=400),
+                    db: Session = Depends(get_session)):
+    """Person-crop filmstrip for the Daily-Review timeline. Optionally clip to a
+    [start, end] ISO window (used when the reviewer drags a span)."""
+    day_start, day_end = _day_bounds(date)
+    lo, hi = day_start, day_end
+    if start:
+        try: lo = datetime.datetime.fromisoformat(start.replace("Z", "+00:00")).replace(tzinfo=None)
+        except ValueError: pass
+    if end:
+        try: hi = datetime.datetime.fromisoformat(end.replace("Z", "+00:00")).replace(tzinfo=None)
+        except ValueError: pass
+    rows = db.query(ActivitySnapshot).filter(
+        ActivitySnapshot.person_id == person_id,
+        ActivitySnapshot.taken_at >= lo, ActivitySnapshot.taken_at < hi,
+    ).order_by(ActivitySnapshot.taken_at).all()
+    # thin evenly if there are more than `limit`
+    if len(rows) > limit:
+        step = len(rows) / float(limit)
+        rows = [rows[int(i * step)] for i in range(limit)]
+    return [{
+        "id": r.id, "ts": r.taken_at.isoformat(),
+        "url": f"/storage/{r.path}", "verdict": r.verdict or "",
+        "posture": r.posture or "", "camera": r.camera_source or "",
+    } for r in rows]
 
 
 @router.delete("/daily/override/{override_id}")

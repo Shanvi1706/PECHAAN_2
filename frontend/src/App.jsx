@@ -386,7 +386,7 @@ export default function App() {
             </span>
           </div>
         )}
-        <div style={{ flex: 1, overflowY: ['register','datalog','guide','activity','dailyreview'].includes(view) ? 'auto' : 'hidden', overflowX: 'hidden' }}>
+        <div style={{ flex: 1, overflowY: ['register','datalog','guide','activity','dailyreview','analyze'].includes(view) ? 'auto' : 'hidden', overflowX: 'hidden' }}>
           {view === 'live'     && <LiveFeed role={role} />}
           {view === 'datalog'  && <DataLog role={role} />}
           {view === 'register' && <Register onPersonCreated={() => { window.location.hash = 'persons' }} />}

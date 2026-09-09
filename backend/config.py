@@ -130,6 +130,15 @@ POSE_INTERVAL_NETWORK    = float(os.getenv('POSE_INTERVAL_NETWORK', '0.30'))# sl
 POSE_SKIP_IF_NO_FACES    = os.getenv('POSE_SKIP_IF_NO_FACES', 'false').lower() == 'true'
 POSE_GLOBAL_MAX_INFLIGHT = int(os.getenv('POSE_GLOBAL_MAX_INFLIGHT', '2'))  # concurrent heavy inferences across all cameras
 
+# ── Activity review snapshots (PECHAAN 2.0 — Daily Review filmstrip) ──────────
+# Periodically save a small person-crop (with the skeleton + verdict badge burned
+# in) per face-matched worker, so a reviewer can *see* whether they were working.
+ACTIVITY_SNAPSHOT_ENABLED        = os.getenv('ACTIVITY_SNAPSHOT_ENABLED', 'true').lower() == 'true'
+ACTIVITY_SNAPSHOT_INTERVAL       = float(os.getenv('ACTIVITY_SNAPSHOT_INTERVAL', '30'))   # seconds per person
+ACTIVITY_SNAPSHOT_ON_TRANSITION  = os.getenv('ACTIVITY_SNAPSHOT_ON_TRANSITION', 'true').lower() == 'true'
+ACTIVITY_SNAPSHOT_RETENTION_DAYS = int(os.getenv('ACTIVITY_SNAPSHOT_RETENTION_DAYS', '14'))
+ACTIVITY_SNAPSHOT_MAX_WIDTH      = int(os.getenv('ACTIVITY_SNAPSHOT_MAX_WIDTH', '260'))
+
 # ── Smoking / cigarette-pose estimate (PECHAAN 2.0) ──────────────────────────
 # NOT cigarette object detection. A sustained hand-to-mouth gesture: a wrist held
 # near the mouth/nose (normalised by torso length) with an acutely bent elbow,
