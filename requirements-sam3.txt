@@ -1,0 +1,17 @@
+# Optional — SAM 3 concept-search add-on (see README "Third-Party Models — SAM 3").
+# Not needed for the core PECHAAN pipeline. Install only if you want the on-demand
+# text-prompt concept search in Analyse Video / Daily Review.
+#
+#   git clone https://github.com/facebookresearch/sam3 third_party/sam3
+#   ./venv/bin/pip install -r requirements-sam3.txt
+#   ./venv/bin/pip install -e third_party/sam3
+#   ./venv/bin/hf auth login          # after accepting the license on hf.co/facebook/sam3
+
+timm>=1.0.17
+huggingface_hub>=0.24
+ftfy
+regex
+iopath>=0.1.10
+# torch / torchvision are already pulled in by the core requirements (ultralytics).
+# SAM 3 wants torch >= 2.7; upgrade if yours is older:
+#   pip install -U torch torchvision

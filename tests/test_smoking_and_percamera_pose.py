@@ -227,3 +227,20 @@ def test_activity_snapshot_prune_removes_old(tmp_path, monkeypatch):
         assert db.query(ActivitySnapshot).filter_by(day="2000-01-01").count() == 0
     finally:
         db.close()
+
+
+# ── SAM 3 concept-search: degrades gracefully when the package isn't installed ──
+def test_sam3_status_and_segment_degrade_gracefully():
+    from fastapi.testclient import TestClient
+    import backend.main as m
+
+    c = TestClient(m.app)
+    s = c.get("/api/sam3/status")
+    assert s.status_code == 200
+    body = s.json()
+    assert set(body) >= {"installed", "authenticated", "loaded", "chips", "device"}
+    assert isinstance(body["chips"], list) and body["chips"]
+
+    # with no image + no source -> 400 (unless SAM3 actually installed+authed, then 401/other)
+    r = c.post("/api/sam3/segment", data={"prompt": "person", "version": "sam3"})
+    assert r.status_code in (400, 401, 503)

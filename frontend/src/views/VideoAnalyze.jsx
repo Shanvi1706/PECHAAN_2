@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react'
 import {
   CardRaised, Button3D, BtnTxt, Text3D, PulseDot
 } from '../components/Neumorph.jsx'
+import Sam3Panel, { drawSam3Overlay } from '../components/Sam3Panel.jsx'
 import {
   Upload, FileVideo, Play, Pause, X, RotateCcw, Clock, Users, Activity,
   Download, Trash2, CheckCircle2, AlertTriangle, RefreshCw, FileText,
@@ -74,6 +75,8 @@ export default function VideoAnalyze() {
   const [previewSnapshot, setPreviewSnapshot] = useState(null)
 
   const videoRef = useRef(null)
+  const sam3CanvasRef = useRef(null)
+  const [sam3Result, setSam3Result] = useState(null)
   const fileInputRef = useRef(null)
 
   // ── Load History ─────────────────────────────────────────────────────────────
@@ -323,6 +326,15 @@ export default function VideoAnalyze() {
   }
 
   const dur = analysisDetails?.summary?.duration_seconds || videoDuration || 1.0
+
+  // redraw the SAM 3 overlay whenever the result or the layout changes
+  useEffect(() => {
+    const redraw = () => drawSam3Overlay(sam3CanvasRef.current, videoRef.current, sam3Result)
+    redraw()
+    window.addEventListener('resize', redraw)
+    const id = setInterval(redraw, 500)   // catch late video layout
+    return () => { window.removeEventListener('resize', redraw); clearInterval(id) }
+  }, [sam3Result])
 
   return (
     <div style={{ padding: '24px', maxWidth: '1440px', margin: '0 auto', color: 'var(--text)' }}>
@@ -639,19 +651,23 @@ export default function VideoAnalyze() {
                       </a>
                     </div>
                   ) : (
-                    <video
-                      ref={videoRef}
-                      controls
-                      playsInline
-                      preload="auto"
-                      style={{ width: '100%', maxHeight: '66vh', borderRadius: '12px', display: 'block' }}
-                      src={`${API_BASE}/${currentAnalysisId}/video`}
-                      onPlay={() => setIsPlaying(true)}
-                      onPause={() => setIsPlaying(false)}
-                      onTimeUpdate={(e) => setCurrentTime(e.target.currentTime)}
-                      onLoadedMetadata={(e) => setVideoDuration(e.target.duration)}
-                      onError={() => setVideoError(true)}
-                    />
+                    <div style={{ position: 'relative', width: '100%' }}>
+                      <video
+                        ref={videoRef}
+                        controls
+                        playsInline
+                        preload="auto"
+                        style={{ width: '100%', maxHeight: '66vh', borderRadius: '12px', display: 'block' }}
+                        src={`${API_BASE}/${currentAnalysisId}/video`}
+                        onPlay={() => { setIsPlaying(true); setSam3Result(null) }}
+                        onPause={() => setIsPlaying(false)}
+                        onSeeked={() => setSam3Result(null)}
+                        onTimeUpdate={(e) => setCurrentTime(e.target.currentTime)}
+                        onLoadedMetadata={(e) => setVideoDuration(e.target.duration)}
+                        onError={() => setVideoError(true)}
+                      />
+                      <canvas ref={sam3CanvasRef} style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }} />
+                    </div>
                   )}
                 </div>
 
@@ -721,6 +737,11 @@ export default function VideoAnalyze() {
                   </div>
                 </div>
               </CardRaised>
+
+              {/* SAM 3 — on-demand concept search on the paused frame */}
+              {!videoError && (
+                <Sam3Panel mediaRef={videoRef} onResult={setSam3Result} />
+              )}
 
               {/* Interactive Timeline Strip with Live Playhead */}
               <CardRaised style={{ padding: '16px' }}>

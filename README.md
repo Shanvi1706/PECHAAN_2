@@ -572,7 +572,12 @@ Open **http://localhost:5173** — add a camera on the **Cameras** page, registe
 
 ## ✦ PECHAAN 2.0 Changelog
 
-### Latest — Repo reorg
+### Latest — SAM 3 concept search (optional)
+
+- New **`/api/sam3/*`** + a `SAM 3 concept search` panel under the Analyse Video player and an **"Ask SAM 3"** button on Daily-Review snapshots. Type a short phrase (chips: `lying down`, `on a phone`, `sleeping`, `sitting on the floor`, `smoking`, or free text) → the current paused frame is sent to Meta's SAM 3, and every matching person is outlined on an overlay canvas with a confidence score.
+- Fully **lazy + optional**: no `torch`/`sam3` import until you press Run; `cuda → mps → cpu` auto-detect; clear "not installed / not authenticated" state with the exact setup commands. Not part of the live pipeline. See *Third-Party Models — SAM 3*.
+
+### Repo reorg
 
 - Deleted the stale flattened **1.x mirror at the repo root** (`/main.py` v1.2.6, `/routers/`, `/services/`, `/config.py`, `/models.py`, …). Everything already ran from `backend/`; nothing imported the root copies.
 - Vendored **SAM 3** moved to `third_party/sam3/` (inner `.git` removed) and **git-ignored** — clone it locally, see *Third-Party Models*.
