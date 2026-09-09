@@ -145,9 +145,15 @@ export default function Sam3Panel({ mediaRef, onResult, compact = false, onClose
           </div>
           {err && <div style={{ marginTop: 8, fontSize: '0.74rem', color: 'var(--danger)' }}>{err}</div>}
           {result && (
-            <div style={{ marginTop: 8, fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+            <div style={{ marginTop: 8, fontSize: '0.74rem', color: 'var(--text-muted)', lineHeight: 1.6 }}>
               <strong style={{ color: result.count ? 'var(--accent)' : 'var(--text-subtle)' }}>{result.count}</strong>
               {' '}match{result.count === 1 ? '' : 'es'} for “{result.prompt}” · {result.elapsed_ms} ms · {result.device}
+              {result.low_confidence && (
+                <div style={{ color: 'var(--warning, #fbbf24)', fontSize: '0.68rem' }}>
+                  running off-GPU — scores are unreliable{typeof result.threshold === 'number' ? ` (cut-off ${result.threshold})` : ''}.
+                  {result.count === 0 && ' Nothing cleared the cut-off — set SAM3_CONF=0.0 in .env and restart to force-draw the top guesses.'}
+                </div>
+              )}
             </div>
           )}
         </>

@@ -41,9 +41,28 @@ PROMPT_CHIPS = [
 # SAM 3 is a CUDA-only model. It *runs* off-CUDA with the compat shims below, but
 # the presence/class scoring collapses (~0.1 for everything) and MPS asserts on
 # unimplemented ops — so non-CUDA is gated behind an explicit opt-in and clearly
-# labelled unreliable.
-_ALLOW_NON_CUDA = os.getenv("SAM3_ALLOW_NON_CUDA", "0").lower() in ("1", "true", "yes")
-_FORCE_DEVICE = os.getenv("SAM3_DEVICE", "").strip().lower() or None
+# labelled unreliable. Both are read live from the environment.
+def _allow_non_cuda() -> bool:
+    return os.getenv("SAM3_ALLOW_NON_CUDA", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _forced_device() -> Optional[str]:
+    d = os.getenv("SAM3_DEVICE", "").strip().lower()
+    return d if d in ("cuda", "mps", "cpu") else None
+
+
+def _conf_threshold(device: str) -> float:
+    """Score cut-off for a detection to be returned. On CUDA the presence/class
+    scoring is calibrated (~0.5 is right). Off CUDA it collapses to ~0.1 for
+    everything, so 0.5 filters out *every* match and you see nothing — drop it
+    right down so at least the top guesses draw. Override with SAM3_CONF."""
+    env = os.getenv("SAM3_CONF", "").strip()
+    if env:
+        try:
+            return max(0.0, min(1.0, float(env)))
+        except ValueError:
+            pass
+    return 0.5 if device == "cuda" else 0.05
 
 
 def _detect_device() -> str:
@@ -59,9 +78,7 @@ def _detect_device() -> str:
 
 
 def _pick_device() -> str:
-    if _FORCE_DEVICE in ("cuda", "mps", "cpu"):
-        return _FORCE_DEVICE
-    return _detect_device()
+    return _forced_device() or _detect_device()
 
 
 def _usable() -> tuple[bool, str]:
@@ -69,12 +86,14 @@ def _usable() -> tuple[bool, str]:
     dev = _pick_device()
     if dev == "cuda":
         return True, ""
-    if _ALLOW_NON_CUDA:
-        return True, (f"Running on {dev} — SAM 3 is CUDA-only; scores are unreliable "
-                      "and it may be very slow. For real use, run on an NVIDIA GPU.")
+    if _allow_non_cuda():
+        return True, (f"SAM3_ALLOW_NON_CUDA is on — running on {dev}. SAM 3 is CUDA-only; "
+                      "scores are unreliable (~0.1 for everything) and it is slow. "
+                      "For real use, run on an NVIDIA GPU.")
     return False, ("SAM 3 needs an NVIDIA CUDA GPU — this machine has none. "
                    "It's wired up and will work when you point it at a CUDA box. "
-                   "To experiment anyway (low-confidence output), set SAM3_ALLOW_NON_CUDA=1.")
+                   "To experiment anyway (low-confidence output), set SAM3_ALLOW_NON_CUDA=1 "
+                   "in .env and restart the backend.")
 
 
 def status() -> Dict[str, Any]:
@@ -308,7 +327,9 @@ def _ensure_model(version: str = "sam3"):
                     if isinstance(_m, (torch.nn.Linear, torch.nn.LayerNorm,
                                        torch.nn.Conv2d, torch.nn.Conv1d)):
                         _m.register_forward_pre_hook(_coerce_input_dtype)
-        processor = Sam3Processor(model, device=device, confidence_threshold=0.5)
+        conf = _conf_threshold(device)
+        logger.info(f"SAM 3: confidence_threshold={conf} (device={device})")
+        processor = Sam3Processor(model, device=device, confidence_threshold=conf)
         _state.update(model=model, processor=processor, version=version, device=device, error=None)
         logger.info(f"SAM 3: model ready in {time.time() - t0:.1f}s")
         return model, processor
@@ -373,15 +394,18 @@ def segment(image_bgr, prompt: str, version: str = "sam3", max_dets: int = 40) -
                 d["polygons"] = _masks_to_polygons(m[i])
             dets.append(d)
 
+    dev = _state["device"] or "cpu"
     return {
         "prompt": prompt,
         "version": version,
-        "device": _state["device"],
+        "device": dev,
         "image_w": w,
         "image_h": h,
         "count": len(dets),
         "elapsed_ms": elapsed,
         "detections": dets,
+        "threshold": _conf_threshold(dev),
+        "low_confidence": dev != "cuda",
     }
 
 
