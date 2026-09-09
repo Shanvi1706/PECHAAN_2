@@ -88,7 +88,7 @@ export default function Sam3Panel({ mediaRef, onResult, compact = false, onClose
     finally { setBusy(false) }
   }
 
-  const notReady = status && (!status.installed || !status.authenticated)
+  const notReady = status && (!status.installed || !status.authenticated || status.usable === false)
 
   return (
     <div className="glass-inset" style={{ padding: compact ? '12px 14px' : '16px 18px', position: 'relative' }}>
@@ -105,11 +105,13 @@ export default function Sam3Panel({ mediaRef, onResult, compact = false, onClose
       {notReady ? (
         <div style={{ fontSize: '0.74rem', color: 'var(--text-subtle)', marginTop: 8, lineHeight: 1.6 }}>
           {status.note}
-          <div style={{ marginTop: 6, fontFamily: "'JetBrains Mono', monospace", fontSize: '0.66rem', background: 'var(--surface-3)', padding: '8px 10px', borderRadius: 6, overflowX: 'auto', whiteSpace: 'pre' }}>
+          {!status.installed && (
+            <div style={{ marginTop: 6, fontFamily: "'JetBrains Mono', monospace", fontSize: '0.66rem', background: 'var(--surface-3)', padding: '8px 10px', borderRadius: 6, overflowX: 'auto', whiteSpace: 'pre' }}>
 {`git clone https://github.com/facebookresearch/sam3 third_party/sam3
-./venv/bin/pip install -e third_party/sam3 timm huggingface_hub
+./venv/bin/pip install -r requirements-sam3.txt && ./venv/bin/pip install --no-deps -e third_party/sam3
 ./venv/bin/hf auth login   # accept license at hf.co/facebook/sam3 first`}
-          </div>
+            </div>
+          )}
         </div>
       ) : (
         <>

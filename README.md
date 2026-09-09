@@ -472,14 +472,20 @@ Pose models: YOLOX-nano and RTMPose-m are Apache-2.0 licensed; face models come 
 
 [SAM 3](https://github.com/facebookresearch/sam3) (Meta "Segment Anything with Concepts") is an **optional** add-on for **on-demand text-prompt concept search** — e.g. type *"person lying down"* or *"person on phone"* and highlight matching people in a video frame or a Daily-Review snapshot. It is **not** part of the live pipeline and **not** an activity classifier.
 
-**Hardware reality:** SAM 3 targets an NVIDIA CUDA GPU. It has no MPS/Metal code path, so on Apple Silicon it runs via CPU/MPS-fallback at **~2–8 s per frame** — usable only for the on-demand button, never for live video. The service auto-detects `cuda → mps → cpu`.
+**Hardware reality — SAM 3 is CUDA-only.** It has no MPS/Metal path and relies on
+CUDA bf16 autocast for its scoring head. Forced onto CPU/MPS it *runs* but the
+presence/class scores collapse (≈0.1 for everything) and MPS asserts on
+unimplemented ops. So the service **refuses to run without an NVIDIA GPU** and the
+panel says so. Everything is wired up — point it at a CUDA box and it just works.
+To experiment on non-CUDA anyway (low-confidence output): `SAM3_ALLOW_NON_CUDA=1`.
 
 **Setup (free):**
 
 ```bash
 # 1. Vendored code (git-ignored — not committed)
 git clone https://github.com/facebookresearch/sam3 third_party/sam3
-./venv/bin/pip install -e third_party/sam3 timm huggingface_hub
+./venv/bin/pip install -r requirements-sam3.txt
+./venv/bin/pip install --no-deps -e third_party/sam3     # --no-deps keeps numpy 2.x
 
 # 2. Gated weights — accept the SAM License once, then authenticate
 #    https://huggingface.co/facebook/sam3   (click "Agree and access repository")
@@ -487,7 +493,9 @@ git clone https://github.com/facebookresearch/sam3 third_party/sam3
 ./venv/bin/hf auth login          # paste the token   (or set HF_TOKEN in .env)
 ```
 
-First use downloads `sam3.pt` (~2–4 GB) into the HuggingFace cache. Without setup, the SAM 3 panel shows *"not authenticated"* and nothing else is affected.
+First use downloads `sam3.pt` (~3 GB) into the HuggingFace cache. Without setup, the
+SAM 3 panel shows the reason (not installed / not authenticated / no CUDA) and
+nothing else is affected.
 
 ---
 
@@ -572,10 +580,10 @@ Open **http://localhost:5173** — add a camera on the **Cameras** page, registe
 
 ## ✦ PECHAAN 2.0 Changelog
 
-### Latest — SAM 3 concept search (optional)
+### Latest — SAM 3 concept search (optional, CUDA-only)
 
-- New **`/api/sam3/*`** + a `SAM 3 concept search` panel under the Analyse Video player and an **"Ask SAM 3"** button on Daily-Review snapshots. Type a short phrase (chips: `lying down`, `on a phone`, `sleeping`, `sitting on the floor`, `smoking`, or free text) → the current paused frame is sent to Meta's SAM 3, and every matching person is outlined on an overlay canvas with a confidence score.
-- Fully **lazy + optional**: no `torch`/`sam3` import until you press Run; `cuda → mps → cpu` auto-detect; clear "not installed / not authenticated" state with the exact setup commands. Not part of the live pipeline. See *Third-Party Models — SAM 3*.
+- New **`/api/sam3/*`** + a `SAM 3 concept search` panel under the Analyse Video player and an **"Ask SAM 3"** button on Daily-Review snapshots. Type a short phrase (chips: `lying down`, `on a phone`, `sleeping`, `sitting on the floor`, `smoking`, or free text) → the current paused frame is sent to Meta's SAM 3, matching people are outlined on an overlay canvas with a confidence score.
+- Fully **lazy + optional**: no `torch`/`sam3` import until you press Run. **SAM 3 is CUDA-only** — verified it runs on Apple Silicon only with a stack of compat shims (triton stub, `device="cuda"` redirect, fp32 forcing, `pin_memory` no-op) *and even then the scores are unusable*, so the service refuses non-CUDA by default with a clear message (`SAM3_ALLOW_NON_CUDA=1` to override). Works out of the box on an NVIDIA GPU. Not part of the live pipeline. See *Third-Party Models — SAM 3*.
 
 ### Repo reorg
 

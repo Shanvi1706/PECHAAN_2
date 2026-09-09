@@ -1,17 +1,24 @@
-# Optional — SAM 3 concept-search add-on (see README "Third-Party Models — SAM 3").
-# Not needed for the core PECHAAN pipeline. Install only if you want the on-demand
-# text-prompt concept search in Analyse Video / Daily Review.
+# Optional — SAM 3 concept-search add-on. See README "Third-Party Models — SAM 3".
+# Not needed for the core PECHAAN pipeline.
 #
 #   git clone https://github.com/facebookresearch/sam3 third_party/sam3
 #   ./venv/bin/pip install -r requirements-sam3.txt
-#   ./venv/bin/pip install -e third_party/sam3
-#   ./venv/bin/hf auth login          # after accepting the license on hf.co/facebook/sam3
+#   ./venv/bin/pip install --no-deps -e third_party/sam3      # --no-deps keeps numpy 2.x
+#   ./venv/bin/hf auth login       # after accepting the license at hf.co/facebook/sam3
+#
+# NOTE: SAM 3 is a CUDA-only model. On a machine with no NVIDIA GPU it will refuse
+# to run (set SAM3_ALLOW_NON_CUDA=1 to experiment — output is low-confidence).
 
+# sam3 pins numpy<2, but PECHAAN needs numpy 2.x (opencv / onnxruntime / ultralytics).
+# Installing sam3 with --no-deps + this list keeps numpy 2.x intact.
 timm>=1.0.17
 huggingface_hub>=0.24
 ftfy
 regex
 iopath>=0.1.10
-# torch / torchvision are already pulled in by the core requirements (ultralytics).
-# SAM 3 wants torch >= 2.7; upgrade if yours is older:
-#   pip install -U torch torchvision
+safetensors
+einops
+pycocotools
+# sam3 uses pkg_resources, removed from setuptools >= 81
+"setuptools>=77,<81"
+# SAM 3 wants torch >= 2.7 (already satisfied by the core requirements' ultralytics).

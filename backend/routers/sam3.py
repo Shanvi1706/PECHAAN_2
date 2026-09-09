@@ -85,6 +85,8 @@ async def sam3_segment(
         raise HTTPException(503, st.get("note") or "SAM 3 not installed")
     if not st["authenticated"]:
         raise HTTPException(401, st.get("note") or "SAM 3 not authenticated")
+    if not st.get("usable", True):
+        raise HTTPException(503, st.get("note") or "SAM 3 needs an NVIDIA CUDA GPU")
 
     if file is not None:
         raw = await file.read()
