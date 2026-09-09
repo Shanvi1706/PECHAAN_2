@@ -477,25 +477,38 @@ CUDA bf16 autocast for its scoring head. Forced onto CPU/MPS it *runs* but the
 presence/class scores collapse (≈0.1 for everything) and MPS asserts on
 unimplemented ops. So the service **refuses to run without an NVIDIA GPU** and the
 panel says so. Everything is wired up — point it at a CUDA box and it just works.
-To experiment on non-CUDA anyway (low-confidence output): `SAM3_ALLOW_NON_CUDA=1`.
 
 **Setup (free):**
 
 ```bash
 # 1. Vendored code (git-ignored — not committed)
 git clone https://github.com/facebookresearch/sam3 third_party/sam3
-./venv/bin/pip install -r requirements-sam3.txt
-./venv/bin/pip install --no-deps -e third_party/sam3     # --no-deps keeps numpy 2.x
 
-# 2. Gated weights — accept the SAM License once, then authenticate
+# 2. Python deps — install the SAM 3 requirements file, THEN the package with
+#    --no-deps so it can't downgrade numpy 2.x (opencv / onnxruntime need it)
+./venv/bin/pip install -r requirements-sam3.txt
+./venv/bin/pip install --no-deps -e third_party/sam3
+
+# 3. Gated weights — accept the SAM License once, then authenticate
 #    https://huggingface.co/facebook/sam3   (click "Agree and access repository")
 #    https://huggingface.co/settings/tokens (create a READ token)
+./venv/bin/pip install -U huggingface_hub
 ./venv/bin/hf auth login          # paste the token   (or set HF_TOKEN in .env)
 ```
 
 First use downloads `sam3.pt` (~3 GB) into the HuggingFace cache. Without setup, the
 SAM 3 panel shows the reason (not installed / not authenticated / no CUDA) and
 nothing else is affected.
+
+**Experiment without a GPU (optional, output is rough).** Set these in `.env` and
+restart the backend — SAM 3 will then run on CPU/MPS and draw its best guesses,
+but scores are unreliable so don't trust the results:
+
+| `.env` var | value | effect |
+|---|---|---|
+| `SAM3_ALLOW_NON_CUDA` | `1` | let the service start without an NVIDIA GPU |
+| `SAM3_DEVICE` | `cpu` \| `mps` \| *(blank)* | force a device; blank auto-detects. `cpu` avoids MPS "operator not supported" fallbacks |
+| `SAM3_CONF` | `0.05` (default off-CUDA) → `0.0` | score cut-off for a match to be drawn; lower it if nothing shows |
 
 ---
 
@@ -580,10 +593,11 @@ Open **http://localhost:5173** — add a camera on the **Cameras** page, registe
 
 ## ✦ PECHAAN 2.0 Changelog
 
-### Latest — SAM 3 concept search (optional, CUDA-only)
+### Latest — SAM 3 concept search (optional)
 
-- New **`/api/sam3/*`** + a `SAM 3 concept search` panel under the Analyse Video player and an **"Ask SAM 3"** button on Daily-Review snapshots. Type a short phrase (chips: `lying down`, `on a phone`, `sleeping`, `sitting on the floor`, `smoking`, or free text) → the current paused frame is sent to Meta's SAM 3, matching people are outlined on an overlay canvas with a confidence score.
-- Fully **lazy + optional**: no `torch`/`sam3` import until you press Run. **SAM 3 is CUDA-only** — verified it runs on Apple Silicon only with a stack of compat shims (triton stub, `device="cuda"` redirect, fp32 forcing, `pin_memory` no-op) *and even then the scores are unusable*, so the service refuses non-CUDA by default with a clear message (`SAM3_ALLOW_NON_CUDA=1` to override). Works out of the box on an NVIDIA GPU. Not part of the live pipeline. See *Third-Party Models — SAM 3*.
+- New **`/api/sam3/*`** + a `SAM 3 concept search` panel under the Analyse Video player and an **"Ask SAM 3"** button on Daily-Review snapshots. Type a short phrase (chips: `lying down`, `on a phone`, `sleeping`, `sitting on the floor`, `smoking`, or free text) → the current paused frame is sent to Meta's SAM 3, and every matching person is outlined on an overlay canvas with a confidence score.
+- Fully **lazy + optional**: no `torch`/`sam3` import until you press Run; `cuda → mps → cpu` auto-detect; clear "not installed / not authenticated / no CUDA" state with the exact setup commands. Not part of the live pipeline. See *Third-Party Models — SAM 3*.
+- **SAM 3 is CUDA-only** — verified it runs on Apple Silicon only behind a stack of compat shims (triton stub, `device="cuda"` redirect, fp32 forcing, `pin_memory` no-op) *and even then the scores are unusable*, so the service refuses non-CUDA by default. `.env` escape hatches for experimenting off-GPU: `SAM3_ALLOW_NON_CUDA=1`, `SAM3_DEVICE=cpu|mps`, `SAM3_CONF=0.0` (score cut-off). Works out of the box on an NVIDIA GPU with none of these set.
 
 ### Repo reorg
 
