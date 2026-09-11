@@ -395,14 +395,13 @@ def _get_yolo_pose(engine: str):
         if engine in _yolo_models:
             return _yolo_models[engine]
         try:
-            import torch
             from ultralytics import YOLO
             path = (BASE_DIR / rel)
             if not path.is_file():
                 logger.error(f'YOLO pose weights not found: {path}')
                 _yolo_models[engine] = None
                 return None
-            dev = 'cuda:0' if torch.cuda.is_available() else ('mps' if torch.backends.mps.is_available() else 'cpu')
+            dev = get_runtime_manager().get_torch_device()
             model = YOLO(str(path))
             _yolo_models[engine] = (model, dev)
             logger.info(f'YOLOv8 pose loaded: {path.name} on {dev}')

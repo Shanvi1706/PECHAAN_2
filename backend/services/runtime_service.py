@@ -162,6 +162,29 @@ class RuntimeManager:
             return available + ['CPUExecutionProvider']
         return ['CPUExecutionProvider']
 
+    def get_torch_device(self) -> str:
+        """PyTorch device string ('cuda:0' / 'mps' / 'cpu'), mode-aware.
+
+        Mirrors get_providers()'s ONNX-EP logic for the torch-backed models
+        (pose_estimator's yolo engine, video_analysis's offline pipeline) —
+        same auto/gpu/cpu mode, same cpu-forces-cpu behavior. Matches the
+        exact string convention both call sites already use.
+
+        Note: unlike get_providers(), this only probes CUDA/MPS. A GPU that
+        ONNX reaches via DirectML/ROCm/OpenVINO (so has_gpu() is True) still
+        resolves to 'cpu' here — torch has no generic availability check for
+        those backends. Pre-existing blind spot in both call sites this
+        wraps, not introduced by this method. See LEVEL1_STATUS.md.
+        """
+        if self._mode == 'cpu':
+            return 'cpu'
+        import torch
+        if torch.cuda.is_available():
+            return 'cuda:0'
+        if torch.backends.mps.is_available():
+            return 'mps'
+        return 'cpu'
+
     _PROVIDER_LABELS = {
         'CUDAExecutionProvider':    'CUDA (NVIDIA GPU)',
         'TensorrtExecutionProvider':'TensorRT (NVIDIA GPU)',

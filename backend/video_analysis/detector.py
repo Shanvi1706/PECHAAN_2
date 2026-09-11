@@ -6,6 +6,7 @@ import numpy as np
 import torch
 
 from .config import VideoAnalysisConfig
+from ..services.runtime_service import get_runtime_manager
 
 logger = logging.getLogger("pechaan.video_analysis.detector")
 
@@ -26,11 +27,7 @@ class MultiPersonPoseDetector:
     def _resolve_device(self, user_device: str) -> str:
         if user_device != "auto":
             return user_device
-        if torch.cuda.is_available():
-            return "cuda:0"
-        if torch.backends.mps.is_available():
-            return "mps"
-        return "cpu"
+        return get_runtime_manager().get_torch_device()
 
     def _load_model(self):
         from ultralytics import YOLO
