@@ -107,6 +107,13 @@ Thumbs.db
 # Vendored / optional third-party models (SAM 3 etc. — clone locally, see README)
 third_party/
 
+# 100DOH proof-of-concept: standalone third-party git clones (own .git dirs —
+# `git add` would create a broken gitlink, not track their contents) plus
+# duplicated *.pth checkpoints and *.mp4 test assets already covered above.
+# See LEVEL0_BASELINE.md. Not yet integrated into backend/ (LEVEL 4 does that).
+hand_object_detector/
+hand_object_detector_pytorch/
+
 # HuggingFace / Torch caches if placed in-repo
 .cache/
 *.hf_cache/
