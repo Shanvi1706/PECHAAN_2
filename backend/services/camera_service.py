@@ -21,12 +21,12 @@ import time
 from collections import deque
 
 from ..config import (
-    CAMERA_INDEX, CCTV_RTSP_URLS, RECOGNITION_INTERVAL,
-    NETWORK_CAM_RECOGNITION_INTERVAL,
+    CAMERA_INDEX, CCTV_RTSP_URLS,
     CAMERA_CAPTURE_WIDTH, CAMERA_CAPTURE_HEIGHT,
     SIMILARITY_THRESHOLD, STORAGE_DIR, CPU_COUNT, logger,
     BOX_SMOOTHING, get_pose_enabled,
     POSE_INTERVAL, POSE_INTERVAL_NETWORK, POSE_SKIP_IF_NO_FACES,
+    FACE_DETECT_INTERVAL,
     ACTIVITY_SNAPSHOT_ENABLED, ACTIVITY_SNAPSHOT_INTERVAL,
     ACTIVITY_SNAPSHOT_ON_TRANSITION, ACTIVITY_SNAPSHOT_RETENTION_DAYS,
     ACTIVITY_SNAPSHOT_MAX_WIDTH,
@@ -602,7 +602,7 @@ def _write_log(person_id, person_name, person_type, status, similarity, camera_s
             p = db.query(Person).filter(Person.id == person_id).first()
             if p is not None and (p.person_type or '').lower() == 'suspect':
                 try:
-                    get_camera_manager().get_event_queue().put({
+                    get_camera_manager().get_event_queue().put_nowait({
                         'type':               'suspect_detected',
                         'person_id':          person_id,
                         'person_name':        person_name,
@@ -973,8 +973,15 @@ class _FaceTracker:
                 tr.box = moved
 
     def cull(self, now):
-        self._tracks = [t for t in self._tracks
-                        if now - t.last_seen <= self.MAX_MISS]
+        """Drop stale tracks and return the ids that were dropped, so callers
+        can evict any per-track state they're keeping outside this class
+        (e.g. CameraSource._unknown_seq_map) instead of it accumulating for
+        the lifetime of the process."""
+        kept, dropped = [], []
+        for t in self._tracks:
+            (kept if now - t.last_seen <= self.MAX_MISS else dropped).append(t)
+        self._tracks = kept
+        return [t.id for t in dropped]
 
     def active(self):
         return self._tracks
@@ -994,7 +1001,7 @@ class AsyncDetector:
         result = ad.take()      # latest results or None
     """
 
-    def __init__(self, detector, recognizer, camera_label=None):
+    def __init__(self, detector, recognizer, camera_label=None, interval=None):
         self._detector    = detector
         self._recognizer  = recognizer
         self._camera_label = camera_label
@@ -1004,6 +1011,9 @@ class AsyncDetector:
         self._seen        = 0
         self._lock        = threading.Lock()
         self._running     = True
+        # Minimum seconds between detection cycles — 0 (default) preserves the
+        # original flat-out behavior; see FACE_DETECT_INTERVAL in config.py.
+        self._interval    = FACE_DETECT_INTERVAL if interval is None else interval
         self._thread      = threading.Thread(target=self._run, daemon=True,
                                              name='async-detector')
         self._thread.start()
@@ -1039,6 +1049,7 @@ class AsyncDetector:
             if self._detector is None:
                 continue
 
+            t0 = time.time()
             try:
                 boxes, scores, kpss = self._detector.detect(frame)
 
@@ -1068,6 +1079,10 @@ class AsyncDetector:
 
             except Exception as exc:
                 logger.debug(f'AsyncDetector error: {exc}')
+
+            if self._interval > 0:
+                dt = time.time() - t0
+                time.sleep(max(0.0, self._interval - dt))
 
     def _run_recognition(self, img, valid):
         """Run recognition on valid detections and queue log entries."""
@@ -1160,18 +1175,12 @@ class CameraSource:
         self.fps            = 0.0
         self.faces_detected = 0
         self._frame_count   = 0
-        self._recog_cache: list = []
         self.live_faces:   list = []   # [{'name': str, 'status': str, 'sim': float}]
         self.live_activity: list = []  # [{'name','state','posture','raw','confidence','long_idle'}]
         self._unknown_seq_counter = 0
         self._unknown_seq_map: dict[int, int] = {}
         self._unknown_crops: deque = deque(maxlen=60)
         self._recent_unknown: deque = deque(maxlen=150)
-
-        self._recognition_interval = (
-            NETWORK_CAM_RECOGNITION_INTERVAL if isinstance(url, str)
-            else RECOGNITION_INTERVAL
-        )
 
         # PECHAAN 2.0: Pose estimation + activity recognition
         self._pose_estimator = None
@@ -1510,7 +1519,8 @@ class CameraSource:
                         tracker.track_flow(prev_gray, gray)
 
                     prev_gray = gray
-                    tracker.cull(now_t)
+                    for dead_id in tracker.cull(now_t):
+                        self._unknown_seq_map.pop(dead_id, None)
 
                     # PECHAAN 2.0: Pose estimation + activity recognition (per camera)
                     activity_results = []
@@ -1727,118 +1737,6 @@ class CameraSource:
             h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
             logger.info(f'[cam-{self.source_id}] capture resolution: {w}x{h}')
         return cap
-
-    def _process(self, raw, annotated, detector, recognizer):
-        # Lighting normalisation before detection
-        proc  = raw.copy()
-        ycc   = cv2.cvtColor(proc, cv2.COLOR_BGR2YCrCb)
-        ycc[:, :, 0] = cv2.equalizeHist(ycc[:, :, 0])
-        proc  = cv2.cvtColor(ycc, cv2.COLOR_YCrCb2BGR)
-
-        boxes, scores, kpss = detector.detect(proc)
-
-        valid = [
-            (b, s, k) for b, s, k in zip(boxes, scores, kpss)
-            if (b[2]-b[0]) >= 40 and (b[3]-b[1]) >= 40 and s >= 0.5
-        ]
-        self.faces_detected = len(valid)
-        if not valid:
-            self.live_faces = []
-
-        run_recog = (
-            self._frame_count % self._recognition_interval == 0
-            and recognizer is not None
-            and len(valid) > 0
-        )
-        if run_recog:
-            self._run_recognition(raw, valid, recognizer)
-        else:
-            new_cache = []
-            for box, _score, _kp in valid:
-                x1, y1, x2, y2 = box
-                cx, cy = (x1+x2)/2, (y1+y2)/2
-                best_match = None
-                best_dist = 60 * 60
-                if isinstance(self._recog_cache, list):
-                    for cached in self._recog_cache:
-                        cx_c, cy_c = (cached['box'][0]+cached['box'][2])/2, (cached['box'][1]+cached['box'][3])/2
-                        dist = (cx - cx_c)**2 + (cy - cy_c)**2
-                        if dist < best_dist:
-                            best_dist = dist
-                            best_match = cached
-                if best_match:
-                    new_cache.append({'box': box, 'pid': best_match['pid'], 'name': best_match['name'], 'sim': best_match['sim'], 'status': best_match['status'], 'person_type': best_match.get('person_type')})
-                else:
-                    new_cache.append({'box': box, 'pid': None, 'name': None, 'sim': 0.0, 'status': 'unknown', 'person_type': None})
-            self._recog_cache = new_cache
-
-        for item in self._recog_cache:
-            x1, y1, x2, y2 = item['box']
-            is_arch = item.get('pid') in _archived_cache
-            self._draw(annotated, x1, y1, x2, y2, item['name'], item['sim'],
-                       item['status'], archived=is_arch)
-
-        return annotated
-
-    def _run_recognition(self, img, valid, recognizer):
-        try:
-            from insightface.utils import face_align
-            _align = True
-        except ImportError:
-            _align = False
-
-        new_cache = []
-        for box, score, kp in valid:
-            x1, y1, x2, y2 = box
-
-            if score < 0.7:
-                new_cache.append({'box': box, 'pid': None, 'name': None, 'sim': 0.0, 'status': 'unknown', 'person_type': None})
-                _queue_log(None, 'UNKNOWN', None, 'unknown', 0.0, self.label, None)
-                continue
-
-            try:
-                if _align and kp is not None:
-                    face_img = face_align.norm_crop(img, landmark=kp)
-                else:
-                    face_img = img[max(0, y1):y2, max(0, x1):x2]
-                    if face_img.size == 0:
-                        continue
-
-                emb = recognizer.get_embedding(face_img)
-
-                with _cache_lock:
-                    from ..config import get_threshold as _get_thresh
-                    pid, name, sim, status = match_embedding(
-                        emb, dict(_emb_cache), dict(_name_cache), _get_thresh()
-                    )
-                    person_type = _type_cache.get(pid) if pid else None
-
-                new_cache.append({'box': box, 'pid': pid, 'name': name, 'sim': sim, 'status': status, 'person_type': person_type})
-
-                if status in ('known', 'uncertain'):
-                    _queue_log(pid, name, person_type, status, sim, self.label, img)
-                else:
-                    _queue_log(None, 'UNKNOWN', None, 'unknown', sim, self.label, None)
-
-            except Exception as exc:
-                logger.debug(f'Recognition error: {exc}')
-                new_cache.append({'box': box, 'pid': None, 'name': None, 'sim': 0.0, 'status': 'unknown', 'person_type': None})
-
-        self._recog_cache = new_cache
-        live = []
-        for v in new_cache:
-            if v['status'] == 'unknown':
-                live.append({'name': 'UNKNOWN', 'status': 'unknown', 'sim': 0.0,
-                             'person_type': None, 'archived': False})
-            else:
-                live.append({
-                    'name': v['name'],
-                    'status': v['status'],
-                    'sim': round(float(v['sim'] or 0), 4),
-                    'person_type': v.get('person_type'),
-                    'archived': v.get('pid') in _archived_cache,
-                })
-        self.live_faces = live
 
     # ── Drawing ───────────────────────────────────────────────────────────────
 
@@ -2072,11 +1970,14 @@ class _CameraDiscovery:
             # Newly appeared cameras
             for d in current:
                 if d['index'] not in prev_indices:
-                    self._manager._event_queue.put({
-                        'type':  'camera_discovered',
-                        'index': d['index'],
-                        'name':  d['name'],
-                    })
+                    try:
+                        self._manager._event_queue.put_nowait({
+                            'type':  'camera_discovered',
+                            'index': d['index'],
+                            'name':  d['name'],
+                        })
+                    except _queue.Full:
+                        pass
 
             # Removed cameras — drop the source(s) whose configured USB index is
             # exactly the unplugged device (match on source value, not id, so we
@@ -2086,11 +1987,14 @@ class _CameraDiscovery:
                     for sid, cfg in list(self._manager._config.items()):
                         if cfg.get('source') == d['index']:
                             self._manager.remove_source(sid)
-                    self._manager._event_queue.put({
-                        'type':  'camera_removed',
-                        'index': d['index'],
-                        'name':  d['name'],
-                    })
+                    try:
+                        self._manager._event_queue.put_nowait({
+                            'type':  'camera_removed',
+                            'index': d['index'],
+                            'name':  d['name'],
+                        })
+                    except _queue.Full:
+                        pass
 
             self._previous = current
 
@@ -2105,7 +2009,11 @@ class CameraManager:
         self._config:      dict[int, dict] = {}
         self._init_lock    = threading.Lock()
         self._ready        = False
-        self._event_queue  = _queue.Queue()
+        # Low-frequency notification bus (camera hotplug + suspect alerts),
+        # drained by the /cameras/events SSE endpoint. Bounded so a producer
+        # never blocks if nobody's listening; producers use put_nowait and
+        # drop-on-full rather than blocking put().
+        self._event_queue  = _queue.Queue(maxsize=200)
 
     def ensure_ready(self):
         with self._init_lock:

@@ -59,6 +59,11 @@ NETWORK_CAM_RECOGNITION_INTERVAL = int(os.getenv('NETWORK_CAM_RECOGNITION_INTERV
 # lower = smoother but laggier. Pure arithmetic, so tuning this does NOT affect
 # stream FPS. Optical flow glides the box between detections regardless.
 BOX_SMOOTHING = max(0.1, min(0.95, float(os.getenv('BOX_SMOOTHING', '0.6'))))
+# Minimum seconds between AsyncDetector face-detection+recognition cycles.
+# 0 = no throttle (today's default — runs flat-out, paced only by inference
+# latency and the single-slot fifo). Mirrors POSE_INTERVAL's pattern; no
+# Settings UI yet, same as POSE_INTERVAL itself.
+FACE_DETECT_INTERVAL = float(os.getenv('FACE_DETECT_INTERVAL', '0.0'))
 
 # ── Camera ────────────────────────────────────────────────────────────────────
 CAMERA_INDEX  = int(os.getenv('CAMERA_INDEX', '0'))
