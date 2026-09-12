@@ -57,13 +57,18 @@ NETWORK_CAM_RECOGNITION_INTERVAL = int(os.getenv('NETWORK_CAM_RECOGNITION_INTERV
 # Box position smoothing (EMA factor toward each fresh detection, 0..1).
 # Higher = the on-screen rectangle snaps to the face faster (less trailing);
 # lower = smoother but laggier. Pure arithmetic, so tuning this does NOT affect
-# stream FPS. Optical flow glides the box between detections regardless.
+# stream FPS.
 BOX_SMOOTHING = max(0.1, min(0.95, float(os.getenv('BOX_SMOOTHING', '0.6'))))
 # Minimum seconds between AsyncDetector face-detection+recognition cycles.
 # 0 = no throttle (today's default — runs flat-out, paced only by inference
 # latency and the single-slot fifo). Mirrors POSE_INTERVAL's pattern; no
 # Settings UI yet, same as POSE_INTERVAL itself.
 FACE_DETECT_INTERVAL = float(os.getenv('FACE_DETECT_INTERVAL', '0.0'))
+# ByteTrack's track_buffer (frames a lost track is kept before removal), used
+# by the live face tracker (byte_face_tracker.py). Frame-count based because
+# the live async detector has no fixed fps; ~20 frames approximates the old
+# 0.8s MAX_MISS grace period at a typical live detection cadence.
+FACE_TRACK_BUFFER_FRAMES = int(os.getenv('FACE_TRACK_BUFFER_FRAMES', '20'))
 
 # ── Camera ────────────────────────────────────────────────────────────────────
 CAMERA_INDEX  = int(os.getenv('CAMERA_INDEX', '0'))

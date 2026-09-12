@@ -113,6 +113,36 @@ def _generate_synthetic_keypoints(posture_type: str) -> Tuple[List[float], np.nd
     return bbox, kpts
 
 
+# ── TEST 0: PersonTrack lifecycle (LEVEL 3) ────────────────────────────────────
+def test_persontrack_lifecycle_transitions():
+    """LEVEL 3: PersonTrack.lifecycle uses the shared TrackLifecycle vocabulary
+    — NEW on creation, ACTIVE while matched, OCCLUDED while missing-but-not-
+    yet-expired, CLOSED once track_timeout_seconds is exceeded."""
+    from backend.services.track_lifecycle import TrackLifecycle
+
+    cfg = load_config()
+    manager = TrackManager(cfg)
+    bbox, kpts = _generate_synthetic_keypoints("STANDING")
+    det = [{"track_id": 1, "bbox": bbox, "conf": 0.9, "keypoints": kpts}]
+
+    tracks = manager.update(frame_idx=0, timestamp=0.0, detections=det, dt=0.1)
+    assert tracks[0].lifecycle == TrackLifecycle.NEW
+
+    tracks = manager.update(frame_idx=1, timestamp=0.1, detections=det, dt=0.1)
+    assert tracks[0].lifecycle == TrackLifecycle.ACTIVE
+
+    # Missing but within track_timeout_seconds (2.0s default) -> OCCLUDED.
+    manager.update(frame_idx=2, timestamp=0.5, detections=[], dt=0.1)
+    assert manager.all_tracks[1].lifecycle == TrackLifecycle.OCCLUDED
+    assert 1 in manager.active_tracks
+
+    # Past track_timeout_seconds -> CLOSED, and dropped from active_tracks
+    # (but kept in all_tracks for the final report).
+    manager.update(frame_idx=3, timestamp=3.0, detections=[], dt=0.1)
+    assert manager.all_tracks[1].lifecycle == TrackLifecycle.CLOSED
+    assert 1 not in manager.active_tracks
+
+
 # ── TEST 1: Multi-Person Detection & Tracking Loop ─────────────────────────────
 def test_multi_person_detection():
     """Verify detector handles >= 3 persons simultaneously."""

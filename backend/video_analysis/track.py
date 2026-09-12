@@ -11,6 +11,7 @@ from .features import (
 from .posture import classify_frame_posture, PostureSmoother
 from .state_machine import ActivityStateMachine
 from .gestures import SmokingDetector
+from ..services.track_lifecycle import TrackLifecycle
 
 
 @dataclass
@@ -66,6 +67,7 @@ class PersonTrack:
     longest_idle_s: float = 0.0
     idle_episodes_count: int = 0
     missing_frames: int = 0
+    lifecycle: TrackLifecycle = TrackLifecycle.NEW
 
     all_speeds: List[float] = field(default_factory=list)
     all_limbs: List[float] = field(default_factory=list)
@@ -135,6 +137,7 @@ class TrackManager:
             else:
                 track = self.all_tracks[track_id]
                 self.active_tracks[track_id] = track
+                track.lifecycle = TrackLifecycle.ACTIVE
 
             track.last_frame = frame_idx
             track.last_ts = timestamp
@@ -287,8 +290,10 @@ class TrackManager:
         for tid, track in self.active_tracks.items():
             if tid not in detected_ids:
                 track.missing_frames += 1
+                track.lifecycle = TrackLifecycle.OCCLUDED
                 time_missing = timestamp - track.last_ts
                 if time_missing > self.config.state_machine.track_timeout_seconds:
+                    track.lifecycle = TrackLifecycle.CLOSED
                     expired_ids.append(tid)
 
         for tid in expired_ids:

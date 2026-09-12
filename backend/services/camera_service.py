@@ -24,7 +24,7 @@ from ..config import (
     CAMERA_INDEX, CCTV_RTSP_URLS,
     CAMERA_CAPTURE_WIDTH, CAMERA_CAPTURE_HEIGHT,
     SIMILARITY_THRESHOLD, STORAGE_DIR, CPU_COUNT, logger,
-    BOX_SMOOTHING, get_pose_enabled,
+    get_pose_enabled,
     POSE_INTERVAL, POSE_INTERVAL_NETWORK, POSE_SKIP_IF_NO_FACES,
     FACE_DETECT_INTERVAL,
     ACTIVITY_SNAPSHOT_ENABLED, ACTIVITY_SNAPSHOT_INTERVAL,
@@ -37,6 +37,7 @@ cv2.setNumThreads(CPU_COUNT)
 cv2.setUseOptimized(True)
 from .detection_service import FaceDetector
 from .recognition_service import get_recognizer, match_embedding, loaded_model_name
+from .byte_face_tracker import ByteTrackFaceTracker
 
 # PECHAAN 2.0: Pose estimation imports
 # Note: We check get_pose_enabled() at runtime in _loop, not at import time,
@@ -759,233 +760,6 @@ def _open_capture(url) -> cv2.VideoCapture:
     return cap
 
 
-# ── Optical flow helper ───────────────────────────────────────────────────────
-
-def _compute_optical_flow(prev_gray, gray, prev_boxes):
-    """
-    Propagate face bounding boxes from the previous frame to the current
-    frame using Lucas-Kanade optical flow with Shi-Tomasi feature points.
-
-    Parameters
-    ----------
-    prev_gray : np.ndarray
-        Previous grayscale frame.
-    gray : np.ndarray
-        Current grayscale frame.
-    prev_boxes : list of (x1, y1, x2, y2)
-        Bounding boxes from previous frame.
-
-    Returns
-    -------
-    list of (x1, y1, x2, y2)
-        Updated boxes shifted by the median displacement.
-        Boxes with too few tracked points are discarded.
-    """
-    new_boxes = []
-    for box in prev_boxes:
-        x1, y1, x2, y2 = map(int, box)
-        h, w = prev_gray.shape
-        x1, y1 = max(0, x1), max(0, y1)
-        x2, y2 = min(w, x2), min(h, y2)
-        if x2 <= x1 or y2 <= y1:
-            continue
-
-        mask = np.zeros_like(prev_gray, dtype=np.uint8)
-        mask[y1:y2, x1:x2] = 255
-
-        pts = cv2.goodFeaturesToTrack(
-            prev_gray, maxCorners=40, qualityLevel=0.01, minDistance=4, mask=mask
-        )
-        if pts is None or len(pts) < 2:
-            continue
-
-        next_pts, status, _ = cv2.calcOpticalFlowPyrLK(prev_gray, gray, pts, None)
-
-        good_pts    = pts[status == 1]
-        good_next   = next_pts[status == 1]
-
-        if len(good_pts) < 2:
-            continue
-
-        dx = np.median(good_next[:, 0, 0] - good_pts[:, 0, 0])
-        dy = np.median(good_next[:, 0, 1] - good_pts[:, 0, 1])
-
-        new_box = (
-            int(x1 + dx + 0.5),
-            int(y1 + dy + 0.5),
-            int(x2 + dx + 0.5),
-            int(y2 + dy + 0.5),
-        )
-        new_boxes.append(new_box)
-
-    return new_boxes
-
-
-def _flow_box(prev_gray, gray, box):
-    """
-    Shift a single box by the median optical-flow displacement of feature
-    points inside it. Returns the moved box, or None if it could not be
-    tracked (so the caller can keep the previous position instead of dropping
-    the box — this is what keeps the rectangle stable between detections).
-    """
-    x1, y1, x2, y2 = map(int, box)
-    h, w = prev_gray.shape
-    x1, y1 = max(0, x1), max(0, y1)
-    x2, y2 = min(w, x2), min(h, y2)
-    if x2 - x1 < 8 or y2 - y1 < 8:
-        return None
-
-    mask = np.zeros_like(prev_gray, dtype=np.uint8)
-    mask[y1:y2, x1:x2] = 255
-    pts = cv2.goodFeaturesToTrack(
-        prev_gray, maxCorners=40, qualityLevel=0.01, minDistance=4, mask=mask)
-    if pts is None or len(pts) < 3:
-        return None
-
-    nxt, st, _ = cv2.calcOpticalFlowPyrLK(prev_gray, gray, pts, None)
-    good_p, good_n = pts[st == 1], nxt[st == 1]
-    if len(good_p) < 3:
-        return None
-
-    dx = float(np.median(good_n[:, 0] - good_p[:, 0]))
-    dy = float(np.median(good_n[:, 1] - good_p[:, 1]))
-    # Ignore absurd jumps (tracking noise) so the box never teleports.
-    if abs(dx) > 120 or abs(dy) > 120:
-        return None
-    return (int(x1 + dx + 0.5), int(y1 + dy + 0.5),
-            int(x2 + dx + 0.5), int(y2 + dy + 0.5))
-
-
-# ── Sticky face tracker ─────────────────────────────────────────────────────
-#
-# Decouples *display* from *recognition* so the on-screen box is stable:
-#   • Each face is a track that follows the head smoothly (EMA on matched
-#     detections + optical flow between them).
-#   • A confident match locks a GREEN label for LABEL_HOLD seconds; noisy
-#     "unknown" frames during the hold are ignored, so a recognised person's
-#     box never flickers red.
-#   • A face that isn't in the database shows UNKNOWN (red) immediately.
-#   • Identity is re-evaluated at most every REEVAL seconds per track.
-
-class _Track:
-    __slots__ = ('id', 'pid', 'box', 'name', 'sim', 'person_type', 'status',
-                 'last_seen', 'last_eval', 'green_until')
-
-    def __init__(self, tid, box, now):
-        self.id          = tid
-        self.pid         = None          # matched person id (for archived lookup)
-        self.box         = box
-        self.name        = None
-        self.sim         = 0.0
-        self.person_type = None
-        self.status      = 'unknown'     # known | uncertain | unknown
-        self.last_seen   = now
-        self.last_eval   = 0.0
-        self.green_until = 0.0           # only set once recognised (known hold)
-
-
-class _FaceTracker:
-    _EMA          = BOX_SMOOTHING  # box snap toward each fresh detection (env-tunable)
-    LABEL_HOLD    = 10.0    # s a green/known label stays locked
-    REEVAL        = 8.0     # s between identity re-evaluations per track
-    MAX_MISS      = 0.8     # s without a detection match before dropping a track
-    _MATCH_FACTOR = 1.4     # association gate, as a multiple of box size
-
-    def __init__(self):
-        self._tracks  = []
-        self._next_id = 1
-
-    @staticmethod
-    def _center(b):
-        return ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0)
-
-    @staticmethod
-    def _size(b):
-        return max(1.0, max(b[2] - b[0], b[3] - b[1]))
-
-    def update(self, boxes, face_info, now):
-        """Associate detections to tracks, smooth boxes, update identities."""
-        used = set()
-        for i, b in enumerate(boxes):
-            box  = (int(b[0]), int(b[1]), int(b[2]), int(b[3]))
-            info = face_info[i] if i < len(face_info) else None
-            cx, cy = self._center(box)
-
-            best, best_d = None, None
-            gate = (self._MATCH_FACTOR * self._size(box)) ** 2
-            for tr in self._tracks:
-                if id(tr) in used:
-                    continue
-                tcx, tcy = self._center(tr.box)
-                d = (tcx - cx) ** 2 + (tcy - cy) ** 2
-                if d <= gate and (best_d is None or d < best_d):
-                    best, best_d = tr, d
-
-            if best is None:
-                tr = _Track(self._next_id, box, now)
-                self._next_id += 1
-                self._tracks.append(tr)
-            else:
-                tr = best
-                a = self._EMA
-                tr.box = (
-                    int(a * box[0] + (1 - a) * tr.box[0]),
-                    int(a * box[1] + (1 - a) * tr.box[1]),
-                    int(a * box[2] + (1 - a) * tr.box[2]),
-                    int(a * box[3] + (1 - a) * tr.box[3]),
-                )
-            used.add(id(tr))
-            tr.last_seen = now
-            if info is not None:
-                self._apply(tr, info, now)
-
-    def _apply(self, tr, info, now):
-        status = info.get('status')
-        # A confident match is adopted immediately and (re)extends the green
-        # hold — re-recognising a person snaps the label straight back to green.
-        if status in ('known', 'uncertain'):
-            tr.name        = info.get('name')
-            tr.sim         = float(info.get('sim') or 0.0)
-            tr.person_type = info.get('person_type')
-            tr.pid         = info.get('pid')
-            tr.status      = status
-            tr.green_until = now + self.LABEL_HOLD
-            tr.last_eval   = now
-            return
-        # Unknown result.
-        if now < tr.green_until:
-            return                              # inside green hold → ignore
-        if tr.last_eval != 0.0 and (now - tr.last_eval) < self.REEVAL:
-            return                              # throttle re-evaluation
-        tr.last_eval   = now
-        tr.status      = 'unknown'
-        tr.name        = None
-        tr.sim         = 0.0
-        tr.person_type = None
-
-    def track_flow(self, prev_gray, gray):
-        """Move every track's box by optical flow (called between detections)."""
-        if prev_gray is None:
-            return
-        for tr in self._tracks:
-            moved = _flow_box(prev_gray, gray, tr.box)
-            if moved is not None:
-                tr.box = moved
-
-    def cull(self, now):
-        """Drop stale tracks and return the ids that were dropped, so callers
-        can evict any per-track state they're keeping outside this class
-        (e.g. CameraSource._unknown_seq_map) instead of it accumulating for
-        the lifetime of the process."""
-        kept, dropped = [], []
-        for t in self._tracks:
-            (kept if now - t.last_seen <= self.MAX_MISS else dropped).append(t)
-        self._tracks = kept
-        return [t.id for t in dropped]
-
-    def active(self):
-        return self._tracks
-
 
 # ── AsyncDetector ─────────────────────────────────────────────────────────────
 
@@ -1379,8 +1153,7 @@ class CameraSource:
         is_network = isinstance(self.url, str)
         t0, fps_cnt = time.time(), 0
 
-        prev_gray = None
-        tracker   = _FaceTracker()
+        tracker   = ByteTrackFaceTracker(camera_id=self.source_id)
         reconnect_fails = 0
         _usb_fail_count = 0
 
@@ -1464,7 +1237,6 @@ class CameraSource:
             if detector is not None:
                 try:
                     now_t = time.time()
-                    gray  = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
                     result = async_detector.take()
 
                     if result is not None:
@@ -1510,15 +1282,17 @@ class CameraSource:
                                                         'emb': _emb, 'jpeg': _jpeg,
                                                     })
 
-                        # Feed detections into the sticky tracker — it handles
-                        # association, box smoothing and label persistence.
+                        # Feed detections into the ByteTrack-based tracker —
+                        # it handles association, Kalman-smoothed motion, and
+                        # (via _apply_identity) label persistence.
                         tracker.update(new_pboxes, face_info, now_t)
                     else:
-                        # No fresh detection — glide existing boxes via optical
-                        # flow so the rectangle keeps following the face.
-                        tracker.track_flow(prev_gray, gray)
+                        # No new async result yet this frame — tell the
+                        # tracker nothing fresh happened so its Kalman filter
+                        # ages/predicts existing tracks instead of adding
+                        # boxes. This replaces the old optical-flow glide.
+                        tracker.update([], [], now_t)
 
-                    prev_gray = gray
                     for dead_id in tracker.cull(now_t):
                         self._unknown_seq_map.pop(dead_id, None)
 
@@ -1671,10 +1445,10 @@ class CameraSource:
                         is_arch = tr.pid in _archived_cache
                         seq = None
                         if tr.status == 'unknown':
-                            if tr.id not in self._unknown_seq_map:
+                            if tr.track_id not in self._unknown_seq_map:
                                 self._unknown_seq_counter += 1
-                                self._unknown_seq_map[tr.id] = self._unknown_seq_counter
-                            seq = self._unknown_seq_map[tr.id]
+                                self._unknown_seq_map[tr.track_id] = self._unknown_seq_counter
+                            seq = self._unknown_seq_map[tr.track_id]
                         self._draw(annotated, x1, y1, x2, y2,
                                    tr.name, tr.sim, tr.status, archived=is_arch,
                                    unknown_seq=seq)
