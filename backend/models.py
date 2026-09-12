@@ -291,3 +291,60 @@ class CameraOverlap(Base):
     max_handoff_seconds      = Column(Float, nullable=False, default=8.0)
     notes                    = Column(String, nullable=True)
     created_at               = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class ContactEventRecord(Base):
+    """Durable copy of a closed ContactEvent (LEVEL 5's in-memory
+    dataclass, persisted here for LEVEL 14). Mirrors ContactEvent's own
+    field list exactly. Written additively by
+    ContactEventTracker.pop_undrained() draining into
+    CameraSource._run_analytics_cycle — the in-memory tracker keeps
+    working exactly as before; this is a second, durable copy."""
+    __tablename__ = 'contact_event_records'
+    id               = Column(Integer, primary_key=True, index=True)
+    event_id         = Column(String, nullable=False, unique=True)
+    camera_id        = Column(Integer, nullable=True, index=True)
+    worker_track_id  = Column(Integer, nullable=False, index=True)
+    hand_id          = Column(String, nullable=False)
+    object_id        = Column(String, nullable=True)
+    event_type       = Column(String, nullable=False, index=True)  # CONTACT_ENDED | OBJECT_INTERACTION
+    start_ts         = Column(Float, nullable=False, index=True)
+    end_ts           = Column(Float, nullable=False)
+    duration         = Column(Float, nullable=False)
+    confidence       = Column(Float, nullable=False)
+    contact_state    = Column(String, nullable=False)
+    source           = Column(String, nullable=False)
+    created_at       = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class FactoryStateIntervalRecord(Base):
+    """Durable copy of a closed factory-state interval (LEVELs 9-11's
+    FactoryStateSmoother.closed_interval, persisted here for LEVEL 14).
+    station_id is a snapshot taken at interval-close time (Level 11's
+    own documented approximation), not a true whole-interval dominant-
+    station computation. Written additively — the in-memory bounded
+    deque (_factory_state_interval_history) keeps working exactly as
+    before; this is a second, durable copy."""
+    __tablename__ = 'factory_state_interval_records'
+    id               = Column(Integer, primary_key=True, index=True)
+    worker_track_id  = Column(Integer, nullable=False, index=True)
+    camera_id        = Column(Integer, nullable=True, index=True)
+    state            = Column(String, nullable=False, index=True)
+    station_id       = Column(Integer, nullable=True, index=True)
+    start_ts         = Column(Float, nullable=False, index=True)
+    end_ts           = Column(Float, nullable=False)
+    duration         = Column(Float, nullable=False)
+    created_at       = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class RuntimeTelemetryEvent(Base):
+    """Append-only audit log of RuntimeManager.set_mode() calls (LEVEL
+    14) — mirrors PersonHistory's own already-established append-only-
+    audit-log pattern. Answers "model/runtime telemetry" as history,
+    not just current state (which /api/system/runtime already covers
+    live)."""
+    __tablename__ = 'runtime_telemetry_events'
+    id                      = Column(Integer, primary_key=True, index=True)
+    mode                    = Column(String, nullable=False)
+    active_provider_label   = Column(String, nullable=True)
+    changed_at              = Column(DateTime, default=datetime.datetime.utcnow, index=True)

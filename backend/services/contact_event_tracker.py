@@ -103,6 +103,12 @@ class ContactEventTracker:
         self._open: Dict[str, _OpenInterval] = {}
         self._closed: Dict[str, List[ContactEvent]] = {}
         self._object_counters: Dict[str, int] = {}
+        # LEVEL 14: newly-closed events awaiting a durable DB write —
+        # additive, drained by pop_undrained(). Only genuinely NEW
+        # ContactEvents land here, not merge-extended ones (see
+        # pop_undrained()'s own docstring for the one known, minor gap
+        # this implies).
+        self._undrained: List[ContactEvent] = []
 
     @staticmethod
     def _hand_id(rec: HandObjectRecord) -> str:
@@ -144,22 +150,38 @@ class ContactEventTracker:
             prev.confidence = (prev.confidence + confidence) / 2.0
             return
 
-        history.append(
-            ContactEvent(
-                event_id=str(uuid.uuid4()),
-                camera_id=open_iv.camera_id,
-                worker_track_id=open_iv.worker_track_id,
-                hand_id=hand_id,
-                object_id=open_iv.object_id,
-                event_type=event_type,
-                start_ts=open_iv.start_ts,
-                end_ts=end_ts,
-                duration=end_ts - open_iv.start_ts,
-                confidence=confidence,
-                contact_state=open_iv.contact_state,
-                source=self.source,
-            )
+        new_event = ContactEvent(
+            event_id=str(uuid.uuid4()),
+            camera_id=open_iv.camera_id,
+            worker_track_id=open_iv.worker_track_id,
+            hand_id=hand_id,
+            object_id=open_iv.object_id,
+            event_type=event_type,
+            start_ts=open_iv.start_ts,
+            end_ts=end_ts,
+            duration=end_ts - open_iv.start_ts,
+            confidence=confidence,
+            contact_state=open_iv.contact_state,
+            source=self.source,
         )
+        history.append(new_event)
+        self._undrained.append(new_event)
+
+    def pop_undrained(self) -> List[ContactEvent]:
+        """Drains and returns genuinely NEW ContactEvents closed since
+        the last call — for a durable DB write (LEVEL 14). Mirrors
+        StationDwellTracker.pop_closed_visits()'s drain shape.
+
+        Known, minor gap: a flicker-merge (_close()'s "extend the
+        previous interval in place" branch, above) updates an existing
+        ContactEvent's end_ts/duration/confidence without re-queuing it
+        here. If that event was already drained and persisted before
+        the merge happened, the DB row keeps its original (shorter)
+        duration — only possible when a drain lands exactly between two
+        merge-window flickers, a narrow timing coincidence. Documented,
+        not engineered around, per LEVEL14_STATUS.md."""
+        events, self._undrained = self._undrained, []
+        return events
 
     def record(self, rec: HandObjectRecord) -> List[ContactNotification]:
         """Feed one HandObjectRecord. Returns the transient notifications

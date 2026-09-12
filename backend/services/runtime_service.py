@@ -245,7 +245,26 @@ class RuntimeManager:
             self._mode = mode
             self._save()
         self._reload_models()
-        logger.info(f'RuntimeManager: mode → {mode} | active → {self.active_provider_label()}')
+        label = self.active_provider_label()
+        logger.info(f'RuntimeManager: mode → {mode} | active → {label}')
+        self._log_telemetry(mode, label)
+
+    def _log_telemetry(self, mode: str, active_provider_label: str) -> None:
+        """LEVEL 14: append-only audit log of mode changes — mirrors
+        PersonHistory's own already-established pattern. Never lets a
+        logging failure block the mode change itself."""
+        try:
+            from ..database import SessionLocal
+            from ..models import RuntimeTelemetryEvent
+
+            db = SessionLocal()
+            try:
+                db.add(RuntimeTelemetryEvent(mode=mode, active_provider_label=active_provider_label))
+                db.commit()
+            finally:
+                db.close()
+        except Exception as e:
+            logger.warning(f'RuntimeManager: failed to log telemetry event: {e!r}')
 
     # ── Model reload ──────────────────────────────────────────────────────────
 

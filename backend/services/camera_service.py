@@ -1415,8 +1415,11 @@ class CameraSource:
         current station_id — a snapshot at closure time, not a true
         whole-interval dominant-station computation) and each closed
         station visit into bounded histories, then computes one
-        analytics snapshot. No DB write, no REST API — Level 14/15's
-        job. Never lets a failure take down the camera's main loop."""
+        analytics snapshot. LEVEL 14: the same newly-closed
+        intervals/events are also durably persisted (in-memory histories
+        keep working exactly as before — this is a second, additive
+        copy). Never lets a failure take down the camera's main loop."""
+        new_intervals = []
         try:
             station_by_worker = {c['worker_track_id']: c for c in self.live_station_context}
             for entry in self.live_factory_state_smoothed:
@@ -1424,8 +1427,13 @@ class CameraSource:
                 if closed is None:
                     continue
                 station = station_by_worker.get(entry['worker_track_id'])
-                closed = {**closed, 'station_id': station.get('station_id') if station else None}
+                closed = {
+                    **closed,
+                    'camera_id': self.source_id,
+                    'station_id': station.get('station_id') if station else None,
+                }
                 self._factory_state_interval_history.append(closed)
+                new_intervals.append(closed)
 
             for visit in self._station_dwell_tracker.pop_closed_visits():
                 self._station_visit_history.append(visit)
@@ -1438,6 +1446,54 @@ class CameraSource:
             )
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] analytics cycle error: {e!r}')
+
+        try:
+            new_contact_events = self._contact_tracker.pop_undrained()
+            self._persist_intelligence_records(new_intervals, new_contact_events)
+        except Exception as e:
+            logger.warning(f'[cam-{self.source_id}] intelligence persistence error: {e!r}')
+
+    @staticmethod
+    def _persist_intelligence_records(intervals: list, contact_events: list) -> None:
+        """LEVEL 14: durable copy of newly-closed factory-state intervals
+        + contact events — a short-lived DB session, only opened when
+        there's actually something new to write (the common per-tick
+        case is nothing closed this tick)."""
+        if not intervals and not contact_events:
+            return
+        from ..database import SessionLocal
+        from ..models import ContactEventRecord, FactoryStateIntervalRecord
+
+        db = SessionLocal()
+        try:
+            for iv in intervals:
+                db.add(FactoryStateIntervalRecord(
+                    worker_track_id=iv['worker_track_id'],
+                    camera_id=iv.get('camera_id'),
+                    state=iv['state'],
+                    station_id=iv.get('station_id'),
+                    start_ts=iv['start_ts'],
+                    end_ts=iv['end_ts'],
+                    duration=iv['duration'],
+                ))
+            for ev in contact_events:
+                db.add(ContactEventRecord(
+                    event_id=ev.event_id,
+                    camera_id=ev.camera_id,
+                    worker_track_id=ev.worker_track_id,
+                    hand_id=ev.hand_id,
+                    object_id=ev.object_id,
+                    event_type=ev.event_type,
+                    start_ts=ev.start_ts,
+                    end_ts=ev.end_ts,
+                    duration=ev.duration,
+                    confidence=ev.confidence,
+                    contact_state=ev.contact_state,
+                    source=ev.source,
+                ))
+            db.commit()
+        finally:
+            db.close()
 
     def start(self):
         self.running = True
