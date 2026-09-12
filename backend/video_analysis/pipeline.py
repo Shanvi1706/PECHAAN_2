@@ -12,6 +12,8 @@ from .events import EventManager
 from .renderer import VideoOverlayRenderer
 from .track import TrackManager, PersonTrack
 from .writer import ArtifactWriter
+from ..services.adapters.hand_object_detector import HandObjectDetectorAdapter, is_available as hand_object_available
+from ..services.hand_object_normalizer import normalize as normalize_hand_object
 
 logger = logging.getLogger("pechaan.video_analysis.pipeline")
 
@@ -48,6 +50,13 @@ class VideoAnalysisPipeline:
         self.event_manager = EventManager(config, self.snapshots_dir)
         self.renderer = VideoOverlayRenderer(keypoint_conf=config.pose.keypoint_confidence)
         self.writer = ArtifactWriter(analysis_dir, config)
+
+        # LEVEL 4: normalized 100DOH records, accumulated across the whole
+        # run and written once via write_all() (same pattern as tracks/events
+        # — see _run_hand_object_cycle).
+        self._hand_object_records: List[Dict[str, Any]] = []
+        self._hand_object_last_run = 0.0
+        self._hand_object_worker_cursor = 0
 
     def run(
         self,
@@ -167,6 +176,8 @@ class VideoAnalysisPipeline:
                             is_smoking=track.is_smoking,
                         )
 
+                    self._run_hand_object_cycle(frame, detections, current_time_s)
+
                 # Render Annotations onto frame
                 if writer_obj is not None:
                     total_unique = len(self.track_manager.all_tracks)
@@ -225,6 +236,7 @@ class VideoAnalysisPipeline:
             summary=summary,
             tracks=tracks_list,
             events=events_list,
+            hand_object=self._hand_object_records,
         )
 
         if progress_callback:
@@ -232,6 +244,47 @@ class VideoAnalysisPipeline:
 
         logger.info("Pipeline completed successfully for %s in %.2fs", self.analysis_id, time.time() - start_time)
         return summary
+
+    def _run_hand_object_cycle(self, frame: np.ndarray, detections: List[Dict[str, Any]], timestamp: float) -> None:
+        """LEVEL 4: at most one 100DOH call per hand_object.interval_seconds,
+        on one worker's body crop, cycling round-robin through this frame's
+        detections — not one call per worker per tick, so cost stays bounded
+        regardless of how many workers are visible. Mirrors
+        CameraSource._run_hand_object_cycle in camera_service.py. Off unless
+        config.hand_object.enabled, and requires the vendored 100DOH checkout
+        present. Never lets a 100DOH failure abort the analysis job."""
+        cfg = self.config.hand_object
+        if not cfg.enabled or not detections:
+            return
+        if timestamp - self._hand_object_last_run < cfg.interval_seconds:
+            return
+        if not hand_object_available():
+            return
+        try:
+            self._hand_object_last_run = timestamp
+            det = detections[self._hand_object_worker_cursor % len(detections)]
+            self._hand_object_worker_cursor += 1
+
+            x1, y1, x2, y2 = [int(c) for c in det["bbox"]]
+            h, w = frame.shape[:2]
+            margin = 20
+            cx1, cy1 = max(0, x1 - margin), max(0, y1 - margin)
+            cx2, cy2 = min(w, x2 + margin), min(h, y2 + margin)
+            if cx2 - cx1 < 16 or cy2 - cy1 < 16:
+                return
+            crop = frame[cy1:cy2, cx1:cx2]
+
+            hd = HandObjectDetectorAdapter.get().detect(crop)
+            records = normalize_hand_object(
+                hd,
+                worker_track_id=det["track_id"],
+                crop_origin=(cx1, cy1),
+                camera_id=None,
+                timestamp=timestamp,
+            )
+            self._hand_object_records.extend(r.to_dict() for r in records)
+        except Exception as e:
+            logger.warning("hand/object cycle error: %s", e)
 
     def _compile_results(
         self,

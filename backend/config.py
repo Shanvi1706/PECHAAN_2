@@ -140,6 +140,18 @@ POSE_INTERVAL_NETWORK    = float(os.getenv('POSE_INTERVAL_NETWORK', '0.30'))# sl
 POSE_SKIP_IF_NO_FACES    = os.getenv('POSE_SKIP_IF_NO_FACES', 'false').lower() == 'true'
 POSE_GLOBAL_MAX_INFLIGHT = int(os.getenv('POSE_GLOBAL_MAX_INFLIGHT', '2'))  # concurrent heavy inferences across all cameras
 
+# ── Hand/object detection — 100DOH (PECHAAN 2.0, LEVEL 4) ─────────────────────
+# Off by default, same convention as POSE_ENABLED: this wires a genuinely new,
+# heavy model (Faster R-CNN ResNet-101) into pipelines that didn't use it
+# before, and its live-pipeline crop source (a worker's body bbox) only
+# exists when pose is also enabled for that camera.
+HAND_OBJECT_ENABLED  = os.getenv('HAND_OBJECT_ENABLED', 'false').lower() == 'true'
+# Seconds between 100DOH calls per camera/job — one call per tick, cycling
+# round-robin through currently-visible workers (see hand_object_normalizer.py
+# callers), not one call per worker per tick, so cost stays bounded
+# regardless of how many workers are in frame.
+HAND_OBJECT_INTERVAL = float(os.getenv('HAND_OBJECT_INTERVAL', '1.0'))
+
 # ── Activity review snapshots (PECHAAN 2.0 — Daily Review filmstrip) ──────────
 # Periodically save a small person-crop (with the skeleton + verdict badge burned
 # in) per face-matched worker, so a reviewer can *see* whether they were working.

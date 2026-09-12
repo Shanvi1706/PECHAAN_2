@@ -27,6 +27,7 @@ from ..config import (
     get_pose_enabled,
     POSE_INTERVAL, POSE_INTERVAL_NETWORK, POSE_SKIP_IF_NO_FACES,
     FACE_DETECT_INTERVAL,
+    HAND_OBJECT_ENABLED, HAND_OBJECT_INTERVAL,
     ACTIVITY_SNAPSHOT_ENABLED, ACTIVITY_SNAPSHOT_INTERVAL,
     ACTIVITY_SNAPSHOT_ON_TRANSITION, ACTIVITY_SNAPSHOT_RETENTION_DAYS,
     ACTIVITY_SNAPSHOT_MAX_WIDTH,
@@ -38,6 +39,8 @@ cv2.setUseOptimized(True)
 from .detection_service import FaceDetector
 from .recognition_service import get_recognizer, match_embedding, loaded_model_name
 from .byte_face_tracker import ByteTrackFaceTracker
+from .adapters.hand_object_detector import HandObjectDetectorAdapter, is_available as hand_object_available
+from .hand_object_normalizer import normalize as normalize_hand_object
 
 # PECHAAN 2.0: Pose estimation imports
 # Note: We check get_pose_enabled() at runtime in _loop, not at import time,
@@ -951,6 +954,11 @@ class CameraSource:
         self._frame_count   = 0
         self.live_faces:   list = []   # [{'name': str, 'status': str, 'sim': float}]
         self.live_activity: list = []  # [{'name','state','posture','raw','confidence','long_idle'}]
+        # LEVEL 4: most recent 100DOH cycle's normalized records (HandObjectRecord.to_dict()).
+        # Off unless HAND_OBJECT_ENABLED — see the hand/object block in _loop.
+        self.live_hand_object: list = []
+        self._hand_object_last_run = 0.0
+        self._hand_object_worker_cursor = 0
         self._unknown_seq_counter = 0
         self._unknown_seq_map: dict[int, int] = {}
         self._unknown_crops: deque = deque(maxlen=60)
@@ -1012,6 +1020,47 @@ class CameraSource:
         self._skeleton_edges = None
         self._pose_initialized = False
         logger.info(f'Camera {self.source_id}: Pose estimation disabled')
+
+    def _run_hand_object_cycle(self, frame, activity_results, now_t) -> None:
+        """LEVEL 4: at most one 100DOH call per HAND_OBJECT_INTERVAL, on one
+        worker's body crop, cycling round-robin through currently-visible
+        workers — not one call per worker per tick, so cost stays bounded
+        regardless of how many workers are in frame. Requires pose enabled
+        (the body bbox is the only worker-crop source in the live pipeline)
+        and the vendored 100DOH checkout present. Never lets a 100DOH
+        failure take down the camera's main loop.
+        """
+        if not HAND_OBJECT_ENABLED or not activity_results:
+            return
+        if now_t - self._hand_object_last_run < HAND_OBJECT_INTERVAL:
+            return
+        if not hand_object_available():
+            return
+        try:
+            self._hand_object_last_run = now_t
+            act = activity_results[self._hand_object_worker_cursor % len(activity_results)]
+            self._hand_object_worker_cursor += 1
+
+            x1, y1, x2, y2 = [int(c) for c in act['bbox']]
+            h, w = frame.shape[:2]
+            margin = 20
+            cx1, cy1 = max(0, x1 - margin), max(0, y1 - margin)
+            cx2, cy2 = min(w, x2 + margin), min(h, y2 + margin)
+            if cx2 - cx1 < 16 or cy2 - cy1 < 16:
+                return
+            crop = frame[cy1:cy2, cx1:cx2]
+
+            detections = HandObjectDetectorAdapter.get().detect(crop)
+            records = normalize_hand_object(
+                detections,
+                worker_track_id=act.get('track_id'),
+                crop_origin=(cx1, cy1),
+                camera_id=self.source_id,
+                timestamp=now_t,
+            )
+            self.live_hand_object = [r.to_dict() for r in records]
+        except Exception as e:
+            logger.warning(f'[cam-{self.source_id}] hand/object cycle error: {e!r}')
 
     def start(self):
         self.running = True
@@ -1328,6 +1377,8 @@ class CameraSource:
                                 activity_results = self._activity_manager.update(
                                     skeletons, face_boxes, face_person_ids
                                 )
+
+                                self._run_hand_object_cycle(frame, activity_results, now_t)
 
                                 live_act = []
                                 for act in activity_results:

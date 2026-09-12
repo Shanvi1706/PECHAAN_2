@@ -1,7 +1,7 @@
 import csv
 import json
 from pathlib import Path
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 import numpy as np
 
 from .config import VideoAnalysisConfig
@@ -82,8 +82,11 @@ class ArtifactWriter:
         summary: Dict[str, Any],
         tracks: List[Dict[str, Any]],
         events: List[Dict[str, Any]],
+        hand_object: Optional[List[Dict[str, Any]]] = None,
     ):
-        """Saves summary.json, tracks.json, events.json, and report.md."""
+        """Saves summary.json, tracks.json, events.json, hand_object.json
+        (LEVEL 4, only when non-empty — an opted-out job's output directory
+        is unchanged), and report.md."""
         self.close_timeline()
 
         # 1. summary.json
@@ -101,7 +104,15 @@ class ArtifactWriter:
         with open(events_path, "w", encoding="utf-8") as f:
             json.dump(events, f, indent=2)
 
-        # 4. report/report.md
+        # 4. hand_object.json (LEVEL 4) — only written when there's something
+        # to write, so a job with hand/object detection disabled (the
+        # default) produces exactly the same output directory as before.
+        if hand_object:
+            hand_object_path = self.data_dir / "hand_object.json"
+            with open(hand_object_path, "w", encoding="utf-8") as f:
+                json.dump(hand_object, f, indent=2)
+
+        # 5. report/report.md
         report_path = self.report_dir / "report.md"
         report_md = self.generate_markdown_report(summary, events)
         with open(report_path, "w", encoding="utf-8") as f:

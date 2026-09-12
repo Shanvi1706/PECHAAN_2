@@ -91,6 +91,16 @@ class EventsConfig:
 
 
 @dataclass
+class HandObjectConfig:
+    """LEVEL 4: 100DOH hand/object detection, off by default — mirrors
+    HAND_OBJECT_ENABLED/HAND_OBJECT_INTERVAL in backend/config.py (this file
+    is otherwise self-contained/YAML-driven, so the default is duplicated
+    here rather than imported, matching every other section's convention)."""
+    enabled: bool = False
+    interval_seconds: float = 1.0
+
+
+@dataclass
 class OutputConfig:
     root: str = "storage/analyses"
     write_annotated_video: bool = True
@@ -113,6 +123,7 @@ class VideoAnalysisConfig:
     state_machine: StateMachineConfig = field(default_factory=StateMachineConfig)
     events: EventsConfig = field(default_factory=EventsConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
+    hand_object: HandObjectConfig = field(default_factory=HandObjectConfig)
     config_sha1: str = ""
     config_path: str = ""
 
@@ -156,6 +167,7 @@ def load_config(config_path: Optional[str] = None) -> VideoAnalysisConfig:
     state_dict = raw.get("state_machine", {})
     events_dict = raw.get("events", {})
     output_dict = raw.get("output", {})
+    hand_object_dict = raw.get("hand_object", {})
 
     return VideoAnalysisConfig(
         model=ModelConfig(**{k: v for k, v in model_dict.items() if hasattr(ModelConfig, k)}),
@@ -168,6 +180,7 @@ def load_config(config_path: Optional[str] = None) -> VideoAnalysisConfig:
         state_machine=StateMachineConfig(**{k: v for k, v in state_dict.items() if hasattr(StateMachineConfig, k)}),
         events=EventsConfig(**{k: v for k, v in events_dict.items() if hasattr(EventsConfig, k)}),
         output=OutputConfig(**{k: v for k, v in output_dict.items() if hasattr(OutputConfig, k)}),
+        hand_object=HandObjectConfig(**{k: v for k, v in hand_object_dict.items() if hasattr(HandObjectConfig, k)}),
         config_sha1=config_sha1,
         config_path=str(target),
     )
