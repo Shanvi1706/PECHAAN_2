@@ -1,0 +1,106 @@
+"""
+ObjectDetectorAdapter — pluggable YOLO-family object detector (LEVEL 6).
+
+Wraps ultralytics.YOLO directly (already a dependency via the pose
+pipeline). The model file at OBJECT_DETECTOR_MODEL_PATH is the single
+source of truth for what classes can be detected — swapping in a future
+custom-trained checkpoint (real industrial classes) is a config change,
+not a code change. This adapter never remaps/filters class names; that's
+object_detection_normalizer.py's job, mirroring the separation Level 4
+used between this adapter layer and hand_object_normalizer.py.
+
+Known gap: like HandObjectDetectorAdapter (LEVEL 1), device selection is
+whatever ultralytics/torch auto-picks — it does not read from
+RuntimeManager. Not patched here for the same reason as LEVEL 1's gap:
+nothing forces the decision since OBJECT_DETECTOR_ENABLED defaults off.
+"""
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+
+
+def is_available(model_path: Optional[str] = None) -> bool:
+    """Whether the configured model checkpoint exists on disk.
+
+    Pure file-existence check — no ultralytics/torch import, safe to call
+    speculatively without paying any model-loading cost."""
+    from ...config import OBJECT_DETECTOR_MODEL_PATH
+
+    path = Path(model_path or OBJECT_DETECTOR_MODEL_PATH)
+    return path.is_file()
+
+
+@dataclass
+class RawDetection:
+    """One detection straight from the model — bbox in frame coordinates,
+    raw_class_name exactly as the checkpoint's own .names reports it (no
+    remapping/filtering; that's the normalizer's job)."""
+
+    bbox: tuple  # (x1, y1, x2, y2)
+    confidence: float
+    raw_class_name: str
+
+
+class ObjectDetectorAdapter:
+    """Lazy singleton wrapping ultralytics.YOLO for generic object
+    detection. Mirrors HandObjectDetectorAdapter's lazy-singleton shape
+    (.get()/.reset())."""
+
+    _instance: Optional["ObjectDetectorAdapter"] = None
+    _lock = threading.Lock()
+
+    def __init__(self, model_path: Optional[str] = None, confidence: Optional[float] = None):
+        from ...config import OBJECT_DETECTOR_MODEL_PATH, OBJECT_DETECTOR_CONFIDENCE
+
+        path = model_path or OBJECT_DETECTOR_MODEL_PATH
+        if not is_available(path):
+            raise RuntimeError(f"object detector model not found at {path}")
+        self.confidence = confidence if confidence is not None else OBJECT_DETECTOR_CONFIDENCE
+
+        from ultralytics import YOLO
+
+        self._model = YOLO(path)
+
+    @property
+    def class_names(self) -> dict:
+        """The loaded checkpoint's own class names ({index: name}) — always
+        reflects whatever model is actually loaded, never a hardcoded
+        assumption about which classes exist."""
+        return dict(self._model.names)
+
+    def detect(self, frame: np.ndarray) -> list:
+        results = self._model.predict(source=frame, conf=self.confidence, verbose=False)
+        if not results:
+            return []
+        r = results[0]
+        if r.boxes is None or len(r.boxes) == 0:
+            return []
+        xyxy = r.boxes.xyxy.cpu().numpy()
+        confs = r.boxes.conf.cpu().numpy()
+        cls_ids = r.boxes.cls.cpu().numpy().astype(int)
+        names = self.class_names
+        return [
+            RawDetection(
+                bbox=(float(xyxy[i][0]), float(xyxy[i][1]), float(xyxy[i][2]), float(xyxy[i][3])),
+                confidence=float(confs[i]),
+                raw_class_name=names.get(int(cls_ids[i]), str(cls_ids[i])),
+            )
+            for i in range(len(xyxy))
+        ]
+
+    @classmethod
+    def get(cls) -> "ObjectDetectorAdapter":
+        if cls._instance is not None:
+            return cls._instance
+        with cls._lock:
+            if cls._instance is None:
+                cls._instance = cls()
+            return cls._instance
+
+    @classmethod
+    def reset(cls) -> None:
+        with cls._lock:
+            cls._instance = None

@@ -107,6 +107,20 @@ class HandObjectConfig:
 
 
 @dataclass
+class ObjectDetectorConfig:
+    """LEVEL 6: pluggable YOLO-family object detector, off by default —
+    mirrors OBJECT_DETECTOR_ENABLED/INTERVAL/MODEL_PATH/CONFIDENCE/
+    ASSOCIATION_MAX_DISTANCE in backend/config.py (same literal-default
+    convention as HandObjectConfig above). Runs on the full frame, not a
+    worker crop — see object_detection_normalizer.py."""
+    enabled: bool = False
+    model_path: str = "models/object_detector/yolov8n.pt"
+    interval_seconds: float = 1.0
+    confidence: float = 0.4
+    association_max_distance: float = 150.0
+
+
+@dataclass
 class OutputConfig:
     root: str = "storage/analyses"
     write_annotated_video: bool = True
@@ -130,6 +144,7 @@ class VideoAnalysisConfig:
     events: EventsConfig = field(default_factory=EventsConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
     hand_object: HandObjectConfig = field(default_factory=HandObjectConfig)
+    object_detector: ObjectDetectorConfig = field(default_factory=ObjectDetectorConfig)
     config_sha1: str = ""
     config_path: str = ""
 
@@ -174,6 +189,7 @@ def load_config(config_path: Optional[str] = None) -> VideoAnalysisConfig:
     events_dict = raw.get("events", {})
     output_dict = raw.get("output", {})
     hand_object_dict = raw.get("hand_object", {})
+    object_detector_dict = raw.get("object_detector", {})
 
     return VideoAnalysisConfig(
         model=ModelConfig(**{k: v for k, v in model_dict.items() if hasattr(ModelConfig, k)}),
@@ -187,6 +203,7 @@ def load_config(config_path: Optional[str] = None) -> VideoAnalysisConfig:
         events=EventsConfig(**{k: v for k, v in events_dict.items() if hasattr(EventsConfig, k)}),
         output=OutputConfig(**{k: v for k, v in output_dict.items() if hasattr(OutputConfig, k)}),
         hand_object=HandObjectConfig(**{k: v for k, v in hand_object_dict.items() if hasattr(HandObjectConfig, k)}),
+        object_detector=ObjectDetectorConfig(**{k: v for k, v in object_detector_dict.items() if hasattr(ObjectDetectorConfig, k)}),
         config_sha1=config_sha1,
         config_path=str(target),
     )

@@ -15,6 +15,8 @@ from .writer import ArtifactWriter
 from ..services.adapters.hand_object_detector import HandObjectDetectorAdapter, is_available as hand_object_available
 from ..services.hand_object_normalizer import normalize as normalize_hand_object
 from ..services.contact_event_tracker import ContactEventTracker
+from ..services.adapters.object_detector import ObjectDetectorAdapter, is_available as object_detector_available
+from ..services.object_detection_normalizer import normalize as normalize_objects, associate as associate_objects
 
 logger = logging.getLogger("pechaan.video_analysis.pipeline")
 
@@ -67,6 +69,15 @@ class VideoAnalysisPipeline:
             min_event_seconds=config.hand_object.contact_min_event_seconds,
             merge_gap_seconds=config.hand_object.contact_merge_gap_seconds,
         )
+        # LEVEL 6: full-frame object detector — independent gating/interval
+        # from the hand/object cycle above; no per-worker crop or round-robin.
+        self._object_detection_records: List[Dict[str, Any]] = []
+        self._object_detector_last_run = 0.0
+        # Most recent hand/object cycle's records only (not the full
+        # accumulated history in self._hand_object_records) — used for
+        # object-to-hand association; may be a tick or two stale, same
+        # approximation CameraSource makes live.
+        self._latest_hand_object_records: List[Dict[str, Any]] = []
 
     def run(
         self,
@@ -187,6 +198,7 @@ class VideoAnalysisPipeline:
                         )
 
                     self._run_hand_object_cycle(frame, detections, current_time_s)
+                    self._run_object_detector_cycle(frame, detections, current_time_s)
 
                 # Render Annotations onto frame
                 if writer_obj is not None:
@@ -249,6 +261,7 @@ class VideoAnalysisPipeline:
             events=events_list,
             hand_object=self._hand_object_records,
             contact_events=contact_events_list,
+            object_detections=self._object_detection_records,
         )
 
         if progress_callback:
@@ -306,11 +319,45 @@ class VideoAnalysisPipeline:
                 camera_id=None,
                 timestamp=timestamp,
             )
-            self._hand_object_records.extend(r.to_dict() for r in records)
+            self._latest_hand_object_records = [r.to_dict() for r in records]
+            self._hand_object_records.extend(self._latest_hand_object_records)
             for rec in records:
                 self._contact_tracker.record(rec)
         except Exception as e:
             logger.warning("hand/object cycle error: %s", e)
+
+    def _run_object_detector_cycle(
+        self, frame: np.ndarray, detections: List[Dict[str, Any]], timestamp: float
+    ) -> None:
+        """LEVEL 6: at most one object-detector call per
+        object_detector.interval_seconds, on the FULL frame — not a worker
+        crop, and no round-robin, since an industrial object isn't
+        necessarily near any worker. Mirrors
+        CameraSource._run_object_detector_cycle in camera_service.py. Off
+        unless config.object_detector.enabled. Never lets a failure abort
+        the analysis job."""
+        cfg = self.config.object_detector
+        if not cfg.enabled:
+            return
+        if timestamp - self._object_detector_last_run < cfg.interval_seconds:
+            return
+        if not object_detector_available(cfg.model_path):
+            return
+        try:
+            self._object_detector_last_run = timestamp
+            raw = ObjectDetectorAdapter.get().detect(frame)
+            records = normalize_objects(raw, camera_id=None, timestamp=timestamp)
+
+            worker_bboxes = {d["track_id"]: tuple(d["bbox"]) for d in detections}
+            hand_bboxes = {
+                f"{h.get('camera_id')}:{h.get('worker_track_id')}:{h.get('side')}": tuple(h["bbox"])
+                for h in self._latest_hand_object_records
+            }
+            associate_objects(records, worker_bboxes, hand_bboxes, cfg.association_max_distance)
+
+            self._object_detection_records.extend(r.to_dict() for r in records)
+        except Exception as e:
+            logger.warning("object detector cycle error: %s", e)
 
     def _compile_results(
         self,

@@ -29,6 +29,7 @@ from ..config import (
     FACE_DETECT_INTERVAL,
     HAND_OBJECT_ENABLED, HAND_OBJECT_INTERVAL,
     CONTACT_MIN_EVENT_SECONDS, CONTACT_MERGE_GAP_SECONDS,
+    OBJECT_DETECTOR_ENABLED, OBJECT_DETECTOR_INTERVAL, OBJECT_ASSOCIATION_MAX_DISTANCE,
     ACTIVITY_SNAPSHOT_ENABLED, ACTIVITY_SNAPSHOT_INTERVAL,
     ACTIVITY_SNAPSHOT_ON_TRANSITION, ACTIVITY_SNAPSHOT_RETENTION_DAYS,
     ACTIVITY_SNAPSHOT_MAX_WIDTH,
@@ -43,6 +44,8 @@ from .byte_face_tracker import ByteTrackFaceTracker
 from .adapters.hand_object_detector import HandObjectDetectorAdapter, is_available as hand_object_available
 from .hand_object_normalizer import normalize as normalize_hand_object
 from .contact_event_tracker import ContactEventTracker
+from .adapters.object_detector import ObjectDetectorAdapter, is_available as object_detector_available
+from .object_detection_normalizer import normalize as normalize_objects, associate as associate_objects
 
 # PECHAAN 2.0: Pose estimation imports
 # Note: We check get_pose_enabled() at runtime in _loop, not at import time,
@@ -971,6 +974,11 @@ class CameraSource:
             merge_gap_seconds=CONTACT_MERGE_GAP_SECONDS,
         )
         self.live_contact_events: list = []
+        # LEVEL 6: full-frame object detector — independent gating/interval
+        # from the hand/object cycle above; no per-worker crop or round-robin
+        # since an industrial object isn't necessarily near any worker.
+        self.live_object_detections: list = []
+        self._object_detector_last_run = 0.0
         self._unknown_seq_counter = 0
         self._unknown_seq_map: dict[int, int] = {}
         self._unknown_crops: deque = deque(maxlen=60)
@@ -1097,6 +1105,43 @@ class CameraSource:
             self.live_contact_events = self._contact_tracker.live_events(now_t)
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] hand/object cycle error: {e!r}')
+
+    def _run_object_detector_cycle(self, frame, activity_results, now_t) -> None:
+        """LEVEL 6: at most one object-detector call per
+        OBJECT_DETECTOR_INTERVAL, on the FULL frame — not a worker crop, and
+        no round-robin, since an industrial object isn't necessarily near
+        any worker. Independent gating/interval from the hand/object cycle
+        above; one being disabled never affects the other. Association uses
+        whatever worker/hand bboxes happen to be available this tick
+        (self.live_hand_object may be a tick or two stale — its own
+        interval is independent — that's an acceptable approximation for
+        evidence, not a correctness requirement). Never lets a failure take
+        down the camera's main loop."""
+        if not OBJECT_DETECTOR_ENABLED:
+            return
+        if now_t - self._object_detector_last_run < OBJECT_DETECTOR_INTERVAL:
+            return
+        if not object_detector_available():
+            return
+        try:
+            self._object_detector_last_run = now_t
+            raw = ObjectDetectorAdapter.get().detect(frame)
+            records = normalize_objects(raw, camera_id=self.source_id, timestamp=now_t)
+
+            worker_bboxes = {
+                act['track_id']: tuple(act['bbox'])
+                for act in activity_results
+                if act.get('track_id') is not None
+            }
+            hand_bboxes = {
+                f"{h.get('camera_id')}:{h.get('worker_track_id')}:{h.get('side')}": tuple(h['bbox'])
+                for h in self.live_hand_object
+            }
+            associate_objects(records, worker_bboxes, hand_bboxes, OBJECT_ASSOCIATION_MAX_DISTANCE)
+
+            self.live_object_detections = [r.to_dict() for r in records]
+        except Exception as e:
+            logger.warning(f'[cam-{self.source_id}] object detector cycle error: {e!r}')
 
     def start(self):
         self.running = True
@@ -1522,6 +1567,11 @@ class CameraSource:
                         # Pose was disabled at runtime - clean up
                         self._cleanup_pose()
                         self.live_activity = []
+
+                    # LEVEL 6: independent of pose being enabled — runs on the
+                    # full frame, not a worker crop, so it works (with no
+                    # worker association) even on cameras with pose off.
+                    self._run_object_detector_cycle(frame, activity_results, now_t)
 
                     # Draw from the tracker + publish live state.
                     active = tracker.active()

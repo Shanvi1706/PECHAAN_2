@@ -84,10 +84,12 @@ class ArtifactWriter:
         events: List[Dict[str, Any]],
         hand_object: Optional[List[Dict[str, Any]]] = None,
         contact_events: Optional[List[Dict[str, Any]]] = None,
+        object_detections: Optional[List[Dict[str, Any]]] = None,
     ):
         """Saves summary.json, tracks.json, events.json, hand_object.json
-        (LEVEL 4), contact_events.json (LEVEL 5, only when non-empty — an
-        opted-out job's output directory is unchanged), and report.md."""
+        (LEVEL 4), contact_events.json (LEVEL 5), object_detections.json
+        (LEVEL 6, only when non-empty — an opted-out job's output directory
+        is unchanged), and report.md."""
         self.close_timeline()
 
         # 1. summary.json
@@ -119,7 +121,13 @@ class ArtifactWriter:
             with open(contact_events_path, "w", encoding="utf-8") as f:
                 json.dump(contact_events, f, indent=2)
 
-        # 6. report/report.md
+        # 6. object_detections.json (LEVEL 6) — same only-when-non-empty rule.
+        if object_detections:
+            object_detections_path = self.data_dir / "object_detections.json"
+            with open(object_detections_path, "w", encoding="utf-8") as f:
+                json.dump(object_detections, f, indent=2)
+
+        # 7. report/report.md
         report_path = self.report_dir / "report.md"
         report_md = self.generate_markdown_report(summary, events)
         with open(report_path, "w", encoding="utf-8") as f:

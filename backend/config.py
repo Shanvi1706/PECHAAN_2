@@ -163,6 +163,38 @@ HAND_OBJECT_INTERVAL = float(os.getenv('HAND_OBJECT_INTERVAL', '1.0'))
 CONTACT_MIN_EVENT_SECONDS = float(os.getenv('CONTACT_MIN_EVENT_SECONDS', '1.0'))
 CONTACT_MERGE_GAP_SECONDS = float(os.getenv('CONTACT_MERGE_GAP_SECONDS', '2.0'))
 
+# ── Industrial object detection (PECHAAN 2.0, LEVEL 6) ────────────────────────
+# Off by default, same convention as HAND_OBJECT_ENABLED/POSE_ENABLED. The
+# model file at OBJECT_DETECTOR_MODEL_PATH is the actual source of truth for
+# what classes can be detected — the shipped default (yolov8n.pt, COCO-
+# pretrained) covers almost none of the roadmap's example industrial
+# taxonomy (screwdriver, wrench, workpiece, fixture, bin, machine_part —
+# none exist in COCO's 80 classes); swapping in a future custom-trained
+# checkpoint with real industrial classes is a config change (this path),
+# not a code change. See LEVEL6_STATUS.md.
+OBJECT_DETECTOR_ENABLED  = os.getenv('OBJECT_DETECTOR_ENABLED', 'false').lower() == 'true'
+OBJECT_DETECTOR_MODEL_PATH = os.getenv('OBJECT_DETECTOR_MODEL_PATH', str(MODEL_DIR / 'object_detector' / 'yolov8n.pt'))
+# Seconds between object-detector calls per camera/job — runs on the FULL
+# frame (unlike HAND_OBJECT_INTERVAL's per-worker crop), since an industrial
+# object isn't necessarily near any worker. No round-robin needed — there's
+# no per-worker crop to select between.
+OBJECT_DETECTOR_INTERVAL = float(os.getenv('OBJECT_DETECTOR_INTERVAL', '1.0'))
+OBJECT_DETECTOR_CONFIDENCE = float(os.getenv('OBJECT_DETECTOR_CONFIDENCE', '0.4'))
+# Max pixel distance (bbox-center to bbox-center) for associating a detected
+# object with a worker track or an open hand contact — see
+# object_detection_normalizer.py's associate().
+OBJECT_ASSOCIATION_MAX_DISTANCE = float(os.getenv('OBJECT_ASSOCIATION_MAX_DISTANCE', '150'))
+# Config-driven remap from the loaded model's raw class names to the app's
+# own taxonomy — this is the "make the class list model/config driven" the
+# roadmap asks for. Only classes present here get remapped; everything else
+# passes through under its raw model name unchanged. Edit this dict (or
+# swap the model file above) rather than touching detector code.
+OBJECT_CLASS_MAP = {
+    'cell phone': 'phone',
+    'scissors': 'hand_tool',
+    'person': 'person',
+}
+
 # ── Activity review snapshots (PECHAAN 2.0 — Daily Review filmstrip) ──────────
 # Periodically save a small person-crop (with the skeleton + verdict badge burned
 # in) per face-matched worker, so a reviewer can *see* whether they were working.
