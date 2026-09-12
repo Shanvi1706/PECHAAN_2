@@ -256,3 +256,38 @@ class Material(Base):
     label      = Column(String, nullable=False)
     quantity   = Column(Float, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class CameraCalibration(Base):
+    """This camera's image-pixel -> floor-plane homography (LEVEL 12).
+
+    camera_id is a loose reference, same non-FK reasoning as
+    Station.camera_id — cameras live in instance/cameras.json, not the
+    DB. reference_points_json keeps the raw image/floor correspondences
+    that produced homography_json, purely for audit/recompute; nothing
+    reads it at runtime."""
+    __tablename__ = 'camera_calibrations'
+    id                     = Column(Integer, primary_key=True, index=True)
+    camera_id              = Column(Integer, nullable=False, index=True)
+    homography_json        = Column(Text, nullable=True)   # 3x3 matrix, [[...], [...], [...]]
+    reference_points_json  = Column(Text, nullable=True)   # {"image": [[x,y],...], "floor": [[x,y],...]}
+    created_at             = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class CameraOverlap(Base):
+    """A declared overlapping field-of-view between two cameras (LEVEL
+    12) — where "camera zones" and "overlap definitions" collapse into
+    one concept, since a zone's relevance to handoff is inherently
+    pairwise: the region in camera A's frame where a worker is about to
+    leave toward B, and the region in camera B's frame where they'd
+    arrive from A. camera_a_id/camera_b_id are loose references, same
+    reasoning as Station.camera_id."""
+    __tablename__ = 'camera_overlaps'
+    id                       = Column(Integer, primary_key=True, index=True)
+    camera_a_id              = Column(Integer, nullable=False, index=True)
+    camera_b_id              = Column(Integer, nullable=False, index=True)
+    exit_zone_polygon_json   = Column(Text, nullable=True)   # in camera_a's frame coords
+    entry_zone_polygon_json  = Column(Text, nullable=True)   # in camera_b's frame coords
+    max_handoff_seconds      = Column(Float, nullable=False, default=8.0)
+    notes                    = Column(String, nullable=True)
+    created_at               = Column(DateTime, default=datetime.datetime.utcnow)

@@ -195,6 +195,22 @@ OBJECT_CLASS_MAP = {
     'person': 'person',
 }
 
+# ── Multi-camera spatial intelligence (PECHAAN 2.0, LEVEL 12) ─────────────────
+# Off by default, same convention as HAND_OBJECT_ENABLED/OBJECT_DETECTOR_ENABLED.
+# A deployment with no CameraOverlap rows configured (the default) sees this
+# whole level as a correct, cheap no-op regardless of this flag. The
+# checkpoint at REID_MODEL_PATH is downloaded on first use if missing (see
+# adapters/reid_extractor.py) — not committed, same as every other model file.
+REID_ENABLED = os.getenv('REID_ENABLED', 'false').lower() == 'true'
+REID_MODEL_PATH = os.getenv('REID_MODEL_PATH', str(MODEL_DIR / 'reid' / 'osnet_x0_25_msmt17.pth'))
+# Seconds between re-extracting an appearance embedding for the SAME worker
+# while they dwell inside a handoff zone — avoids wasted repeated inference,
+# mirrors HAND_OBJECT_INTERVAL.
+REID_INTERVAL = float(os.getenv('REID_INTERVAL', '1.0'))
+# Below this combined-evidence confidence, try_resolve_entry() returns no
+# link — the literal "when evidence is sufficient" exit criterion.
+HANDOFF_MIN_CONFIDENCE = float(os.getenv('HANDOFF_MIN_CONFIDENCE', '0.55'))
+
 # ── Activity review snapshots (PECHAAN 2.0 — Daily Review filmstrip) ──────────
 # Periodically save a small person-crop (with the skeleton + verdict badge burned
 # in) per face-matched worker, so a reviewer can *see* whether they were working.

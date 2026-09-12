@@ -33,6 +33,7 @@ from ..config import (
     ACTIVITY_SNAPSHOT_ENABLED, ACTIVITY_SNAPSHOT_INTERVAL,
     ACTIVITY_SNAPSHOT_ON_TRANSITION, ACTIVITY_SNAPSHOT_RETENTION_DAYS,
     ACTIVITY_SNAPSHOT_MAX_WIDTH,
+    REID_ENABLED, REID_INTERVAL, HANDOFF_MIN_CONFIDENCE,
 )
 
 # Let OpenCV use every available core for decode, resize, and color conversion
@@ -46,7 +47,7 @@ from .hand_object_normalizer import normalize as normalize_hand_object
 from .contact_event_tracker import ContactEventTracker
 from .adapters.object_detector import ObjectDetectorAdapter, is_available as object_detector_available
 from .object_detection_normalizer import normalize as normalize_objects, associate as associate_objects
-from .station_geometry import bbox_bottom_center
+from .station_geometry import bbox_bottom_center, point_in_polygon
 from .station_registry import get_stations as get_cached_stations
 from .station_context import StationDwellTracker, compute_worker_station_context
 from .feature_fusion import HandMotionTracker, compute_feature_vector
@@ -54,6 +55,9 @@ from . import feature_cache
 from .factory_state_engine import classify as classify_factory_state, FactoryStateTracker
 from .factory_state_smoother import FactoryStateSmoother
 from .factory_analytics import compute_analytics_snapshot
+from .camera_registry import get_overlaps as get_camera_overlaps
+from .adapters.reid_extractor import ReIDExtractorAdapter, is_available as reid_available
+from . import worker_identity_link
 
 # PECHAAN 2.0: Pose estimation imports
 # Note: We check get_pose_enabled() at runtime in _loop, not at import time,
@@ -1019,6 +1023,13 @@ class CameraSource:
         self._factory_state_interval_history: deque = deque(maxlen=500)
         self._station_visit_history: deque = deque(maxlen=500)
         self.live_analytics: dict = {}
+        # LEVEL 12: multi-camera spatial intelligence — cheap no-op with
+        # zero CameraOverlap rows configured (the default). Per-worker
+        # ReID interval gate mirrors HAND_OBJECT_INTERVAL's own per-worker
+        # gating shape (avoids wasted repeated inference while a worker
+        # dwells in a zone).
+        self._reid_last_run_by_track: dict = {}
+        self.live_worker_handoffs: list = []
         self._unknown_seq_counter = 0
         self._unknown_seq_map: dict[int, int] = {}
         self._unknown_crops: deque = deque(maxlen=60)
@@ -1217,6 +1228,78 @@ class CameraSource:
             self.live_station_context = contexts
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] station context cycle error: {e!r}')
+
+    def _matching_handoff_overlaps(self, point, overlaps: list) -> list:
+        """Overlaps involving this camera whose zone (for THIS camera's
+        role in that overlap) contains `point` — a worker not inside any
+        configured zone is irrelevant to handoff entirely, so this list
+        being empty is the common, cheap case."""
+        matches = []
+        for overlap in overlaps:
+            if overlap['camera_a_id'] == self.source_id:
+                zone = overlap['exit_zone_polygon']
+            elif overlap['camera_b_id'] == self.source_id:
+                zone = overlap['entry_zone_polygon']
+            else:
+                continue
+            if zone and point_in_polygon(point, zone):
+                matches.append(overlap)
+        return matches
+
+    def _run_handoff_cycle(self, frame, activity_results, now_t) -> None:
+        """LEVEL 12: cross-camera worker continuity. Cheap no-op when no
+        CameraOverlap rows are configured (the default) or when no
+        worker's point falls inside a configured zone this tick. When
+        REID_ENABLED, extracts an appearance embedding (interval-gated
+        per worker) for workers inside a zone; always passes along the
+        worker's face-matched person_id (act['person_id']) when
+        available — the strongest handoff signal, per
+        worker_identity_link.observe()'s own weighting. Never lets a
+        failure take down the camera's main loop."""
+        try:
+            overlaps = get_camera_overlaps()
+            if not overlaps or not activity_results:
+                self.live_worker_handoffs = []
+                return
+
+            results = []
+            for act in activity_results:
+                track_id = act.get('track_id')
+                if track_id is None:
+                    continue
+                point = bbox_bottom_center(act['bbox'])
+                matching = self._matching_handoff_overlaps(point, overlaps)
+                if not matching:
+                    continue
+
+                embedding = None
+                if REID_ENABLED and reid_available():
+                    last_run = self._reid_last_run_by_track.get(track_id, 0.0)
+                    if now_t - last_run >= REID_INTERVAL:
+                        self._reid_last_run_by_track[track_id] = now_t
+                        x1, y1, x2, y2 = [int(c) for c in act['bbox']]
+                        h, w = frame.shape[:2]
+                        cx1, cy1 = max(0, x1), max(0, y1)
+                        cx2, cy2 = min(w, x2), min(h, y2)
+                        if cx2 - cx1 >= 16 and cy2 - cy1 >= 16:
+                            crop = frame[cy1:cy2, cx1:cx2]
+                            embedding = ReIDExtractorAdapter.get().extract(crop)
+
+                link = worker_identity_link.observe(
+                    camera_id=self.source_id,
+                    track_id=track_id,
+                    point=point,
+                    overlaps=matching,
+                    embedding=embedding,
+                    person_id=act.get('person_id'),
+                    now=now_t,
+                    min_confidence=HANDOFF_MIN_CONFIDENCE,
+                )
+                if link is not None:
+                    results.append(link)
+            self.live_worker_handoffs = results
+        except Exception as e:
+            logger.warning(f'[cam-{self.source_id}] handoff cycle error: {e!r}')
 
     def _run_feature_fusion_cycle(self, activity_results, now_t) -> None:
         """LEVEL 8: consolidates every Level 3-7 output above into one
@@ -1770,6 +1853,7 @@ class CameraSource:
                     # worker association) even on cameras with pose off.
                     self._run_object_detector_cycle(frame, activity_results, now_t)
                     self._run_station_context_cycle(activity_results, now_t)
+                    self._run_handoff_cycle(frame, activity_results, now_t)
                     self._run_feature_fusion_cycle(activity_results, now_t)
                     self._run_factory_state_cycle(now_t)
                     self._run_factory_state_smoothing_cycle(now_t)
