@@ -46,6 +46,9 @@ from .hand_object_normalizer import normalize as normalize_hand_object
 from .contact_event_tracker import ContactEventTracker
 from .adapters.object_detector import ObjectDetectorAdapter, is_available as object_detector_available
 from .object_detection_normalizer import normalize as normalize_objects, associate as associate_objects
+from .station_geometry import bbox_bottom_center
+from .station_registry import get_stations as get_cached_stations
+from .station_context import StationDwellTracker, compute_worker_station_context
 
 # PECHAAN 2.0: Pose estimation imports
 # Note: We check get_pose_enabled() at runtime in _loop, not at import time,
@@ -979,6 +982,12 @@ class CameraSource:
         # since an industrial object isn't necessarily near any worker.
         self.live_object_detections: list = []
         self._object_detector_last_run = 0.0
+        # LEVEL 7: station/zone/machine context — cheap (pure geometry + in-
+        # memory lookups, no model call), so no interval gating is needed;
+        # computed every _loop iteration. Empty station list (the default,
+        # no config/stations.yaml) makes this a correct, cheap no-op.
+        self._station_dwell_tracker = StationDwellTracker()
+        self.live_station_context: list = []
         self._unknown_seq_counter = 0
         self._unknown_seq_map: dict[int, int] = {}
         self._unknown_crops: deque = deque(maxlen=60)
@@ -1142,6 +1151,41 @@ class CameraSource:
             self.live_object_detections = [r.to_dict() for r in records]
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] object detector cycle error: {e!r}')
+
+    def _run_station_context_cycle(self, activity_results, now_t) -> None:
+        """LEVEL 7: composes station/zone/machine data with this tick's
+        hand/object and object-detector results into one context dict per
+        worker — the literal exit-criterion computation. Cheap (pure
+        geometry + in-memory lookups), so it runs every tick, no interval
+        gating. With zero stations configured (the default), this is a
+        correct, cheap no-op. Never lets a failure take down the camera's
+        main loop."""
+        try:
+            stations = get_cached_stations()
+            if not stations or not activity_results:
+                self.live_station_context = []
+                return
+            contexts = []
+            for act in activity_results:
+                track_id = act.get('track_id')
+                if track_id is None:
+                    continue
+                point = bbox_bottom_center(act['bbox'])
+                contexts.append(
+                    compute_worker_station_context(
+                        worker_track_id=track_id,
+                        worker_point=point,
+                        stations=stations,
+                        dwell_tracker=self._station_dwell_tracker,
+                        hand_object_records=self.live_hand_object,
+                        object_detection_records=self.live_object_detections,
+                        now=now_t,
+                        camera_id=self.source_id,
+                    )
+                )
+            self.live_station_context = contexts
+        except Exception as e:
+            logger.warning(f'[cam-{self.source_id}] station context cycle error: {e!r}')
 
     def start(self):
         self.running = True
@@ -1572,6 +1616,7 @@ class CameraSource:
                     # full frame, not a worker crop, so it works (with no
                     # worker association) even on cameras with pose off.
                     self._run_object_detector_cycle(frame, activity_results, now_t)
+                    self._run_station_context_cycle(activity_results, now_t)
 
                     # Draw from the tracker + publish live state.
                     active = tracker.active()

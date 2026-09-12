@@ -1,0 +1,125 @@
+"""
+Composes station/zone/machine data with the perception streams from
+Levels 3-6 into one answer per worker: which station, how long they've
+been there, machine state, and nearby workpiece/tool (LEVEL 7).
+
+compute_worker_station_context() is the literal embodiment of this level's
+exit criterion — "the system can answer: Worker 17 is at Station A, has a
+hand in contact with a workpiece, and the machine is active."
+
+Dwell tracking is in-memory only (per camera live / per job offline),
+mirroring ContactEventTracker's precedent (Level 5) of deferring formal
+event-log persistence to Level 14 — only station *definitions* need real
+persistence, not yet the visit history.
+"""
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+from .station_geometry import distance_to_polygon, point_in_polygon, polygon_centroid
+
+_OBJECT_CONTACT_STATES = ("P", "F")
+_WORKPIECE_LABELS = {"workpiece", "raw_material", "finished_part"}
+_TOOL_LABELS = {"hand_tool", "screwdriver", "wrench", "drill"}
+
+
+@dataclass
+class _DwellState:
+    station_id: Optional[int]
+    since: float
+
+
+class StationDwellTracker:
+    """Tracks how long each worker has been continuously inside the SAME
+    station. Dwell resets to 0 the instant they leave or switch stations —
+    it is not a cumulative visit total."""
+
+    def __init__(self):
+        self._state: Dict[Any, _DwellState] = {}
+
+    def update(self, worker_track_id, station_id: Optional[int], now: float) -> float:
+        st = self._state.get(worker_track_id)
+        if st is None or st.station_id != station_id:
+            st = _DwellState(station_id=station_id, since=now)
+            self._state[worker_track_id] = st
+        if station_id is None:
+            return 0.0
+        return max(0.0, now - st.since)
+
+
+def _find_station_for_point(point, stations: List[dict], camera_id) -> Optional[dict]:
+    for station in stations:
+        if camera_id is not None and station.get("camera_id") is not None and station["camera_id"] != camera_id:
+            continue
+        if point_in_polygon(point, station["polygon"]):
+            return station
+    return None
+
+
+def _nearest_station_distance(point, stations: List[dict], camera_id) -> Optional[float]:
+    candidates = [
+        s for s in stations
+        if camera_id is None or s.get("camera_id") is None or s["camera_id"] == camera_id
+    ]
+    if not candidates:
+        return None
+    return min(distance_to_polygon(point, s["polygon"]) for s in candidates)
+
+
+def compute_worker_station_context(
+    worker_track_id,
+    worker_point,
+    stations: List[dict],
+    dwell_tracker: StationDwellTracker,
+    hand_object_records: List[dict],
+    object_detection_records: List[dict],
+    now: float,
+    camera_id: Optional[int] = None,
+) -> dict:
+    """Returns a dict answering the exit criterion for one worker:
+    {"worker_track_id", "station" (name or None), "station_id",
+    "dwell_seconds", "distance_to_nearest_station", "machine_name",
+    "machine_state", "hand_contact_with_workpiece", "nearby_workpiece",
+    "nearby_tool"}. All perception inputs are optional/nullable — with
+    zero stations configured (the default), this reports station=None for
+    everyone, a correct, cheap no-op."""
+    station = _find_station_for_point(worker_point, stations, camera_id)
+    station_id = station["id"] if station else None
+    dwell = dwell_tracker.update(worker_track_id, station_id, now)
+    distance = 0.0 if station else _nearest_station_distance(worker_point, stations, camera_id)
+
+    machine = station.get("machine") if station else None
+
+    hand_contact_with_workpiece = any(
+        r.get("worker_track_id") == worker_track_id and r.get("contact_state") in _OBJECT_CONTACT_STATES
+        for r in hand_object_records
+    )
+
+    nearby_workpiece = next(
+        (
+            r.get("class_label")
+            for r in object_detection_records
+            if r.get("worker_track_id") == worker_track_id and r.get("class_label") in _WORKPIECE_LABELS
+        ),
+        None,
+    )
+    nearby_tool = next(
+        (
+            r.get("class_label")
+            for r in object_detection_records
+            if r.get("worker_track_id") == worker_track_id and r.get("class_label") in _TOOL_LABELS
+        ),
+        None,
+    )
+
+    return {
+        "worker_track_id": worker_track_id,
+        "station": station["name"] if station else None,
+        "station_id": station_id,
+        "dwell_seconds": round(dwell, 2),
+        "distance_to_nearest_station": round(distance, 2) if distance is not None else None,
+        "machine_name": machine["name"] if machine else None,
+        "machine_state": machine["state"] if machine else None,
+        "hand_contact_with_workpiece": hand_contact_with_workpiece,
+        "nearby_workpiece": nearby_workpiece,
+        "nearby_tool": nearby_tool,
+    }

@@ -238,6 +238,101 @@ def _run_migrations():
             conn.commit()
         logger.info('Migration: created activity_overrides table')
 
+    # ── LEVEL 7: Station / Zone / Machine / Workpiece / Material ─────────────────
+    # Base.metadata.create_all() (already run at import time) creates these
+    # brand-new tables before this function ever runs, so these blocks are
+    # normally no-ops — kept for explicit startup logging, matching the
+    # existing (also largely redundant) convention above.
+    if 'stations' not in inspector.get_table_names():
+        with engine.connect() as conn:
+            conn.execute(text('''
+                CREATE TABLE stations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    camera_id INTEGER,
+                    polygon_json TEXT NOT NULL,
+                    expected_activities_json TEXT,
+                    allowed_worker_occupancy INTEGER,
+                    cycle_seconds REAL,
+                    machine_state_source TEXT DEFAULT 'manual',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            '''))
+            conn.execute(text('CREATE INDEX ix_stations_camera ON stations(camera_id)'))
+            conn.commit()
+        logger.info('Migration: created stations table')
+
+    if 'zones' not in inspector.get_table_names():
+        with engine.connect() as conn:
+            conn.execute(text('''
+                CREATE TABLE zones (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    station_id INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    polygon_json TEXT NOT NULL,
+                    zone_type TEXT NOT NULL DEFAULT 'generic',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(station_id) REFERENCES stations(id)
+                )
+            '''))
+            conn.execute(text('CREATE INDEX ix_zones_station ON zones(station_id)'))
+            conn.commit()
+        logger.info('Migration: created zones table')
+
+    if 'machines' not in inspector.get_table_names():
+        with engine.connect() as conn:
+            conn.execute(text('''
+                CREATE TABLE machines (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    station_id INTEGER,
+                    name TEXT NOT NULL,
+                    state TEXT NOT NULL DEFAULT 'unknown',
+                    state_source TEXT NOT NULL DEFAULT 'manual',
+                    state_updated_at TIMESTAMP,
+                    FOREIGN KEY(station_id) REFERENCES stations(id)
+                )
+            '''))
+            conn.execute(text('CREATE INDEX ix_machines_station ON machines(station_id)'))
+            conn.commit()
+        logger.info('Migration: created machines table')
+
+    if 'workpieces' not in inspector.get_table_names():
+        with engine.connect() as conn:
+            conn.execute(text('''
+                CREATE TABLE workpieces (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    station_id INTEGER,
+                    zone_id INTEGER,
+                    label TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(station_id) REFERENCES stations(id),
+                    FOREIGN KEY(zone_id) REFERENCES zones(id)
+                )
+            '''))
+            conn.execute(text('CREATE INDEX ix_workpieces_station ON workpieces(station_id)'))
+            conn.execute(text('CREATE INDEX ix_workpieces_zone ON workpieces(zone_id)'))
+            conn.commit()
+        logger.info('Migration: created workpieces table')
+
+    if 'materials' not in inspector.get_table_names():
+        with engine.connect() as conn:
+            conn.execute(text('''
+                CREATE TABLE materials (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    station_id INTEGER,
+                    zone_id INTEGER,
+                    label TEXT NOT NULL,
+                    quantity REAL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(station_id) REFERENCES stations(id),
+                    FOREIGN KEY(zone_id) REFERENCES zones(id)
+                )
+            '''))
+            conn.execute(text('CREATE INDEX ix_materials_station ON materials(station_id)'))
+            conn.execute(text('CREATE INDEX ix_materials_zone ON materials(zone_id)'))
+            conn.commit()
+        logger.info('Migration: created materials table')
+
     _backfill_pehchaan_ids()
 
 

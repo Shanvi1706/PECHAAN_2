@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, LargeBinary, ForeignKey, DateTime, Float
+from sqlalchemy import Column, Integer, String, LargeBinary, ForeignKey, DateTime, Float, Text
 from sqlalchemy.orm import relationship
 from .database import Base
 import datetime
@@ -188,3 +188,71 @@ class ActivityLog(Base):
     long_idle       = Column(Integer, nullable=False, default=0)  # 1 when idle > LONG_IDLE_THRESHOLD_SECONDS
     started_at      = Column(DateTime, default=datetime.datetime.utcnow, index=True)
     ended_at        = Column(DateTime, nullable=True)
+
+
+class Station(Base):
+    """A physical work area with a polygon ROI in one camera's frame (LEVEL 7).
+
+    camera_id is a loose reference (not a hard FK) — cameras are configured
+    in instance/cameras.json, not the DB, same looseness ActivityLog/
+    DetectionLog.camera_source already has for camera identity.
+    polygon_json is a deliberate JSON-in-Text column: nothing before needed
+    to store a variable-length list of 2D points."""
+    __tablename__ = 'stations'
+    id                       = Column(Integer, primary_key=True, index=True)
+    name                     = Column(String, nullable=False)
+    camera_id                = Column(Integer, nullable=True, index=True)
+    polygon_json             = Column(Text, nullable=False)          # [[x,y], ...] in frame coords
+    expected_activities_json = Column(Text, nullable=True)           # ["welding", ...]
+    allowed_worker_occupancy = Column(Integer, nullable=True)
+    cycle_seconds            = Column(Float, nullable=True)          # optional cycle definition
+    machine_state_source     = Column(String, nullable=True, default='manual')
+    created_at               = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class Zone(Base):
+    """A sub-area within a station (e.g. a workpiece zone) (LEVEL 7)."""
+    __tablename__ = 'zones'
+    id           = Column(Integer, primary_key=True, index=True)
+    station_id   = Column(Integer, ForeignKey('stations.id'), nullable=False, index=True)
+    name         = Column(String, nullable=False)
+    polygon_json = Column(Text, nullable=False)
+    zone_type    = Column(String, nullable=False, default='generic')  # workpiece | material | generic
+    created_at   = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class Machine(Base):
+    """A machine associated with a station (LEVEL 7). No PLC/sensor
+    integration exists anywhere in this codebase — state is manual until a
+    real source exists; 'unknown' is a valid, honest default, not a gap to
+    hide."""
+    __tablename__ = 'machines'
+    id               = Column(Integer, primary_key=True, index=True)
+    station_id       = Column(Integer, ForeignKey('stations.id'), nullable=True, index=True)
+    name             = Column(String, nullable=False)
+    state            = Column(String, nullable=False, default='unknown')  # unknown | active | idle | off
+    state_source     = Column(String, nullable=False, default='manual')
+    state_updated_at = Column(DateTime, nullable=True)
+
+
+class Workpiece(Base):
+    """A registered workpiece at a station/zone (LEVEL 7). Deliberately
+    minimal — richer lifecycle tracking isn't asked for yet."""
+    __tablename__ = 'workpieces'
+    id         = Column(Integer, primary_key=True, index=True)
+    station_id = Column(Integer, ForeignKey('stations.id'), nullable=True, index=True)
+    zone_id    = Column(Integer, ForeignKey('zones.id'), nullable=True, index=True)
+    label      = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class Material(Base):
+    """A registered material at a station/zone (LEVEL 7). Deliberately
+    minimal, same reasoning as Workpiece."""
+    __tablename__ = 'materials'
+    id         = Column(Integer, primary_key=True, index=True)
+    station_id = Column(Integer, ForeignKey('stations.id'), nullable=True, index=True)
+    zone_id    = Column(Integer, ForeignKey('zones.id'), nullable=True, index=True)
+    label      = Column(String, nullable=False)
+    quantity   = Column(Float, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)

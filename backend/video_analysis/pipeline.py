@@ -17,6 +17,9 @@ from ..services.hand_object_normalizer import normalize as normalize_hand_object
 from ..services.contact_event_tracker import ContactEventTracker
 from ..services.adapters.object_detector import ObjectDetectorAdapter, is_available as object_detector_available
 from ..services.object_detection_normalizer import normalize as normalize_objects, associate as associate_objects
+from ..services.station_geometry import bbox_bottom_center
+from ..services.station_registry import get_stations as get_cached_stations
+from ..services.station_context import StationDwellTracker, compute_worker_station_context
 
 logger = logging.getLogger("pechaan.video_analysis.pipeline")
 
@@ -78,6 +81,12 @@ class VideoAnalysisPipeline:
         # object-to-hand association; may be a tick or two stale, same
         # approximation CameraSource makes live.
         self._latest_hand_object_records: List[Dict[str, Any]] = []
+        self._latest_object_detection_records: List[Dict[str, Any]] = []
+        # LEVEL 7: station/zone/machine context — cheap, no interval gating,
+        # computed every analysed frame. Empty station list (the default,
+        # no config/stations.yaml) makes this a correct, cheap no-op.
+        self._station_dwell_tracker = StationDwellTracker()
+        self.latest_station_context: List[Dict[str, Any]] = []
 
     def run(
         self,
@@ -199,6 +208,7 @@ class VideoAnalysisPipeline:
 
                     self._run_hand_object_cycle(frame, detections, current_time_s)
                     self._run_object_detector_cycle(frame, detections, current_time_s)
+                    self._run_station_context_cycle(detections, current_time_s)
 
                 # Render Annotations onto frame
                 if writer_obj is not None:
@@ -355,9 +365,43 @@ class VideoAnalysisPipeline:
             }
             associate_objects(records, worker_bboxes, hand_bboxes, cfg.association_max_distance)
 
-            self._object_detection_records.extend(r.to_dict() for r in records)
+            self._latest_object_detection_records = [r.to_dict() for r in records]
+            self._object_detection_records.extend(self._latest_object_detection_records)
         except Exception as e:
             logger.warning("object detector cycle error: %s", e)
+
+    def _run_station_context_cycle(self, detections: List[Dict[str, Any]], timestamp: float) -> None:
+        """LEVEL 7: composes station/zone/machine data with this frame's
+        hand/object and object-detector results into one context dict per
+        worker. Mirrors CameraSource._run_station_context_cycle. Cheap, no
+        interval gating. Empty station list (the default) is a correct,
+        cheap no-op. Never lets a failure abort the analysis job."""
+        try:
+            stations = get_cached_stations()
+            if not stations or not detections:
+                self.latest_station_context = []
+                return
+            contexts = []
+            for det in detections:
+                track_id = det.get("track_id")
+                if track_id is None:
+                    continue
+                point = bbox_bottom_center(det["bbox"])
+                contexts.append(
+                    compute_worker_station_context(
+                        worker_track_id=track_id,
+                        worker_point=point,
+                        stations=stations,
+                        dwell_tracker=self._station_dwell_tracker,
+                        hand_object_records=self._latest_hand_object_records,
+                        object_detection_records=self._latest_object_detection_records,
+                        now=timestamp,
+                        camera_id=None,
+                    )
+                )
+            self.latest_station_context = contexts
+        except Exception as e:
+            logger.warning("station context cycle error: %s", e)
 
     def _compile_results(
         self,
