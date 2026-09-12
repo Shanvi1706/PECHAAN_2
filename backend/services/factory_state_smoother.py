@@ -34,6 +34,16 @@ Mechanisms, mapped onto the roadmap's own named list:
     same "no debounce for this one state" precedent as work_rule.py's
     unconditional LYING rule). Returning from ABSENT goes through the
     normal candidate/hysteresis path like any other transition.
+
+LEVEL 11 additive note: update()'s result now also carries a
+`closed_interval` key — None on every tick except the one where a
+transition is actually confirmed, when it holds the interval that just
+ended ({worker_track_id, state, start_ts, end_ts, duration}). This is
+the only history of completed factory-state intervals anywhere in the
+codebase (FactoryStateSmoother itself only ever tracks the *current*
+one) — factory_analytics.py's activity-time/worker-distribution/cycle-
+duration metrics are built by the caller accumulating these as they
+appear, exactly like ContactEventTracker's own closed-interval capture.
 """
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
@@ -77,60 +87,80 @@ class FactoryStateSmoother:
         if st is None:
             st = _SmoothState(confirmed=raw_state, confirmed_since=now)
             self._state[worker_track_id] = st
-            return self._result(st, now, True, raw_state, raw_confidence, "initial")
+            return self._result(st, now, True, raw_state, raw_confidence, "initial", None)
 
         # Transition rule: ABSENT is trusted immediately — no grace/hysteresis.
         if raw_state == ABSENT:
             changed = st.confirmed != ABSENT
+            closed = None
             if changed:
+                closed = self._closed_interval(worker_track_id, st.confirmed, st.confirmed_since, now)
                 st.confirmed = ABSENT
                 st.confirmed_since = now
                 st.candidate = None
                 st.candidate_since = None
                 st.unknown_since = None
-            return self._result(st, now, changed, raw_state, raw_confidence, "immediate:absent")
+            return self._result(st, now, changed, raw_state, raw_confidence, "immediate:absent", closed)
 
         # Confidence gate: too weak a reading to act on either way.
         if raw_confidence < self._min_confidence:
-            return self._result(st, now, False, raw_state, raw_confidence, "ignored:low_confidence")
+            return self._result(st, now, False, raw_state, raw_confidence, "ignored:low_confidence", None)
 
         if raw_state == UNKNOWN:
             if st.confirmed == UNKNOWN:
-                return self._result(st, now, False, raw_state, raw_confidence, "unknown")
+                return self._result(st, now, False, raw_state, raw_confidence, "unknown", None)
             if st.unknown_since is None:
                 st.unknown_since = now
             if now - st.unknown_since >= self._unknown_grace_seconds:
+                closed = self._closed_interval(worker_track_id, st.confirmed, st.confirmed_since, st.unknown_since)
                 st.confirmed = UNKNOWN
                 st.confirmed_since = st.unknown_since
                 st.candidate = None
                 st.candidate_since = None
-                return self._result(st, now, True, raw_state, raw_confidence, "degraded:unknown")
-            return self._result(st, now, False, raw_state, raw_confidence, "grace:unknown")
+                return self._result(st, now, True, raw_state, raw_confidence, "degraded:unknown", closed)
+            return self._result(st, now, False, raw_state, raw_confidence, "grace:unknown", None)
 
         st.unknown_since = None  # any real reading resets the unknown-grace clock
 
         if raw_state == st.confirmed:
             st.candidate = None
             st.candidate_since = None
-            return self._result(st, now, False, raw_state, raw_confidence, "stable")
+            return self._result(st, now, False, raw_state, raw_confidence, "stable", None)
 
         if st.candidate != raw_state:
             st.candidate = raw_state
             st.candidate_since = now
-            return self._result(st, now, False, raw_state, raw_confidence, "candidate:reset")
+            return self._result(st, now, False, raw_state, raw_confidence, "candidate:reset", None)
 
         if now - st.candidate_since >= self._min_segment_seconds:
+            closed = self._closed_interval(worker_track_id, st.confirmed, st.confirmed_since, st.candidate_since)
             st.confirmed = raw_state
             st.confirmed_since = st.candidate_since
             st.candidate = None
             st.candidate_since = None
-            return self._result(st, now, True, raw_state, raw_confidence, "confirmed:transition")
+            return self._result(st, now, True, raw_state, raw_confidence, "confirmed:transition", closed)
 
-        return self._result(st, now, False, raw_state, raw_confidence, "candidate:pending")
+        return self._result(st, now, False, raw_state, raw_confidence, "candidate:pending", None)
+
+    @staticmethod
+    def _closed_interval(worker_track_id, state: str, start_ts: float, end_ts: float) -> Dict[str, Any]:
+        return {
+            "worker_track_id": worker_track_id,
+            "state": state,
+            "start_ts": start_ts,
+            "end_ts": end_ts,
+            "duration": round(max(0.0, end_ts - start_ts), 2),
+        }
 
     @staticmethod
     def _result(
-        st: _SmoothState, now: float, is_new_interval: bool, raw_state: str, raw_confidence: float, reason: str
+        st: _SmoothState,
+        now: float,
+        is_new_interval: bool,
+        raw_state: str,
+        raw_confidence: float,
+        reason: str,
+        closed_interval: Optional[Dict[str, Any]],
     ) -> Dict[str, Any]:
         return {
             "state": st.confirmed,
@@ -140,4 +170,5 @@ class FactoryStateSmoother:
             "raw_state": raw_state,
             "raw_confidence": round(float(raw_confidence), 2),
             "reason": reason,
+            "closed_interval": closed_interval,
         }

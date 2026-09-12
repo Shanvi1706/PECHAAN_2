@@ -1,6 +1,7 @@
 import logging
 import os
 import time
+from collections import deque
 from pathlib import Path
 from typing import Callable, Optional, Dict, Any, List
 import cv2
@@ -24,6 +25,7 @@ from ..services.feature_fusion import HandMotionTracker, compute_feature_vector
 from ..services import feature_cache
 from ..services.factory_state_engine import classify as classify_factory_state, FactoryStateTracker
 from ..services.factory_state_smoother import FactoryStateSmoother
+from ..services.factory_analytics import compute_analytics_snapshot
 
 logger = logging.getLogger("pechaan.video_analysis.pipeline")
 
@@ -108,6 +110,12 @@ class VideoAnalysisPipeline:
         # Level 9 left it.
         self._factory_state_smoother = FactoryStateSmoother()
         self.latest_factory_state_smoothed: List[Dict[str, Any]] = []
+        # LEVEL 11: analytics — bounded histories of closed intervals,
+        # mirrors CameraSource's. Bounded per the project's "every queue
+        # must be bounded" rule; real persistence is Level 14's job.
+        self._factory_state_interval_history: deque = deque(maxlen=500)
+        self._station_visit_history: deque = deque(maxlen=500)
+        self.latest_analytics: Dict[str, Any] = {}
 
     def run(
         self,
@@ -233,6 +241,7 @@ class VideoAnalysisPipeline:
                     self._run_feature_fusion_cycle(detections, current_active_tracks, current_time_s)
                     self._run_factory_state_cycle(current_time_s)
                     self._run_factory_state_smoothing_cycle(current_time_s)
+                    self._run_analytics_cycle(current_time_s)
 
                 # Render Annotations onto frame
                 if writer_obj is not None:
@@ -521,6 +530,33 @@ class VideoAnalysisPipeline:
             self.latest_factory_state_smoothed = results
         except Exception as e:
             logger.warning("factory state smoothing cycle error: %s", e)
+
+    def _run_analytics_cycle(self, timestamp: float) -> None:
+        """LEVEL 11: turns closed intervals/events from Levels 5-10 into
+        operational metrics. Mirrors CameraSource._run_analytics_cycle.
+        No DB write, no REST API — Level 14/15's job. Never lets a
+        failure abort the analysis job."""
+        try:
+            station_by_worker = {c["worker_track_id"]: c for c in self.latest_station_context}
+            for entry in self.latest_factory_state_smoothed:
+                closed = entry.get("closed_interval")
+                if closed is None:
+                    continue
+                station = station_by_worker.get(entry["worker_track_id"])
+                closed = {**closed, "station_id": station.get("station_id") if station else None}
+                self._factory_state_interval_history.append(closed)
+
+            for visit in self._station_dwell_tracker.pop_closed_visits():
+                self._station_visit_history.append(visit)
+
+            self.latest_analytics = compute_analytics_snapshot(
+                list(self._factory_state_interval_history),
+                list(self._station_visit_history),
+                self._contact_tracker.live_events(timestamp),
+                timestamp,
+            )
+        except Exception as e:
+            logger.warning("analytics cycle error: %s", e)
 
     def _compile_results(
         self,

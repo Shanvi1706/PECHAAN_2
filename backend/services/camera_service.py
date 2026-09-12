@@ -53,6 +53,7 @@ from .feature_fusion import HandMotionTracker, compute_feature_vector
 from . import feature_cache
 from .factory_state_engine import classify as classify_factory_state, FactoryStateTracker
 from .factory_state_smoother import FactoryStateSmoother
+from .factory_analytics import compute_analytics_snapshot
 
 # PECHAAN 2.0: Pose estimation imports
 # Note: We check get_pose_enabled() at runtime in _loop, not at import time,
@@ -1010,6 +1011,14 @@ class CameraSource:
         # Level 9 left it.
         self._factory_state_smoother = FactoryStateSmoother()
         self.live_factory_state_smoothed: list = []
+        # LEVEL 11: analytics — bounded histories of closed intervals (the
+        # only place any of this history is retained; every prior tracker
+        # here only ever exposed the *current* one) feeding pure metric
+        # functions. Bounded per the project's "every queue must be
+        # bounded" rule; real persistence is Level 14's job.
+        self._factory_state_interval_history: deque = deque(maxlen=500)
+        self._station_visit_history: deque = deque(maxlen=500)
+        self.live_analytics: dict = {}
         self._unknown_seq_counter = 0
         self._unknown_seq_map: dict[int, int] = {}
         self._unknown_crops: deque = deque(maxlen=60)
@@ -1293,6 +1302,38 @@ class CameraSource:
             self.live_factory_state_smoothed = results
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] factory state smoothing cycle error: {e!r}')
+
+    def _run_analytics_cycle(self, now_t) -> None:
+        """LEVEL 11: turns closed intervals/events from Levels 5-10 into
+        operational metrics (factory_analytics.py — pure functions over
+        already-captured lists, never raw frame counts). Captures each
+        just-closed factory-state interval (tagging it with the worker's
+        current station_id — a snapshot at closure time, not a true
+        whole-interval dominant-station computation) and each closed
+        station visit into bounded histories, then computes one
+        analytics snapshot. No DB write, no REST API — Level 14/15's
+        job. Never lets a failure take down the camera's main loop."""
+        try:
+            station_by_worker = {c['worker_track_id']: c for c in self.live_station_context}
+            for entry in self.live_factory_state_smoothed:
+                closed = entry.get('closed_interval')
+                if closed is None:
+                    continue
+                station = station_by_worker.get(entry['worker_track_id'])
+                closed = {**closed, 'station_id': station.get('station_id') if station else None}
+                self._factory_state_interval_history.append(closed)
+
+            for visit in self._station_dwell_tracker.pop_closed_visits():
+                self._station_visit_history.append(visit)
+
+            self.live_analytics = compute_analytics_snapshot(
+                list(self._factory_state_interval_history),
+                list(self._station_visit_history),
+                self._contact_tracker.live_events(now_t),
+                now_t,
+            )
+        except Exception as e:
+            logger.warning(f'[cam-{self.source_id}] analytics cycle error: {e!r}')
 
     def start(self):
         self.running = True
@@ -1732,6 +1773,7 @@ class CameraSource:
                     self._run_feature_fusion_cycle(activity_results, now_t)
                     self._run_factory_state_cycle(now_t)
                     self._run_factory_state_smoothing_cycle(now_t)
+                    self._run_analytics_cycle(now_t)
 
                     # Draw from the tracker + publish live state.
                     active = tracker.active()

@@ -31,19 +31,41 @@ class _DwellState:
 class StationDwellTracker:
     """Tracks how long each worker has been continuously inside the SAME
     station. Dwell resets to 0 the instant they leave or switch stations —
-    it is not a cumulative visit total."""
+    it is not a cumulative visit total.
+
+    LEVEL 11 additive note: every time a worker's station changes (the
+    same instant dwell resets to 0), the just-ended visit is retained
+    internally and drainable via pop_closed_visits() — the only history
+    of completed station visits anywhere in the codebase (update()'s own
+    signature/return value are unchanged). Mirrors ContactEventTracker's
+    closed/drain shape (Level 5); feeds factory_analytics.py's
+    station_utilization metric."""
 
     def __init__(self):
         self._state: Dict[Any, _DwellState] = {}
+        self._closed_visits: List[dict] = []
 
     def update(self, worker_track_id, station_id: Optional[int], now: float) -> float:
         st = self._state.get(worker_track_id)
         if st is None or st.station_id != station_id:
+            if st is not None and st.station_id is not None:
+                self._closed_visits.append({
+                    "worker_track_id": worker_track_id,
+                    "station_id": st.station_id,
+                    "start_ts": st.since,
+                    "end_ts": now,
+                    "duration": round(max(0.0, now - st.since), 2),
+                })
             st = _DwellState(station_id=station_id, since=now)
             self._state[worker_track_id] = st
         if station_id is None:
             return 0.0
         return max(0.0, now - st.since)
+
+    def pop_closed_visits(self) -> List[dict]:
+        """Drains and returns station visits closed since the last call."""
+        visits, self._closed_visits = self._closed_visits, []
+        return visits
 
 
 def _find_station_for_point(point, stations: List[dict], camera_id) -> Optional[dict]:
