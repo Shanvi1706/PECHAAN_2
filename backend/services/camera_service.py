@@ -52,6 +52,7 @@ from .station_context import StationDwellTracker, compute_worker_station_context
 from .feature_fusion import HandMotionTracker, compute_feature_vector
 from . import feature_cache
 from .factory_state_engine import classify as classify_factory_state, FactoryStateTracker
+from .factory_state_smoother import FactoryStateSmoother
 
 # PECHAAN 2.0: Pose estimation imports
 # Note: We check get_pose_enabled() at runtime in _loop, not at import time,
@@ -1004,6 +1005,11 @@ class CameraSource:
         # verdict (used by ActivityLog/attendance) — not a replacement.
         self._factory_state_tracker = FactoryStateTracker()
         self.live_factory_state: list = []
+        # LEVEL 10: temporal smoothing over the raw signal above — a
+        # second, additive output. live_factory_state stays exactly as
+        # Level 9 left it.
+        self._factory_state_smoother = FactoryStateSmoother()
+        self.live_factory_state_smoothed: list = []
         self._unknown_seq_counter = 0
         self._unknown_seq_map: dict[int, int] = {}
         self._unknown_crops: deque = deque(maxlen=60)
@@ -1269,6 +1275,24 @@ class CameraSource:
             self.live_factory_state = results
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] factory state cycle error: {e!r}')
+
+    def _run_factory_state_smoothing_cycle(self, now_t) -> None:
+        """LEVEL 10: stabilizes the raw per-tick factory_state signal
+        above into meaningful continuous intervals (hysteresis/minimum
+        segment duration, an UNKNOWN grace period, a confidence floor,
+        and an immediate-transition rule for ABSENT). Purely additive —
+        live_factory_state is untouched. Never lets a failure take down
+        the camera's main loop."""
+        try:
+            results = []
+            for entry in self.live_factory_state:
+                smoothed = self._factory_state_smoother.update(
+                    entry['worker_track_id'], entry['state'], entry['confidence'], now_t,
+                )
+                results.append({'worker_track_id': entry['worker_track_id'], **smoothed})
+            self.live_factory_state_smoothed = results
+        except Exception as e:
+            logger.warning(f'[cam-{self.source_id}] factory state smoothing cycle error: {e!r}')
 
     def start(self):
         self.running = True
@@ -1707,6 +1731,7 @@ class CameraSource:
                     self._run_station_context_cycle(activity_results, now_t)
                     self._run_feature_fusion_cycle(activity_results, now_t)
                     self._run_factory_state_cycle(now_t)
+                    self._run_factory_state_smoothing_cycle(now_t)
 
                     # Draw from the tracker + publish live state.
                     active = tracker.active()

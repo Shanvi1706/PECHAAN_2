@@ -23,6 +23,7 @@ from ..services.station_context import StationDwellTracker, compute_worker_stati
 from ..services.feature_fusion import HandMotionTracker, compute_feature_vector
 from ..services import feature_cache
 from ..services.factory_state_engine import classify as classify_factory_state, FactoryStateTracker
+from ..services.factory_state_smoother import FactoryStateSmoother
 
 logger = logging.getLogger("pechaan.video_analysis.pipeline")
 
@@ -102,6 +103,11 @@ class VideoAnalysisPipeline:
         # (state_machine.py), not a replacement.
         self._factory_state_tracker = FactoryStateTracker()
         self.latest_factory_state: List[Dict[str, Any]] = []
+        # LEVEL 10: temporal smoothing over the raw signal above — a
+        # second, additive output. latest_factory_state stays exactly as
+        # Level 9 left it.
+        self._factory_state_smoother = FactoryStateSmoother()
+        self.latest_factory_state_smoothed: List[Dict[str, Any]] = []
 
     def run(
         self,
@@ -226,6 +232,7 @@ class VideoAnalysisPipeline:
                     self._run_station_context_cycle(detections, current_time_s)
                     self._run_feature_fusion_cycle(detections, current_active_tracks, current_time_s)
                     self._run_factory_state_cycle(current_time_s)
+                    self._run_factory_state_smoothing_cycle(current_time_s)
 
                 # Render Annotations onto frame
                 if writer_obj is not None:
@@ -497,6 +504,23 @@ class VideoAnalysisPipeline:
             self.latest_factory_state = results
         except Exception as e:
             logger.warning("factory state cycle error: %s", e)
+
+    def _run_factory_state_smoothing_cycle(self, timestamp: float) -> None:
+        """LEVEL 10: stabilizes the raw per-tick factory_state signal
+        above into meaningful continuous intervals. Mirrors
+        CameraSource._run_factory_state_smoothing_cycle. Purely additive
+        — latest_factory_state is untouched. Never lets a failure abort
+        the analysis job."""
+        try:
+            results = []
+            for entry in self.latest_factory_state:
+                smoothed = self._factory_state_smoother.update(
+                    entry["worker_track_id"], entry["state"], entry["confidence"], timestamp,
+                )
+                results.append({"worker_track_id": entry["worker_track_id"], **smoothed})
+            self.latest_factory_state_smoothed = results
+        except Exception as e:
+            logger.warning("factory state smoothing cycle error: %s", e)
 
     def _compile_results(
         self,
