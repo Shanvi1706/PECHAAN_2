@@ -22,6 +22,12 @@ const STATE_COLORS = {
   UNKNOWN: '#94a3b8',
 }
 
+// LEVEL 15 — additive: hand/object contact-event markers on the timeline.
+const CONTACT_EVENT_COLORS = {
+  OBJECT_INTERACTION: '#0ea5e9',
+  CONTACT_ENDED: '#a3a3a3',
+}
+
 function fmtDuration(seconds) {
   if (seconds == null || isNaN(seconds)) return '0:00'
   const m = Math.floor(seconds / 60)
@@ -59,6 +65,10 @@ export default function VideoAnalyze() {
   // Full Details State for Results
   const [analysisDetails, setAnalysisDetails] = useState(null)
   const [timelineRows, setTimelineRows] = useState([])
+  // LEVEL 15 — additive: closed hand/object contact events for this job
+  // (Level 5's data, already written to disk since Level 5 — this is
+  // the first time anything reads it back).
+  const [contactEvents, setContactEvents] = useState([])
   const [historyList, setHistoryList] = useState([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [selectedIds, setSelectedIds] = useState(() => new Set())
@@ -149,8 +159,18 @@ export default function VideoAnalyze() {
         rows = timelineJson.rows || []
       }
 
+      // LEVEL 15 — additive: hand/object contact events, if this job has any
+      // (write_all() only writes the file when non-empty, so 404/empty is
+      // a normal, expected case, not an error).
+      let contacts = []
+      try {
+        const contactsRes = await fetch(`${API_BASE}/${id}/contact-events`)
+        if (contactsRes.ok) contacts = (await contactsRes.json()).items || []
+      } catch {}
+
       setAnalysisDetails(data)
       setTimelineRows(rows)
+      setContactEvents(contacts)
       setCurrentAnalysisId(id)
       setVideoError(false)
       setActiveView('results')
@@ -754,14 +774,23 @@ export default function VideoAnalyze() {
                     Current Time: <strong style={{ color: 'var(--accent)' }}>{fmtDuration(currentTime)}</strong> · Click anywhere to seek
                   </span>
                 </div>
+                {contactEvents.length > 0 && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.68rem', color: 'var(--text-subtle)', marginBottom: '8px' }}>
+                    <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: CONTACT_EVENT_COLORS.OBJECT_INTERACTION }} />
+                    hand/object contact
+                  </div>
+                )}
 
                 {/* Timeline Bands Container — bounded + scrollable for long videos */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', position: 'relative', maxHeight: '300px', overflowY: 'auto', paddingRight: '4px' }}>
                   {analysisDetails.summary?.persons?.map((person) => {
                     const pRows = timelineRows.filter(r => parseInt(r.track_id) === person.track_id)
+                    // LEVEL 15 — additive: this person's closed hand/object contact events.
+                    const pContacts = contactEvents.filter(c => parseInt(c.worker_track_id) === person.track_id)
 
                     return (
-                      <div key={person.track_id} style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                      <div key={person.track_id} style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                         <span style={{
                           fontSize: '0.74rem', fontWeight: 800, width: '48px',
                           color: STATE_COLORS[person.final_state] || 'var(--text)',
@@ -829,6 +858,29 @@ export default function VideoAnalyze() {
                             }}
                           />
                         </div>
+                      </div>
+
+                      {/* LEVEL 15 — additive: hand/object contact-event ticks, only
+                          rendered when this job actually recorded any for this person. */}
+                      {pContacts.length > 0 && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                          <span style={{ width: '48px' }} />
+                          <div style={{ flex: 1, height: '8px', background: 'var(--surface-2)', borderRadius: '3px', position: 'relative', overflow: 'hidden' }}>
+                            {pContacts.map((c, i) => {
+                              const pos = (parseFloat(c.start_ts) / dur) * 100
+                              const width = Math.max(0.5, ((parseFloat(c.end_ts) - parseFloat(c.start_ts)) / dur) * 100)
+                              const col = CONTACT_EVENT_COLORS[c.event_type] || '#94a3b8'
+                              return (
+                                <div
+                                  key={c.event_id || i}
+                                  title={`${c.event_type} · ${c.start_ts?.toFixed?.(1)}s–${c.end_ts?.toFixed?.(1)}s`}
+                                  style={{ position: 'absolute', left: `${pos}%`, width: `${width}%`, top: 0, bottom: 0, background: col }}
+                                />
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )}
                       </div>
                     )
                   })}

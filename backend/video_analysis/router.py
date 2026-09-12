@@ -176,6 +176,47 @@ async def get_analysis_timeline(analysis_id: str, limit: int = 5000, offset: int
     return {"total_rows": len(rows), "offset": offset, "limit": limit, "rows": rows}
 
 
+def _read_job_json_artifact(analysis_id: str, filename: str, label: str) -> list:
+    """LEVEL 15: read one of the per-job JSON files writer.py::write_all()
+    already writes (hand_object.json / contact_events.json /
+    object_detections.json — Levels 4/5/6) and return it directly.
+    Mirrors get_analysis_timeline's own "read a stored file, return
+    JSON" shape. These files have existed since Level 4/5/6 but had
+    zero API exposure until now — write_all() only writes them when
+    non-empty, so a 404 here can mean either "no such job" or
+    "genuinely nothing detected," same ambiguity every other
+    only-when-non-empty artifact in this app already has."""
+    service = get_analysis_service()
+    analysis_dir = service.job_store.get_analysis_dir(analysis_id)
+    json_path = analysis_dir / "data" / filename
+    if not json_path.is_file():
+        raise HTTPException(status_code=404, detail=f"{label} data not found")
+    with open(json_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+@router.get("/{analysis_id}/hand-object")
+async def get_analysis_hand_object(analysis_id: str):
+    """Per-job hand/object detections (LEVEL 4) — normalized
+    HandObjectRecord dicts, one 100DOH call's worth per entry."""
+    return {"items": _read_job_json_artifact(analysis_id, "hand_object.json", "Hand/object")}
+
+
+@router.get("/{analysis_id}/contact-events")
+async def get_analysis_contact_events(analysis_id: str):
+    """Per-job closed contact events (LEVEL 5) — durable
+    ContactEvent intervals for the whole job, from
+    ContactEventTracker.finalize()."""
+    return {"items": _read_job_json_artifact(analysis_id, "contact_events.json", "Contact events")}
+
+
+@router.get("/{analysis_id}/object-detections")
+async def get_analysis_object_detections(analysis_id: str):
+    """Per-job industrial object detections (LEVEL 6) — normalized
+    ObjectDetectionRecord dicts."""
+    return {"items": _read_job_json_artifact(analysis_id, "object_detections.json", "Object detections")}
+
+
 @router.get("/{analysis_id}/video")
 async def stream_annotated_video(analysis_id: str, range: Optional[str] = Header(None)):
     """

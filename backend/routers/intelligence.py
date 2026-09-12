@@ -6,6 +6,7 @@ runtime telemetry) plus an analytics endpoint computed over them.
 Endpoints:
 - GET /api/intelligence/contacts             — closed hand/object contact events
 - GET /api/intelligence/activity-intervals   — closed factory-state intervals
+- GET /api/intelligence/current-states       — most recent factory state per worker (LEVEL 15)
 - GET /api/intelligence/analytics            — computed metrics over a time range
 - GET /api/intelligence/runtime-telemetry    — RuntimeManager mode-change history
 
@@ -24,6 +25,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
+from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
 
 from ..database import get_session
@@ -78,6 +80,19 @@ class ActivityIntervalListResponse(BaseModel):
     page: int
     page_size: int
     items: List[ActivityIntervalRead]
+
+
+class CurrentStateRead(BaseModel):
+    worker_track_id: int
+    camera_id: Optional[int]
+    state: str
+    station_id: Optional[int]
+    start_ts: float
+    end_ts: float
+    duration: float
+
+    class Config:
+        from_attributes = True
 
 
 class RuntimeTelemetryRead(BaseModel):
@@ -156,6 +171,40 @@ def list_activity_intervals(
     offset = (page - 1) * page_size
     items = q.order_by(FactoryStateIntervalRecord.start_ts.desc()).offset(offset).limit(page_size).all()
     return ActivityIntervalListResponse(total=total, page=page, page_size=page_size, items=items)
+
+
+# ── Current states (LEVEL 15) ───────────────────────────────────────────────
+
+@router.get("/current-states", response_model=List[CurrentStateRead])
+def list_current_states(db: Session = Depends(get_session)):
+    """Each worker's most recently CLOSED factory-state interval — the
+    same "most-recent-row-per-key" pattern activity.py's own /live
+    endpoint already uses against ActivityLog, applied here against
+    FactoryStateIntervalRecord. Caveat, same tolerance the existing
+    Activity Dashboard already has for "current" state: this reflects
+    a worker's last completed transition, so it can lag by however
+    long their current (still-open, not-yet-persisted) interval has
+    been running."""
+    subq = (
+        db.query(
+            FactoryStateIntervalRecord.worker_track_id,
+            func.max(FactoryStateIntervalRecord.start_ts).label("max_start_ts"),
+        )
+        .group_by(FactoryStateIntervalRecord.worker_track_id)
+        .subquery()
+    )
+    rows = (
+        db.query(FactoryStateIntervalRecord)
+        .join(
+            subq,
+            and_(
+                FactoryStateIntervalRecord.worker_track_id == subq.c.worker_track_id,
+                FactoryStateIntervalRecord.start_ts == subq.c.max_start_ts,
+            ),
+        )
+        .all()
+    )
+    return rows
 
 
 # ── Analytics ────────────────────────────────────────────────────────────────

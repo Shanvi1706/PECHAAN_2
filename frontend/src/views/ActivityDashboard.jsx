@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { CardRaised, Button3D, BtnTxt, Text3D, SegmentedControl } from '../components/Neumorph.jsx'
+import { CardRaised, Button3D, BtnTxt, Text3D, SegmentedControl, NeuBadge } from '../components/Neumorph.jsx'
 import { Armchair, UserCheck, AlertTriangle, Clock, Activity, Shield, Users, Cigarette } from 'lucide-react'
 
 const API = ''
@@ -9,6 +9,28 @@ function statusColor(s) {
   if (s === 'smoking') return 'var(--warning)'
   if (s === 'idle') return 'var(--warning)'
   return 'var(--text-subtle)'
+}
+
+/* LEVEL 15 — the newer VALUE_ADDED/NECESSARY_NVA/WAITING/IDLE/ABSENT/
+   UNKNOWN taxonomy (Levels 9-11), additive alongside the working/not-
+   working system above (that one keeps driving everything else on
+   this page unchanged). */
+const FACTORY_STATE_COLORS = {
+  VALUE_ADDED: 'var(--success)',
+  NECESSARY_NVA: 'var(--accent)',
+  WAITING: 'var(--warning)',
+  IDLE: 'var(--text-subtle)',
+  ABSENT: 'var(--danger)',
+  UNKNOWN: 'var(--text-muted)',
+}
+
+const FACTORY_STATE_LABELS = {
+  VALUE_ADDED: 'Value-added',
+  NECESSARY_NVA: 'Necessary NVA',
+  WAITING: 'Waiting',
+  IDLE: 'Idle',
+  ABSENT: 'Absent',
+  UNKNOWN: 'Unknown',
 }
 
 function StatusBadge({ status, posture, longIdle }) {
@@ -139,6 +161,11 @@ export default function ActivityDashboard({ role = 'public' }) {
   const [idleTab, setIdleTab] = useState('all') // 'all' | 'sitting' | 'standing' | 'long_idle'
   const [error, setError] = useState('')
 
+  // LEVEL 15 — additive: the newer factory-state taxonomy, alongside
+  // (not replacing) the working/not-working data above.
+  const [factoryStates, setFactoryStates] = useState([])
+  const [factoryAnalytics, setFactoryAnalytics] = useState(null)
+
   const today = new Date().toISOString().split('T')[0]
   const weekAgo = new Date(Date.now() - 7*86400000).toISOString().split('T')[0]
 
@@ -166,6 +193,21 @@ export default function ActivityDashboard({ role = 'public' }) {
           return next
         })
       }
+    } catch {}
+  }
+
+  // LEVEL 15 — additive: current per-worker factory state + a recent
+  // analytics window, from the newer intelligence endpoints (Level 14).
+  const fetchFactoryIntelligence = async () => {
+    try {
+      const r = await fetch(`${API}/api/intelligence/current-states`)
+      if (r.ok) setFactoryStates(await r.json())
+    } catch {}
+    try {
+      const nowSec = Date.now() / 1000
+      const params = new URLSearchParams({ start_ts_from: String(nowSec - 3600), start_ts_to: String(nowSec) })
+      const r = await fetch(`${API}/api/intelligence/analytics?${params}`)
+      if (r.ok) setFactoryAnalytics(await r.json())
     } catch {}
   }
 
@@ -218,13 +260,13 @@ export default function ActivityDashboard({ role = 'public' }) {
 
   const loadAll = async () => {
     setLoading(true)
-    await Promise.all([fetchLive(), fetchSummary(), fetchToday(), fetchRoles(), fetchPersons()])
+    await Promise.all([fetchLive(), fetchSummary(), fetchToday(), fetchRoles(), fetchPersons(), fetchFactoryIntelligence()])
     setLoading(false)
   }
 
   useEffect(() => {
     loadAll()
-    const interval = setInterval(fetchLive, 3000)
+    const interval = setInterval(() => { fetchLive(); fetchFactoryIntelligence() }, 3000)
     return () => clearInterval(interval)
   }, [])
 
@@ -368,6 +410,38 @@ export default function ActivityDashboard({ role = 'public' }) {
         <DayStat label="Smoking breaks (est.)" value={dayStats.smokingNow} sub={`${dayStats.smokingTime} today`} accent="var(--warning)" icon={Cigarette} />
         <DayStat label="Working ratio" value={dayStats.pct == null ? '—' : `${dayStats.pct}%`} sub="working ÷ (working + not working)" accent={dayStats.pct != null && dayStats.pct >= 70 ? 'var(--success)' : 'var(--danger)'} />
       </div>
+
+      {/* LEVEL 15 — additive: factory-state taxonomy (Levels 9-11), alongside
+          the working/not-working system above, not replacing it. */}
+      <CardRaised style={{ padding: '18px 20px' }}>
+        <Text3D as="h3" style={{ margin: '0 0 4px', fontSize: '0.95rem' }}>Factory Activity State</Text3D>
+        <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginBottom: '14px' }}>
+          Value-added / necessary-NVA / waiting / idle / absent / unknown — last hour, from station + hand/object + pose evidence.
+        </div>
+        {factoryAnalytics && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '10px', marginBottom: '16px' }}>
+            {Object.entries(FACTORY_STATE_LABELS).map(([key, label]) => {
+              const metricKey = `${key.toLowerCase()}_time`
+              const seconds = factoryAnalytics.activity_time_breakdown?.[metricKey] ?? 0
+              return (
+                <DayStat key={key} label={label} value={fmtMinutes(seconds)} accent={FACTORY_STATE_COLORS[key]} />
+              )
+            })}
+          </div>
+        )}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+          {factoryStates.length === 0 && (
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-subtle)' }}>No worker states recorded yet.</div>
+          )}
+          {factoryStates.map(s => (
+            <NeuBadge
+              key={s.worker_track_id}
+              text={`Worker ${s.worker_track_id} · ${FACTORY_STATE_LABELS[s.state] || s.state}`}
+              color={FACTORY_STATE_COLORS[s.state] || 'var(--text-subtle)'}
+            />
+          ))}
+        </div>
+      </CardRaised>
 
       {/* Live — who is working right now (posture + movement + time still) */}
       {liveNow.length > 0 && (
