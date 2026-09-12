@@ -95,9 +95,15 @@ class HandObjectConfig:
     """LEVEL 4: 100DOH hand/object detection, off by default — mirrors
     HAND_OBJECT_ENABLED/HAND_OBJECT_INTERVAL in backend/config.py (this file
     is otherwise self-contained/YAML-driven, so the default is duplicated
-    here rather than imported, matching every other section's convention)."""
+    here rather than imported, matching every other section's convention).
+
+    LEVEL 5: contact_min_event_seconds/contact_merge_gap_seconds mirror
+    CONTACT_MIN_EVENT_SECONDS/CONTACT_MERGE_GAP_SECONDS — the debounce
+    tuning for ContactEventTracker."""
     enabled: bool = False
     interval_seconds: float = 1.0
+    contact_min_event_seconds: float = 1.0
+    contact_merge_gap_seconds: float = 2.0
 
 
 @dataclass

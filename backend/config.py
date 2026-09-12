@@ -146,11 +146,22 @@ POSE_GLOBAL_MAX_INFLIGHT = int(os.getenv('POSE_GLOBAL_MAX_INFLIGHT', '2'))  # co
 # before, and its live-pipeline crop source (a worker's body bbox) only
 # exists when pose is also enabled for that camera.
 HAND_OBJECT_ENABLED  = os.getenv('HAND_OBJECT_ENABLED', 'false').lower() == 'true'
-# Seconds between 100DOH calls per camera/job — one call per tick, cycling
-# round-robin through currently-visible workers (see hand_object_normalizer.py
-# callers), not one call per worker per tick, so cost stays bounded
-# regardless of how many workers are in frame.
+# Seconds between 100DOH calls per camera/job — one call per tick. LEVEL 5
+# alternates hot (a worker currently mid-contact) / cold (plain round-robin)
+# picks rather than pure round-robin, so cost still stays bounded to one
+# call per tick regardless of how many workers are in frame, but a worker
+# already in contact gets checked far more often than 1-in-N.
 HAND_OBJECT_INTERVAL = float(os.getenv('HAND_OBJECT_INTERVAL', '1.0'))
+
+# ── Contact event debounce (PECHAAN 2.0, LEVEL 5) ─────────────────────────────
+# A closed contact interval shorter than this is noise, not a real
+# interaction — filtered out of both live exposure and the offline job's
+# final output. A gap between two same-type intervals for the same hand
+# shorter than the merge window is flicker — stitched into one interval
+# instead of two. Naming mirrors EventsConfig's min_event_seconds/
+# merge_gap_seconds in video_analysis/config.py.
+CONTACT_MIN_EVENT_SECONDS = float(os.getenv('CONTACT_MIN_EVENT_SECONDS', '1.0'))
+CONTACT_MERGE_GAP_SECONDS = float(os.getenv('CONTACT_MERGE_GAP_SECONDS', '2.0'))
 
 # ── Activity review snapshots (PECHAAN 2.0 — Daily Review filmstrip) ──────────
 # Periodically save a small person-crop (with the skeleton + verdict badge burned

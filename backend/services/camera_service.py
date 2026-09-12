@@ -28,6 +28,7 @@ from ..config import (
     POSE_INTERVAL, POSE_INTERVAL_NETWORK, POSE_SKIP_IF_NO_FACES,
     FACE_DETECT_INTERVAL,
     HAND_OBJECT_ENABLED, HAND_OBJECT_INTERVAL,
+    CONTACT_MIN_EVENT_SECONDS, CONTACT_MERGE_GAP_SECONDS,
     ACTIVITY_SNAPSHOT_ENABLED, ACTIVITY_SNAPSHOT_INTERVAL,
     ACTIVITY_SNAPSHOT_ON_TRANSITION, ACTIVITY_SNAPSHOT_RETENTION_DAYS,
     ACTIVITY_SNAPSHOT_MAX_WIDTH,
@@ -41,6 +42,7 @@ from .recognition_service import get_recognizer, match_embedding, loaded_model_n
 from .byte_face_tracker import ByteTrackFaceTracker
 from .adapters.hand_object_detector import HandObjectDetectorAdapter, is_available as hand_object_available
 from .hand_object_normalizer import normalize as normalize_hand_object
+from .contact_event_tracker import ContactEventTracker
 
 # PECHAAN 2.0: Pose estimation imports
 # Note: We check get_pose_enabled() at runtime in _loop, not at import time,
@@ -959,6 +961,16 @@ class CameraSource:
         self.live_hand_object: list = []
         self._hand_object_last_run = 0.0
         self._hand_object_worker_cursor = 0
+        # LEVEL 5: hot/cold scheduling (alternate a worker currently mid-contact
+        # with the plain round-robin) + the temporal contact-event tracker.
+        self._hand_object_hot_cursor = 0
+        self._hand_object_tick_parity = 0
+        self._contact_tracker = ContactEventTracker(
+            source=f'camera:{source_id}',
+            min_event_seconds=CONTACT_MIN_EVENT_SECONDS,
+            merge_gap_seconds=CONTACT_MERGE_GAP_SECONDS,
+        )
+        self.live_contact_events: list = []
         self._unknown_seq_counter = 0
         self._unknown_seq_map: dict[int, int] = {}
         self._unknown_crops: deque = deque(maxlen=60)
@@ -1021,14 +1033,36 @@ class CameraSource:
         self._pose_initialized = False
         logger.info(f'Camera {self.source_id}: Pose estimation disabled')
 
+    def _pick_hand_object_worker(self, activity_results):
+        """LEVEL 5: alternate hot/cold rather than plain round-robin. A
+        worker currently mid-contact ("hot", per the tracker's own open-
+        interval state) gets picked on alternating ticks so a short
+        interaction gets fine-grained timing instead of being sampled once
+        per interval*worker_count; idle ("cold") workers still advance
+        through the full round-robin on the other ticks, so cold coverage
+        degrades by at most 2x — never starved indefinitely by one long
+        contact. With nobody hot, every tick is cold (unchanged from LEVEL 4).
+        """
+        hot = [
+            a for a in activity_results
+            if self._contact_tracker.has_open_interval_for_worker(a.get('track_id'))
+        ]
+        self._hand_object_tick_parity += 1
+        if hot and self._hand_object_tick_parity % 2 == 0:
+            act = hot[self._hand_object_hot_cursor % len(hot)]
+            self._hand_object_hot_cursor += 1
+            return act
+        act = activity_results[self._hand_object_worker_cursor % len(activity_results)]
+        self._hand_object_worker_cursor += 1
+        return act
+
     def _run_hand_object_cycle(self, frame, activity_results, now_t) -> None:
-        """LEVEL 4: at most one 100DOH call per HAND_OBJECT_INTERVAL, on one
-        worker's body crop, cycling round-robin through currently-visible
-        workers — not one call per worker per tick, so cost stays bounded
-        regardless of how many workers are in frame. Requires pose enabled
-        (the body bbox is the only worker-crop source in the live pipeline)
-        and the vendored 100DOH checkout present. Never lets a 100DOH
-        failure take down the camera's main loop.
+        """LEVEL 4/5: at most one 100DOH call per HAND_OBJECT_INTERVAL, on
+        one worker's body crop — not one call per worker per tick, so cost
+        stays bounded regardless of how many workers are in frame. Requires
+        pose enabled (the body bbox is the only worker-crop source in the
+        live pipeline) and the vendored 100DOH checkout present. Never lets
+        a 100DOH failure take down the camera's main loop.
         """
         if not HAND_OBJECT_ENABLED or not activity_results:
             return
@@ -1038,8 +1072,7 @@ class CameraSource:
             return
         try:
             self._hand_object_last_run = now_t
-            act = activity_results[self._hand_object_worker_cursor % len(activity_results)]
-            self._hand_object_worker_cursor += 1
+            act = self._pick_hand_object_worker(activity_results)
 
             x1, y1, x2, y2 = [int(c) for c in act['bbox']]
             h, w = frame.shape[:2]
@@ -1059,6 +1092,9 @@ class CameraSource:
                 timestamp=now_t,
             )
             self.live_hand_object = [r.to_dict() for r in records]
+            for rec in records:
+                self._contact_tracker.record(rec)
+            self.live_contact_events = self._contact_tracker.live_events(now_t)
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] hand/object cycle error: {e!r}')
 

@@ -14,6 +14,7 @@ from .track import TrackManager, PersonTrack
 from .writer import ArtifactWriter
 from ..services.adapters.hand_object_detector import HandObjectDetectorAdapter, is_available as hand_object_available
 from ..services.hand_object_normalizer import normalize as normalize_hand_object
+from ..services.contact_event_tracker import ContactEventTracker
 
 logger = logging.getLogger("pechaan.video_analysis.pipeline")
 
@@ -57,6 +58,15 @@ class VideoAnalysisPipeline:
         self._hand_object_records: List[Dict[str, Any]] = []
         self._hand_object_last_run = 0.0
         self._hand_object_worker_cursor = 0
+        # LEVEL 5: hot/cold scheduling + temporal contact-event tracker,
+        # finalized once at the end of run() (see finalize()'s call site).
+        self._hand_object_hot_cursor = 0
+        self._hand_object_tick_parity = 0
+        self._contact_tracker = ContactEventTracker(
+            source='offline',
+            min_event_seconds=config.hand_object.contact_min_event_seconds,
+            merge_gap_seconds=config.hand_object.contact_merge_gap_seconds,
+        )
 
     def run(
         self,
@@ -218,6 +228,7 @@ class VideoAnalysisPipeline:
         # Finalize Events & Metrics
         final_ts = frame_idx / source_fps if source_fps > 0 else duration_s
         events_list = self.event_manager.finalize(final_ts)
+        contact_events_list = self._contact_tracker.finalize(final_ts)
 
         summary, tracks_list = self._compile_results(
             total_frames=total_frames,
@@ -237,6 +248,7 @@ class VideoAnalysisPipeline:
             tracks=tracks_list,
             events=events_list,
             hand_object=self._hand_object_records,
+            contact_events=contact_events_list,
         )
 
         if progress_callback:
@@ -245,11 +257,24 @@ class VideoAnalysisPipeline:
         logger.info("Pipeline completed successfully for %s in %.2fs", self.analysis_id, time.time() - start_time)
         return summary
 
+    def _pick_hand_object_worker(self, detections: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """LEVEL 5: alternate hot/cold rather than plain round-robin — see
+        CameraSource._pick_hand_object_worker in camera_service.py for the
+        full rationale (identical logic, kept in sync deliberately)."""
+        hot = [d for d in detections if self._contact_tracker.has_open_interval_for_worker(d.get("track_id"))]
+        self._hand_object_tick_parity += 1
+        if hot and self._hand_object_tick_parity % 2 == 0:
+            det = hot[self._hand_object_hot_cursor % len(hot)]
+            self._hand_object_hot_cursor += 1
+            return det
+        det = detections[self._hand_object_worker_cursor % len(detections)]
+        self._hand_object_worker_cursor += 1
+        return det
+
     def _run_hand_object_cycle(self, frame: np.ndarray, detections: List[Dict[str, Any]], timestamp: float) -> None:
-        """LEVEL 4: at most one 100DOH call per hand_object.interval_seconds,
-        on one worker's body crop, cycling round-robin through this frame's
-        detections — not one call per worker per tick, so cost stays bounded
-        regardless of how many workers are visible. Mirrors
+        """LEVEL 4/5: at most one 100DOH call per hand_object.interval_seconds,
+        on one worker's body crop — not one call per worker per tick, so cost
+        stays bounded regardless of how many workers are visible. Mirrors
         CameraSource._run_hand_object_cycle in camera_service.py. Off unless
         config.hand_object.enabled, and requires the vendored 100DOH checkout
         present. Never lets a 100DOH failure abort the analysis job."""
@@ -262,8 +287,7 @@ class VideoAnalysisPipeline:
             return
         try:
             self._hand_object_last_run = timestamp
-            det = detections[self._hand_object_worker_cursor % len(detections)]
-            self._hand_object_worker_cursor += 1
+            det = self._pick_hand_object_worker(detections)
 
             x1, y1, x2, y2 = [int(c) for c in det["bbox"]]
             h, w = frame.shape[:2]
@@ -283,6 +307,8 @@ class VideoAnalysisPipeline:
                 timestamp=timestamp,
             )
             self._hand_object_records.extend(r.to_dict() for r in records)
+            for rec in records:
+                self._contact_tracker.record(rec)
         except Exception as e:
             logger.warning("hand/object cycle error: %s", e)
 
