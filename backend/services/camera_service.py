@@ -58,6 +58,7 @@ from .factory_analytics import compute_analytics_snapshot
 from .camera_registry import get_overlaps as get_camera_overlaps
 from .adapters.reid_extractor import ReIDExtractorAdapter, is_available as reid_available
 from . import worker_identity_link
+from . import resource_scheduler
 
 # PECHAAN 2.0: Pose estimation imports
 # Note: We check get_pose_enabled() at runtime in _loop, not at import time,
@@ -1129,6 +1130,8 @@ class CameraSource:
             return
         if not hand_object_available():
             return
+        if not resource_scheduler.should_run('important', now_t):  # LEVEL 13
+            return
         try:
             self._hand_object_last_run = now_t
             act = self._pick_hand_object_worker(activity_results)
@@ -1173,6 +1176,8 @@ class CameraSource:
         if now_t - self._object_detector_last_run < OBJECT_DETECTOR_INTERVAL:
             return
         if not object_detector_available():
+            return
+        if not resource_scheduler.should_run('optional', now_t):  # LEVEL 13
             return
         try:
             self._object_detector_last_run = now_t
@@ -1261,8 +1266,17 @@ class CameraSource:
             if not overlaps or not activity_results:
                 self.live_worker_handoffs = []
                 return
+            if not resource_scheduler.should_run('optional', now_t):  # LEVEL 13
+                return
 
-            results = []
+            # First pass: which workers are in a zone this tick, and which
+            # of those are actually due for a fresh embedding. LEVEL 13:
+            # batch every crop needing one into a single forward pass
+            # instead of one ReID call per worker (a real win whenever
+            # more than one worker is in a zone in the same tick).
+            in_zone = []  # (act, track_id, point, matching_overlaps)
+            crops_needing_embedding = []  # (index into in_zone, crop)
+            h, w = frame.shape[:2]
             for act in activity_results:
                 track_id = act.get('track_id')
                 if track_id is None:
@@ -1271,26 +1285,33 @@ class CameraSource:
                 matching = self._matching_handoff_overlaps(point, overlaps)
                 if not matching:
                     continue
+                idx = len(in_zone)
+                in_zone.append((act, track_id, point, matching))
 
-                embedding = None
                 if REID_ENABLED and reid_available():
                     last_run = self._reid_last_run_by_track.get(track_id, 0.0)
                     if now_t - last_run >= REID_INTERVAL:
                         self._reid_last_run_by_track[track_id] = now_t
                         x1, y1, x2, y2 = [int(c) for c in act['bbox']]
-                        h, w = frame.shape[:2]
                         cx1, cy1 = max(0, x1), max(0, y1)
                         cx2, cy2 = min(w, x2), min(h, y2)
                         if cx2 - cx1 >= 16 and cy2 - cy1 >= 16:
-                            crop = frame[cy1:cy2, cx1:cx2]
-                            embedding = ReIDExtractorAdapter.get().extract(crop)
+                            crops_needing_embedding.append((idx, frame[cy1:cy2, cx1:cx2]))
 
+            embeddings_by_idx = {}
+            if crops_needing_embedding:
+                indices, crops = zip(*crops_needing_embedding)
+                batch = ReIDExtractorAdapter.get().extract_batch(list(crops))
+                embeddings_by_idx = dict(zip(indices, batch))
+
+            results = []
+            for idx, (act, track_id, point, matching) in enumerate(in_zone):
                 link = worker_identity_link.observe(
                     camera_id=self.source_id,
                     track_id=track_id,
                     point=point,
                     overlaps=matching,
-                    embedding=embedding,
+                    embedding=embeddings_by_idx.get(idx),
                     person_id=act.get('person_id'),
                     now=now_t,
                     min_confidence=HANDOFF_MIN_CONFIDENCE,

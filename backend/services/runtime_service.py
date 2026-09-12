@@ -130,12 +130,21 @@ class RuntimeManager:
         return list(self._available_providers)
 
     # Ordered by preference — first one present in _available_providers wins.
-    # CUDA (NVIDIA, Linux/Windows) beats DirectML (Windows DX12, all GPUs)
-    # beats CoreML (Apple Silicon GPU/ANE, macOS) beats OpenVINO (Intel) etc.
-    # A machine only ever has one or two of these available.
+    # TensorRT (NVIDIA, fused/optimized kernels) beats plain CUDA (NVIDIA,
+    # generic) beats DirectML (Windows DX12, all GPUs) beats CoreML (Apple
+    # Silicon GPU/ANE, macOS) beats OpenVINO (Intel) etc. A machine only
+    # ever has one or two of these available.
+    #
+    # LEVEL 13: TensorRT was previously listed AFTER CUDA — since
+    # get_providers() returns every available GPU provider in this order
+    # and ONNX Runtime tries providers left-to-right per op, plain CUDA
+    # would win every op whenever both are available and TensorRT would
+    # never actually execute anything, contradicting the roadmap's own
+    # "TensorRT FP16 where stable... CUDA fallback" wording (fallback
+    # implies CUDA is second). Fixed here; see LEVEL13_STATUS.md.
     _GPU_PROVIDERS = (
-        'CUDAExecutionProvider',
         'TensorrtExecutionProvider',
+        'CUDAExecutionProvider',
         'DmlExecutionProvider',
         'CoreMLExecutionProvider',
         'ROCMExecutionProvider',
@@ -161,6 +170,22 @@ class RuntimeManager:
             available = [p for p in self._GPU_PROVIDERS if p in self._available_providers]
             return available + ['CPUExecutionProvider']
         return ['CPUExecutionProvider']
+
+    def get_providers_with_options(self) -> list:
+        """LEVEL 13: same list as get_providers(), except
+        TensorrtExecutionProvider (when present) becomes a
+        (name, options) tuple with FP16 enabled — "TensorRT FP16 where
+        stable" from the roadmap. onnxruntime.InferenceSession(providers=...)
+        accepts a mixed list of plain strings and (name, options_dict)
+        tuples, so this is purely additive: every existing caller using
+        plain get_providers() is unaffected; this is an opt-in for a
+        future TensorRT-aware call site. Not benchmarked on real NVIDIA
+        hardware in this session (none available) — see LEVEL13_STATUS.md."""
+        providers = self.get_providers()
+        return [
+            (p, {'trt_fp16_enable': True}) if p == 'TensorrtExecutionProvider' else p
+            for p in providers
+        ]
 
     def get_torch_device(self) -> str:
         """PyTorch device string ('cuda:0' / 'mps' / 'cpu'), mode-aware.

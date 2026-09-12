@@ -25,7 +25,7 @@ import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 import numpy as np
 
@@ -99,24 +99,44 @@ class ReIDExtractorAdapter:
     def device(self) -> str:
         return str(self._device)
 
-    def extract(self, crop_bgr: np.ndarray) -> np.ndarray:
-        """One worker body crop (BGR, any size) -> a 512-d, L2-normalized
-        appearance embedding. Cosine similarity of two such embeddings is
-        the appearance-evidence signal worker_identity_link.py consumes."""
+    @staticmethod
+    def _preprocess(crop_bgr: np.ndarray) -> np.ndarray:
+        """One BGR crop (any size) -> a (3, H, W) float32 CHW array,
+        resized/normalized to OSNet's expected input. Shared by
+        extract() and extract_batch() so both preprocess identically."""
         import cv2
-        import torch
-        import torch.nn.functional as F
 
         resized = cv2.resize(crop_bgr, (_INPUT_WIDTH, _INPUT_HEIGHT))
         rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
         rgb = (rgb - np.array(_IMAGENET_MEAN, dtype=np.float32)) / np.array(_IMAGENET_STD, dtype=np.float32)
-        tensor = torch.from_numpy(rgb.transpose(2, 0, 1)).unsqueeze(0).to(self._device)
+        return rgb.transpose(2, 0, 1)
+
+    def extract(self, crop_bgr: np.ndarray) -> np.ndarray:
+        """One worker body crop (BGR, any size) -> a 512-d, L2-normalized
+        appearance embedding. Cosine similarity of two such embeddings is
+        the appearance-evidence signal worker_identity_link.py consumes."""
+        return self.extract_batch([crop_bgr])[0]
+
+    def extract_batch(self, crops_bgr: List[np.ndarray]) -> np.ndarray:
+        """LEVEL 13: N worker body crops -> one (N, 512) L2-normalized
+        embedding array via a single forward pass — a real win whenever
+        more than one worker is in a handoff zone in the same tick,
+        instead of N separate extract() calls. extract() is just
+        extract_batch([crop])[0], so both stay in sync by construction."""
+        import torch
+        import torch.nn.functional as F
+
+        if not crops_bgr:
+            return np.zeros((0, 512), dtype=np.float32)
+
+        batch = np.stack([self._preprocess(c) for c in crops_bgr])
+        tensor = torch.from_numpy(batch).to(self._device)
 
         with torch.no_grad():
-            embedding = self._model(tensor)
-            embedding = F.normalize(embedding, p=2, dim=1)
+            embeddings = self._model(tensor)
+            embeddings = F.normalize(embeddings, p=2, dim=1)
 
-        return embedding.squeeze(0).cpu().numpy()
+        return embeddings.cpu().numpy()
 
     @classmethod
     def get(cls) -> "ReIDExtractorAdapter":
