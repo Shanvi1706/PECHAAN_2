@@ -8,6 +8,24 @@ GET  /api/system/admin-features — which admin pages are enabled for admins
 POST /api/system/admin-features — superadmin updates enabled admin pages
 GET  /api/system/pose-settings  — current pose estimation settings
 POST /api/system/pose-settings  — update pose estimation settings
+
+LEVEL 16 — Settings & Runtime Controls. Each of these mirrors
+/pose-settings' own GET/POST shape exactly; every value round-trips
+through backend/config.py's persisted _runtime store (LEVEL 16 also
+fixed that store itself to actually survive a restart — see
+LEVEL16_STATUS.md). `requires_restart` is a static, per-setting fact
+(not computed from current state): false where the setting is read
+fresh every tick (no restart needed), true where it's only consulted
+once, at a tracker's construction time inside CameraSource.__init__.
+
+GET  /api/system/pipeline-settings     — hand_object/object_detector/reid enabled
+POST /api/system/pipeline-settings
+GET  /api/system/sampling-settings     — hand_object/object_detector/reid interval (seconds)
+POST /api/system/sampling-settings
+GET  /api/system/intelligence-settings — handoff/contact/factory-state thresholds
+POST /api/system/intelligence-settings
+GET  /api/system/scheduler-settings    — resource_scheduler pressure thresholds + cooldown
+POST /api/system/scheduler-settings
 """
 
 import asyncio
@@ -31,6 +49,26 @@ from ..config import (
     get_pose_enabled, set_pose_enabled, set_pose_enabled_for, get_pose_enabled_map,
     get_smoking_enabled, set_smoking_enabled,
     POSE_ENGINES, get_pose_engine, set_pose_engine,
+    # LEVEL 16
+    get_hand_object_enabled, set_hand_object_enabled,
+    get_object_detector_enabled, set_object_detector_enabled,
+    get_reid_enabled, set_reid_enabled,
+    get_hand_object_interval, set_hand_object_interval,
+    get_object_detector_interval, set_object_detector_interval,
+    get_reid_interval, set_reid_interval,
+    get_handoff_min_confidence, set_handoff_min_confidence,
+    get_contact_min_event_seconds, set_contact_min_event_seconds,
+    get_contact_merge_gap_seconds, set_contact_merge_gap_seconds,
+    get_factory_state_min_segment_seconds, set_factory_state_min_segment_seconds,
+    get_factory_state_unknown_grace_seconds, set_factory_state_unknown_grace_seconds,
+    get_factory_state_min_confidence, set_factory_state_min_confidence,
+    get_scheduler_cpu_severe_threshold, set_scheduler_cpu_severe_threshold,
+    get_scheduler_cpu_elevated_threshold, set_scheduler_cpu_elevated_threshold,
+    get_scheduler_ram_severe_threshold, set_scheduler_ram_severe_threshold,
+    get_scheduler_ram_elevated_threshold, set_scheduler_ram_elevated_threshold,
+    get_scheduler_gpu_severe_threshold, set_scheduler_gpu_severe_threshold,
+    get_scheduler_gpu_elevated_threshold, set_scheduler_gpu_elevated_threshold,
+    get_scheduler_cooldown_seconds, set_scheduler_cooldown_seconds,
 )
 
 router = APIRouter(prefix='/api/system', tags=['system'])
@@ -273,3 +311,124 @@ async def set_pose_settings(body: dict = Body({})):
     if body.get('engine'):
         set_pose_engine(str(body.get('engine')))
     return await get_pose_settings()
+
+
+# ── LEVEL 16: Pipeline settings ───────────────────────────────────────────────
+
+@router.get('/pipeline-settings')
+async def get_pipeline_settings():
+    return {
+        'hand_object_enabled': get_hand_object_enabled(),
+        'object_detector_enabled': get_object_detector_enabled(),
+        'reid_enabled': get_reid_enabled(),
+        'requires_restart': False,
+    }
+
+
+@router.post('/pipeline-settings')
+async def set_pipeline_settings(body: dict = Body({})):
+    """Update at runtime — no restart needed, read fresh every tick."""
+    if body.get('hand_object_enabled') is not None:
+        set_hand_object_enabled(bool(body['hand_object_enabled']))
+    if body.get('object_detector_enabled') is not None:
+        set_object_detector_enabled(bool(body['object_detector_enabled']))
+    if body.get('reid_enabled') is not None:
+        set_reid_enabled(bool(body['reid_enabled']))
+    return await get_pipeline_settings()
+
+
+# ── LEVEL 16: Sampling settings ───────────────────────────────────────────────
+
+@router.get('/sampling-settings')
+async def get_sampling_settings():
+    return {
+        'hand_object_interval': get_hand_object_interval(),
+        'object_detector_interval': get_object_detector_interval(),
+        'reid_interval': get_reid_interval(),
+        'requires_restart': False,
+    }
+
+
+@router.post('/sampling-settings')
+async def set_sampling_settings(body: dict = Body({})):
+    """Update at runtime — no restart needed, read fresh every tick."""
+    if body.get('hand_object_interval') is not None:
+        set_hand_object_interval(float(body['hand_object_interval']))
+    if body.get('object_detector_interval') is not None:
+        set_object_detector_interval(float(body['object_detector_interval']))
+    if body.get('reid_interval') is not None:
+        set_reid_interval(float(body['reid_interval']))
+    return await get_sampling_settings()
+
+
+# ── LEVEL 16: Intelligence settings ──────────────────────────────────────────
+
+@router.get('/intelligence-settings')
+async def get_intelligence_settings():
+    return {
+        'handoff_min_confidence': {'value': get_handoff_min_confidence(), 'requires_restart': False},
+        'contact_min_event_seconds': {'value': get_contact_min_event_seconds(), 'requires_restart': True},
+        'contact_merge_gap_seconds': {'value': get_contact_merge_gap_seconds(), 'requires_restart': True},
+        'factory_state_min_segment_seconds': {'value': get_factory_state_min_segment_seconds(), 'requires_restart': True},
+        'factory_state_unknown_grace_seconds': {'value': get_factory_state_unknown_grace_seconds(), 'requires_restart': True},
+        'factory_state_min_confidence': {'value': get_factory_state_min_confidence(), 'requires_restart': True},
+    }
+
+
+@router.post('/intelligence-settings')
+async def set_intelligence_settings(body: dict = Body({})):
+    """handoff_min_confidence takes effect immediately (read fresh every
+    handoff-cycle tick). The other five are baked into ContactEventTracker/
+    FactoryStateSmoother at CameraSource.__init__ construction time —
+    saved here, but only take effect for cameras started/restarted after
+    the change (see LEVEL16_STATUS.md)."""
+    if body.get('handoff_min_confidence') is not None:
+        set_handoff_min_confidence(float(body['handoff_min_confidence']))
+    if body.get('contact_min_event_seconds') is not None:
+        set_contact_min_event_seconds(float(body['contact_min_event_seconds']))
+    if body.get('contact_merge_gap_seconds') is not None:
+        set_contact_merge_gap_seconds(float(body['contact_merge_gap_seconds']))
+    if body.get('factory_state_min_segment_seconds') is not None:
+        set_factory_state_min_segment_seconds(float(body['factory_state_min_segment_seconds']))
+    if body.get('factory_state_unknown_grace_seconds') is not None:
+        set_factory_state_unknown_grace_seconds(float(body['factory_state_unknown_grace_seconds']))
+    if body.get('factory_state_min_confidence') is not None:
+        set_factory_state_min_confidence(float(body['factory_state_min_confidence']))
+    return await get_intelligence_settings()
+
+
+# ── LEVEL 16: Compute — resource scheduler settings ──────────────────────────
+
+@router.get('/scheduler-settings')
+async def get_scheduler_settings():
+    return {
+        'cpu_severe_threshold': get_scheduler_cpu_severe_threshold(),
+        'cpu_elevated_threshold': get_scheduler_cpu_elevated_threshold(),
+        'ram_severe_threshold': get_scheduler_ram_severe_threshold(),
+        'ram_elevated_threshold': get_scheduler_ram_elevated_threshold(),
+        'gpu_severe_threshold': get_scheduler_gpu_severe_threshold(),
+        'gpu_elevated_threshold': get_scheduler_gpu_elevated_threshold(),
+        'cooldown_seconds': get_scheduler_cooldown_seconds(),
+        'requires_restart': False,
+    }
+
+
+@router.post('/scheduler-settings')
+async def set_scheduler_settings(body: dict = Body({})):
+    """Update at runtime — no restart needed, resource_scheduler reads
+    every threshold fresh on every get_pressure_level()/should_run() call."""
+    if body.get('cpu_severe_threshold') is not None:
+        set_scheduler_cpu_severe_threshold(float(body['cpu_severe_threshold']))
+    if body.get('cpu_elevated_threshold') is not None:
+        set_scheduler_cpu_elevated_threshold(float(body['cpu_elevated_threshold']))
+    if body.get('ram_severe_threshold') is not None:
+        set_scheduler_ram_severe_threshold(float(body['ram_severe_threshold']))
+    if body.get('ram_elevated_threshold') is not None:
+        set_scheduler_ram_elevated_threshold(float(body['ram_elevated_threshold']))
+    if body.get('gpu_severe_threshold') is not None:
+        set_scheduler_gpu_severe_threshold(float(body['gpu_severe_threshold']))
+    if body.get('gpu_elevated_threshold') is not None:
+        set_scheduler_gpu_elevated_threshold(float(body['gpu_elevated_threshold']))
+    if body.get('cooldown_seconds') is not None:
+        set_scheduler_cooldown_seconds(float(body['cooldown_seconds']))
+    return await get_scheduler_settings()

@@ -232,14 +232,41 @@ SMOKING_MOTION_MAX        = float(os.getenv('SMOKING_MOTION_MAX', '0.06'))      
 SMOKING_MIN_HOLD_FRAC     = float(os.getenv('SMOKING_MIN_HOLD_FRAC', '0.45'))    # frac of recent frames hand-at-mouth
 SMOKING_RELEASE_SECONDS   = float(os.getenv('SMOKING_RELEASE_SECONDS', '6.0'))   # dwell before leaving "smoking"
 
-# ── Runtime config (in-memory; resets on restart) ────────────────────────────
+# ── Runtime config (LEVEL 16: persisted to instance/runtime_config.json —
+# previously in-memory only, resetting on every restart despite already
+# having UI + real runtime effect; this was the actual gap Level 16's own
+# "every setting must have persistence" line called out) ────────────────────
+import json as _json
+
+_RUNTIME_CONFIG_PATH = INSTANCE_DIR / 'runtime_config.json'
 _runtime: dict = {}
+
+def _load_runtime() -> None:
+    global _runtime
+    try:
+        if _RUNTIME_CONFIG_PATH.exists():
+            _runtime = _json.loads(_RUNTIME_CONFIG_PATH.read_text())
+            # JSON object keys are always strings — pose_enabled_map's keys
+            # are camera ids (ints) everywhere else in this module.
+            if isinstance(_runtime.get('pose_enabled_map'), dict):
+                _runtime['pose_enabled_map'] = {int(k): v for k, v in _runtime['pose_enabled_map'].items()}
+    except Exception as e:
+        logger.warning(f'config: could not load runtime_config.json: {e}')
+
+def _save_runtime() -> None:
+    try:
+        _RUNTIME_CONFIG_PATH.write_text(_json.dumps(_runtime))
+    except Exception as e:
+        logger.warning(f'config: could not save runtime_config.json: {e}')
+
+_load_runtime()
 
 def get_threshold() -> float:
     return float(_runtime.get('threshold', SIMILARITY_THRESHOLD))
 
 def set_threshold(v: float) -> None:
     _runtime['threshold'] = round(max(0.30, min(0.99, float(v))), 3)
+    _save_runtime()
 
 def get_pose_enabled(camera_id: int | None = None) -> bool:
     """Master pose switch, with optional per-camera opt-out.
@@ -254,9 +281,11 @@ def get_pose_enabled(camera_id: int | None = None) -> bool:
 
 def set_pose_enabled(v: bool) -> None:
     _runtime['pose_enabled'] = bool(v)
+    _save_runtime()
 
 def set_pose_enabled_for(camera_id: int, v: bool) -> None:
     _runtime.setdefault('pose_enabled_map', {})[int(camera_id)] = bool(v)
+    _save_runtime()
 
 def get_pose_enabled_map() -> dict:
     return dict(_runtime.get('pose_enabled_map', {}))
@@ -266,6 +295,7 @@ def get_smoking_enabled() -> bool:
 
 def set_smoking_enabled(v: bool) -> None:
     _runtime['smoking_enabled'] = bool(v)
+    _save_runtime()
 
 # ── Live pose engine (which model runs the live #live overlay) ────────────────
 #   'rtmpose'  = YOLOX-nano + RTMPose-m (ONNX)      — fastest, default
@@ -286,3 +316,169 @@ def set_pose_engine(v: str) -> None:
     v = (v or '').lower()
     if v in POSE_ENGINES:
         _runtime['pose_engine'] = v
+        _save_runtime()
+
+# ── LEVEL 16: pipeline / sampling / intelligence / compute settings ──────────
+# Each is a thin get/set wrapper over the same persisted _runtime dict,
+# mirroring get_pose_enabled()'s own shape exactly. The existing
+# HAND_OBJECT_ENABLED-style module constants stay as-is — they become each
+# getter's fallback default, the same role POSE_ENABLED already plays for
+# get_pose_enabled(). Restart-required settings are noted per group; see
+# LEVEL16_STATUS.md for why (baked into a tracker's constructor, not re-read
+# per tick).
+
+# -- Pipeline (no restart needed — read fresh every tick) --
+def get_hand_object_enabled() -> bool:
+    return bool(_runtime.get('hand_object_enabled', HAND_OBJECT_ENABLED))
+
+def set_hand_object_enabled(v: bool) -> None:
+    _runtime['hand_object_enabled'] = bool(v)
+    _save_runtime()
+
+def get_object_detector_enabled() -> bool:
+    return bool(_runtime.get('object_detector_enabled', OBJECT_DETECTOR_ENABLED))
+
+def set_object_detector_enabled(v: bool) -> None:
+    _runtime['object_detector_enabled'] = bool(v)
+    _save_runtime()
+
+def get_reid_enabled() -> bool:
+    return bool(_runtime.get('reid_enabled', REID_ENABLED))
+
+def set_reid_enabled(v: bool) -> None:
+    _runtime['reid_enabled'] = bool(v)
+    _save_runtime()
+
+# -- Sampling (no restart needed — read fresh every tick) --
+def get_hand_object_interval() -> float:
+    return float(_runtime.get('hand_object_interval', HAND_OBJECT_INTERVAL))
+
+def set_hand_object_interval(v: float) -> None:
+    _runtime['hand_object_interval'] = max(0.1, float(v))
+    _save_runtime()
+
+def get_object_detector_interval() -> float:
+    return float(_runtime.get('object_detector_interval', OBJECT_DETECTOR_INTERVAL))
+
+def set_object_detector_interval(v: float) -> None:
+    _runtime['object_detector_interval'] = max(0.1, float(v))
+    _save_runtime()
+
+def get_reid_interval() -> float:
+    return float(_runtime.get('reid_interval', REID_INTERVAL))
+
+def set_reid_interval(v: float) -> None:
+    _runtime['reid_interval'] = max(0.1, float(v))
+    _save_runtime()
+
+# -- Intelligence --
+# handoff_min_confidence: no restart needed — read fresh every tick.
+def get_handoff_min_confidence() -> float:
+    return float(_runtime.get('handoff_min_confidence', HANDOFF_MIN_CONFIDENCE))
+
+def set_handoff_min_confidence(v: float) -> None:
+    _runtime['handoff_min_confidence'] = round(max(0.0, min(1.0, float(v))), 3)
+    _save_runtime()
+
+# contact_* and factory_state_*: RESTART REQUIRED — baked into
+# ContactEventTracker/FactoryStateSmoother at CameraSource.__init__
+# construction time, not re-read per tick.
+def get_contact_min_event_seconds() -> float:
+    return float(_runtime.get('contact_min_event_seconds', CONTACT_MIN_EVENT_SECONDS))
+
+def set_contact_min_event_seconds(v: float) -> None:
+    _runtime['contact_min_event_seconds'] = max(0.0, float(v))
+    _save_runtime()
+
+def get_contact_merge_gap_seconds() -> float:
+    return float(_runtime.get('contact_merge_gap_seconds', CONTACT_MERGE_GAP_SECONDS))
+
+def set_contact_merge_gap_seconds(v: float) -> None:
+    _runtime['contact_merge_gap_seconds'] = max(0.0, float(v))
+    _save_runtime()
+
+FACTORY_STATE_MIN_SEGMENT_SECONDS = float(os.getenv('FACTORY_STATE_MIN_SEGMENT_SECONDS', '3.0'))
+FACTORY_STATE_UNKNOWN_GRACE_SECONDS = float(os.getenv('FACTORY_STATE_UNKNOWN_GRACE_SECONDS', '5.0'))
+FACTORY_STATE_MIN_CONFIDENCE = float(os.getenv('FACTORY_STATE_MIN_CONFIDENCE', '0.35'))
+
+def get_factory_state_min_segment_seconds() -> float:
+    return float(_runtime.get('factory_state_min_segment_seconds', FACTORY_STATE_MIN_SEGMENT_SECONDS))
+
+def set_factory_state_min_segment_seconds(v: float) -> None:
+    _runtime['factory_state_min_segment_seconds'] = max(0.0, float(v))
+    _save_runtime()
+
+def get_factory_state_unknown_grace_seconds() -> float:
+    return float(_runtime.get('factory_state_unknown_grace_seconds', FACTORY_STATE_UNKNOWN_GRACE_SECONDS))
+
+def set_factory_state_unknown_grace_seconds(v: float) -> None:
+    _runtime['factory_state_unknown_grace_seconds'] = max(0.0, float(v))
+    _save_runtime()
+
+def get_factory_state_min_confidence() -> float:
+    return float(_runtime.get('factory_state_min_confidence', FACTORY_STATE_MIN_CONFIDENCE))
+
+def set_factory_state_min_confidence(v: float) -> None:
+    _runtime['factory_state_min_confidence'] = round(max(0.0, min(1.0, float(v))), 3)
+    _save_runtime()
+
+# -- Compute: resource_scheduler.py's pressure thresholds (LEVEL 13) --
+# No restart needed — already read fresh inside get_pressure_level() every
+# call; converting its module constants into these getters is this level's
+# cleanest "immediate runtime effect" proof of all four categories.
+SCHEDULER_CPU_SEVERE_THRESHOLD = float(os.getenv('SCHEDULER_CPU_SEVERE_THRESHOLD', '85.0'))
+SCHEDULER_CPU_ELEVATED_THRESHOLD = float(os.getenv('SCHEDULER_CPU_ELEVATED_THRESHOLD', '70.0'))
+SCHEDULER_RAM_SEVERE_THRESHOLD = float(os.getenv('SCHEDULER_RAM_SEVERE_THRESHOLD', '85.0'))
+SCHEDULER_RAM_ELEVATED_THRESHOLD = float(os.getenv('SCHEDULER_RAM_ELEVATED_THRESHOLD', '70.0'))
+SCHEDULER_GPU_SEVERE_THRESHOLD = float(os.getenv('SCHEDULER_GPU_SEVERE_THRESHOLD', '0.90'))
+SCHEDULER_GPU_ELEVATED_THRESHOLD = float(os.getenv('SCHEDULER_GPU_ELEVATED_THRESHOLD', '0.75'))
+SCHEDULER_COOLDOWN_SECONDS_DEFAULT = float(os.getenv('SCHEDULER_COOLDOWN_SECONDS', '5.0'))
+
+def get_scheduler_cpu_severe_threshold() -> float:
+    return float(_runtime.get('scheduler_cpu_severe_threshold', SCHEDULER_CPU_SEVERE_THRESHOLD))
+
+def set_scheduler_cpu_severe_threshold(v: float) -> None:
+    _runtime['scheduler_cpu_severe_threshold'] = float(v)
+    _save_runtime()
+
+def get_scheduler_cpu_elevated_threshold() -> float:
+    return float(_runtime.get('scheduler_cpu_elevated_threshold', SCHEDULER_CPU_ELEVATED_THRESHOLD))
+
+def set_scheduler_cpu_elevated_threshold(v: float) -> None:
+    _runtime['scheduler_cpu_elevated_threshold'] = float(v)
+    _save_runtime()
+
+def get_scheduler_ram_severe_threshold() -> float:
+    return float(_runtime.get('scheduler_ram_severe_threshold', SCHEDULER_RAM_SEVERE_THRESHOLD))
+
+def set_scheduler_ram_severe_threshold(v: float) -> None:
+    _runtime['scheduler_ram_severe_threshold'] = float(v)
+    _save_runtime()
+
+def get_scheduler_ram_elevated_threshold() -> float:
+    return float(_runtime.get('scheduler_ram_elevated_threshold', SCHEDULER_RAM_ELEVATED_THRESHOLD))
+
+def set_scheduler_ram_elevated_threshold(v: float) -> None:
+    _runtime['scheduler_ram_elevated_threshold'] = float(v)
+    _save_runtime()
+
+def get_scheduler_gpu_severe_threshold() -> float:
+    return float(_runtime.get('scheduler_gpu_severe_threshold', SCHEDULER_GPU_SEVERE_THRESHOLD))
+
+def set_scheduler_gpu_severe_threshold(v: float) -> None:
+    _runtime['scheduler_gpu_severe_threshold'] = float(v)
+    _save_runtime()
+
+def get_scheduler_gpu_elevated_threshold() -> float:
+    return float(_runtime.get('scheduler_gpu_elevated_threshold', SCHEDULER_GPU_ELEVATED_THRESHOLD))
+
+def set_scheduler_gpu_elevated_threshold(v: float) -> None:
+    _runtime['scheduler_gpu_elevated_threshold'] = float(v)
+    _save_runtime()
+
+def get_scheduler_cooldown_seconds() -> float:
+    return float(_runtime.get('scheduler_cooldown_seconds', SCHEDULER_COOLDOWN_SECONDS_DEFAULT))
+
+def set_scheduler_cooldown_seconds(v: float) -> None:
+    _runtime['scheduler_cooldown_seconds'] = max(0.0, float(v))
+    _save_runtime()

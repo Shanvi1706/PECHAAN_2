@@ -9,6 +9,26 @@ import numpy as np
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _isolate_runtime_config():
+    """LEVEL 16: config._runtime now persists to instance/runtime_config.json
+    (previously in-memory only, so mutating it here was harmless). Save/
+    restore it around every test in this file so
+    test_pose_engine_setting_roundtrip/test_get_pose_enabled_per_camera_optout
+    (which call cfg.set_pose_engine/set_pose_enabled directly) never leave
+    the real app's persisted settings mutated — including not leaving a
+    fresh (even empty) runtime_config.json where none existed before."""
+    from backend import config as cfg
+    original = dict(cfg._runtime)
+    existed_before = cfg._RUNTIME_CONFIG_PATH.exists()
+    yield
+    cfg._runtime = original
+    if existed_before:
+        cfg._save_runtime()
+    else:
+        cfg._RUNTIME_CONFIG_PATH.unlink(missing_ok=True)
+
+
 # ── COCO-17 synthetic skeletons ─────────────────────────────────────────────
 def _base_standing():
     """A plausible standing skeleton, arms down at the sides."""

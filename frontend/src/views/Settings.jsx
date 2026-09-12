@@ -303,6 +303,83 @@ export default function Settings() {
   }
   const savePoseSettings = (enabled) => postPoseSettings({ enabled })
 
+  /* ── LEVEL 16: Pipeline / Sampling / Intelligence / Compute settings ────── */
+  const [pipelineSettings, setPipelineSettings] = useState(null)
+  const [samplingSettings, setSamplingSettings] = useState(null)
+  const [intelligenceSettings, setIntelligenceSettings] = useState(null)
+  const [schedulerSettings, setSchedulerSettings] = useState(null)
+
+  const loadPipelineSettings = useCallback(async () => {
+    try {
+      const r = await fetch('/api/system/pipeline-settings')
+      if (r.ok) setPipelineSettings(await r.json())
+    } catch {}
+  }, [])
+  const postPipelineSettings = async (body) => {
+    try {
+      const r = await fetch('/api/system/pipeline-settings', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      })
+      if (r.ok) setPipelineSettings(await r.json())
+    } catch {}
+  }
+
+  const loadSamplingSettings = useCallback(async () => {
+    try {
+      const r = await fetch('/api/system/sampling-settings')
+      if (r.ok) setSamplingSettings(await r.json())
+    } catch {}
+  }, [])
+  const postSamplingSettings = async (body) => {
+    try {
+      const r = await fetch('/api/system/sampling-settings', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      })
+      if (r.ok) setSamplingSettings(await r.json())
+    } catch {}
+  }
+
+  const loadIntelligenceSettings = useCallback(async () => {
+    try {
+      const r = await fetch('/api/system/intelligence-settings')
+      if (r.ok) setIntelligenceSettings(await r.json())
+    } catch {}
+  }, [])
+  const postIntelligenceSettings = async (body) => {
+    try {
+      const r = await fetch('/api/system/intelligence-settings', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      })
+      if (r.ok) setIntelligenceSettings(await r.json())
+    } catch {}
+  }
+
+  const loadSchedulerSettings = useCallback(async () => {
+    try {
+      const r = await fetch('/api/system/scheduler-settings')
+      if (r.ok) setSchedulerSettings(await r.json())
+    } catch {}
+  }, [])
+  const postSchedulerSettings = async (body) => {
+    try {
+      const r = await fetch('/api/system/scheduler-settings', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      })
+      if (r.ok) setSchedulerSettings(await r.json())
+    } catch {}
+  }
+
+  function RestartBadge() {
+    return (
+      <span className="badge-pill" style={{
+        background: 'var(--warning-soft)', border: '1px solid var(--warning)',
+        color: 'var(--warning)', marginLeft: '8px', fontSize: '0.62rem',
+      }}>
+        restart required
+      </span>
+    )
+  }
+
   const [adminFeatures, setAdminFeatures] = useState({
     persons: true, archived: true, report: true, premises: true, cameras: true, analyze: true,
   })
@@ -385,13 +462,17 @@ export default function Settings() {
     loadRetention()
     loadAttendanceSettings()
     loadPoseSettings()
+    loadPipelineSettings()
+    loadSamplingSettings()
+    loadIntelligenceSettings()
+    loadSchedulerSettings()
 
     // Poll lightweight runtime endpoint (no subprocess) every 5s
     const rtTimer = setInterval(loadRuntime, 5000)
     // Refresh hardware info (includes nvidia-smi / WMI) less often — every 30s
     const hwTimer = setInterval(loadHwInfo, 30000)
     return () => { clearInterval(rtTimer); clearInterval(hwTimer) }
-  }, [loadRuntime, loadHwInfo, loadRetention, loadPoseSettings])
+  }, [loadRuntime, loadHwInfo, loadRetention, loadPoseSettings, loadPipelineSettings, loadSamplingSettings, loadIntelligenceSettings, loadSchedulerSettings])
 
   /* ── Admin page access (cyberjoar controls what admins can see) ────────────── */
   const handleFeatureToggle = async (id, val) => {
@@ -1016,6 +1097,143 @@ export default function Settings() {
               </div>
             )}
           </div>
+        </Section>
+
+        {/* ── LEVEL 16: Pipeline ────────────────────────────────────────── */}
+        <Section title="Pipeline" delay={0.16}>
+          {pipelineSettings && (
+            <>
+              <Row label="Hand/Object Detection (100DOH)" description="Detects hand-to-object contact. Takes effect immediately.">
+                <Toggle value={pipelineSettings.hand_object_enabled} onChange={v => postPipelineSettings({ hand_object_enabled: v })} />
+              </Row>
+              <Row label="Industrial Object Detection" description="Full-frame object detector (tools, workpieces, etc). Takes effect immediately.">
+                <Toggle value={pipelineSettings.object_detector_enabled} onChange={v => postPipelineSettings({ object_detector_enabled: v })} />
+              </Row>
+              <Row label="Cross-Camera Re-ID" description="Appearance-based worker handoff between overlapping cameras. Takes effect immediately." last>
+                <Toggle value={pipelineSettings.reid_enabled} onChange={v => postPipelineSettings({ reid_enabled: v })} />
+              </Row>
+            </>
+          )}
+        </Section>
+
+        {/* ── LEVEL 16: Sampling ────────────────────────────────────────── */}
+        <Section title="Sampling" delay={0.165}>
+          {samplingSettings && (
+            <>
+              <Row label="Hand/Object Interval (s)" description="Seconds between 100DOH calls per camera. Takes effect immediately.">
+                <NeuInput type="number" min={0.1} step={0.1}
+                  value={samplingSettings.hand_object_interval}
+                  onChange={e => postSamplingSettings({ hand_object_interval: Number(e.target.value) })}
+                  style={{ width: '80px', textAlign: 'center' }} />
+              </Row>
+              <Row label="Object Detector Interval (s)" description="Seconds between full-frame object-detector calls. Takes effect immediately.">
+                <NeuInput type="number" min={0.1} step={0.1}
+                  value={samplingSettings.object_detector_interval}
+                  onChange={e => postSamplingSettings({ object_detector_interval: Number(e.target.value) })}
+                  style={{ width: '80px', textAlign: 'center' }} />
+              </Row>
+              <Row label="Re-ID Interval (s)" description="Seconds between re-embedding the same worker in a handoff zone. Takes effect immediately." last>
+                <NeuInput type="number" min={0.1} step={0.1}
+                  value={samplingSettings.reid_interval}
+                  onChange={e => postSamplingSettings({ reid_interval: Number(e.target.value) })}
+                  style={{ width: '80px', textAlign: 'center' }} />
+              </Row>
+            </>
+          )}
+        </Section>
+
+        {/* ── LEVEL 16: Intelligence ────────────────────────────────────── */}
+        <Section title="Intelligence" delay={0.17}>
+          {intelligenceSettings && (
+            <>
+              <Row label="Handoff Minimum Confidence" description="Below this combined-evidence score, a cross-camera handoff is rejected. Takes effect immediately.">
+                <NeuInput type="number" min={0} max={1} step={0.05}
+                  value={intelligenceSettings.handoff_min_confidence.value}
+                  onChange={e => postIntelligenceSettings({ handoff_min_confidence: Number(e.target.value) })}
+                  style={{ width: '80px', textAlign: 'center' }} />
+              </Row>
+              <Row label={<span>Contact Minimum Duration (s)<RestartBadge /></span>} description="Shorter hand/object contacts are discarded as noise.">
+                <NeuInput type="number" min={0} step={0.1}
+                  value={intelligenceSettings.contact_min_event_seconds.value}
+                  onChange={e => postIntelligenceSettings({ contact_min_event_seconds: Number(e.target.value) })}
+                  style={{ width: '80px', textAlign: 'center' }} />
+              </Row>
+              <Row label={<span>Contact Merge Gap (s)<RestartBadge /></span>} description="Contacts this close together are merged into one interval.">
+                <NeuInput type="number" min={0} step={0.1}
+                  value={intelligenceSettings.contact_merge_gap_seconds.value}
+                  onChange={e => postIntelligenceSettings({ contact_merge_gap_seconds: Number(e.target.value) })}
+                  style={{ width: '80px', textAlign: 'center' }} />
+              </Row>
+              <Row label={<span>Minimum Segment Duration (s)<RestartBadge /></span>} description="A candidate factory-state must persist this long before it's confirmed — avoids flicker.">
+                <NeuInput type="number" min={0} step={0.5}
+                  value={intelligenceSettings.factory_state_min_segment_seconds.value}
+                  onChange={e => postIntelligenceSettings({ factory_state_min_segment_seconds: Number(e.target.value) })}
+                  style={{ width: '80px', textAlign: 'center' }} />
+              </Row>
+              <Row label={<span>Unknown Grace Period (s)<RestartBadge /></span>} description="How long a missing signal is tolerated before a worker's state degrades to Unknown.">
+                <NeuInput type="number" min={0} step={0.5}
+                  value={intelligenceSettings.factory_state_unknown_grace_seconds.value}
+                  onChange={e => postIntelligenceSettings({ factory_state_unknown_grace_seconds: Number(e.target.value) })}
+                  style={{ width: '80px', textAlign: 'center' }} />
+              </Row>
+              <Row label={<span>Factory-State Confidence Floor<RestartBadge /></span>} description="Readings below this confidence are ignored rather than acted on." last>
+                <NeuInput type="number" min={0} max={1} step={0.05}
+                  value={intelligenceSettings.factory_state_min_confidence.value}
+                  onChange={e => postIntelligenceSettings({ factory_state_min_confidence: Number(e.target.value) })}
+                  style={{ width: '80px', textAlign: 'center' }} />
+              </Row>
+            </>
+          )}
+        </Section>
+
+        {/* ── LEVEL 16: Compute — Resource Scheduler ──────────────────────── */}
+        <Section title="Compute — Resource Scheduler" delay={0.175}>
+          {schedulerSettings && (
+            <>
+              <Row label="CPU Elevated / Severe (%)" description="Above 'elevated', optional-tier work (object detector, Re-ID) pauses. Above 'severe', important-tier work (100DOH) pauses too. Takes effect immediately.">
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <NeuInput type="number" min={0} max={100}
+                    value={schedulerSettings.cpu_elevated_threshold}
+                    onChange={e => postSchedulerSettings({ cpu_elevated_threshold: Number(e.target.value) })}
+                    style={{ width: '70px', textAlign: 'center' }} />
+                  <NeuInput type="number" min={0} max={100}
+                    value={schedulerSettings.cpu_severe_threshold}
+                    onChange={e => postSchedulerSettings({ cpu_severe_threshold: Number(e.target.value) })}
+                    style={{ width: '70px', textAlign: 'center' }} />
+                </div>
+              </Row>
+              <Row label="RAM Elevated / Severe (%)" description="Same tiering, based on system memory usage. Takes effect immediately.">
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <NeuInput type="number" min={0} max={100}
+                    value={schedulerSettings.ram_elevated_threshold}
+                    onChange={e => postSchedulerSettings({ ram_elevated_threshold: Number(e.target.value) })}
+                    style={{ width: '70px', textAlign: 'center' }} />
+                  <NeuInput type="number" min={0} max={100}
+                    value={schedulerSettings.ram_severe_threshold}
+                    onChange={e => postSchedulerSettings({ ram_severe_threshold: Number(e.target.value) })}
+                    style={{ width: '70px', textAlign: 'center' }} />
+                </div>
+              </Row>
+              <Row label="GPU Elevated / Severe (0-1)" description="Same tiering, based on GPU memory usage ratio (MPS/CUDA). Takes effect immediately.">
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <NeuInput type="number" min={0} max={1} step={0.05}
+                    value={schedulerSettings.gpu_elevated_threshold}
+                    onChange={e => postSchedulerSettings({ gpu_elevated_threshold: Number(e.target.value) })}
+                    style={{ width: '70px', textAlign: 'center' }} />
+                  <NeuInput type="number" min={0} max={1} step={0.05}
+                    value={schedulerSettings.gpu_severe_threshold}
+                    onChange={e => postSchedulerSettings({ gpu_severe_threshold: Number(e.target.value) })}
+                    style={{ width: '70px', textAlign: 'center' }} />
+                </div>
+              </Row>
+              <Row label="Cooldown (s)" description="Once a tier is paused under pressure, it stays paused for at least this long — avoids rapid flapping. Takes effect immediately." last>
+                <NeuInput type="number" min={0} step={0.5}
+                  value={schedulerSettings.cooldown_seconds}
+                  onChange={e => postSchedulerSettings({ cooldown_seconds: Number(e.target.value) })}
+                  style={{ width: '80px', textAlign: 'center' }} />
+              </Row>
+            </>
+          )}
         </Section>
 
         {/* ── Data Retention ────────────────────────────────────────────── */}

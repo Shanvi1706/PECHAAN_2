@@ -17,6 +17,7 @@ import pytest
 import backend.services.resource_scheduler as resource_scheduler
 from backend.services.runtime_service import get_runtime_manager
 from backend.services import gpu_memory
+from backend import config
 from backend.services.adapters.reid_extractor import is_available as reid_available
 
 requires_reid_checkpoint = pytest.mark.skipif(
@@ -146,7 +147,7 @@ def test_cooldown_holds_tier_disabled_after_pressure_drops(monkeypatch):
     monkeypatch.setattr(resource_scheduler, "get_pressure_level", lambda now=None: "normal")
     assert resource_scheduler.should_run("important", now=1.0) is False  # still cooling down
 
-    past_cooldown = resource_scheduler.SCHEDULER_COOLDOWN_SECONDS + 1.0
+    past_cooldown = config.get_scheduler_cooldown_seconds() + 1.0
     assert resource_scheduler.should_run("important", now=past_cooldown) is True
 
 

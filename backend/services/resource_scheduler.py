@@ -24,26 +24,20 @@ being process-wide singletons/global stores.
 Thresholds are hand-picked constants (same category of judgment call
 as work_rule.STILL_GRACE_SECONDS), not tuned against a real load test
 (none exists to tune against in this session).
+
+LEVEL 16: thresholds and the cooldown are now live settings — read via
+config.get_scheduler_*() (persisted, Settings-page-controllable) rather
+than module constants here. config.py owns the canonical default value
+for each; already read fresh on every get_pressure_level()/should_run()
+call, so this is the cleanest "no restart, immediate effect" example of
+all four settings categories.
 """
 import threading
 import time
 from typing import Optional
 
 from . import gpu_memory
-
-CPU_SEVERE_THRESHOLD = 85.0
-CPU_ELEVATED_THRESHOLD = 70.0
-RAM_SEVERE_THRESHOLD = 85.0
-RAM_ELEVATED_THRESHOLD = 70.0
-GPU_SEVERE_THRESHOLD = 0.90
-GPU_ELEVATED_THRESHOLD = 0.75
-
-# Once a tier is disabled under pressure, it stays disabled for at
-# least this long even if pressure drops immediately after — avoids
-# rapid enable/disable thrashing on a noisy CPU/RAM reading. Mirrors
-# Level 10's hysteresis lesson, applied minimally (no candidate/
-# confirm machinery needed for a two-state on/off signal like this).
-SCHEDULER_COOLDOWN_SECONDS = 5.0
+from .. import config
 
 _lock = threading.Lock()
 _disabled_until = {"important": 0.0, "optional": 0.0}
@@ -67,9 +61,17 @@ def get_pressure_level(now: Optional[float] = None) -> str:
     signals = _read_signals()
     cpu, ram, gpu = signals["cpu"], signals["ram"], signals["gpu"]
 
-    if cpu >= CPU_SEVERE_THRESHOLD or ram >= RAM_SEVERE_THRESHOLD or (gpu is not None and gpu >= GPU_SEVERE_THRESHOLD):
+    if (
+        cpu >= config.get_scheduler_cpu_severe_threshold()
+        or ram >= config.get_scheduler_ram_severe_threshold()
+        or (gpu is not None and gpu >= config.get_scheduler_gpu_severe_threshold())
+    ):
         return "severe"
-    if cpu >= CPU_ELEVATED_THRESHOLD or ram >= RAM_ELEVATED_THRESHOLD or (gpu is not None and gpu >= GPU_ELEVATED_THRESHOLD):
+    if (
+        cpu >= config.get_scheduler_cpu_elevated_threshold()
+        or ram >= config.get_scheduler_ram_elevated_threshold()
+        or (gpu is not None and gpu >= config.get_scheduler_gpu_elevated_threshold())
+    ):
         return "elevated"
     return "normal"
 
@@ -87,7 +89,7 @@ def should_run(tier: str, now: Optional[float] = None) -> bool:
         should_disable_now = level == "severe" if tier == "important" else level in ("elevated", "severe")
 
         if should_disable_now:
-            _disabled_until[tier] = now + SCHEDULER_COOLDOWN_SECONDS
+            _disabled_until[tier] = now + config.get_scheduler_cooldown_seconds()
             return False
 
         if now < _disabled_until[tier]:

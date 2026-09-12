@@ -27,13 +27,19 @@ from ..config import (
     get_pose_enabled,
     POSE_INTERVAL, POSE_INTERVAL_NETWORK, POSE_SKIP_IF_NO_FACES,
     FACE_DETECT_INTERVAL,
-    HAND_OBJECT_ENABLED, HAND_OBJECT_INTERVAL,
-    CONTACT_MIN_EVENT_SECONDS, CONTACT_MERGE_GAP_SECONDS,
-    OBJECT_DETECTOR_ENABLED, OBJECT_DETECTOR_INTERVAL, OBJECT_ASSOCIATION_MAX_DISTANCE,
+    OBJECT_ASSOCIATION_MAX_DISTANCE,
     ACTIVITY_SNAPSHOT_ENABLED, ACTIVITY_SNAPSHOT_INTERVAL,
     ACTIVITY_SNAPSHOT_ON_TRANSITION, ACTIVITY_SNAPSHOT_RETENTION_DAYS,
     ACTIVITY_SNAPSHOT_MAX_WIDTH,
-    REID_ENABLED, REID_INTERVAL, HANDOFF_MIN_CONFIDENCE,
+    # LEVEL 16: these are now live-settable (Settings page), so they're
+    # imported as functions, not frozen constants — camera_service.py calls
+    # get_*() fresh at each use instead of binding a value once at import.
+    get_hand_object_enabled, get_hand_object_interval,
+    get_contact_min_event_seconds, get_contact_merge_gap_seconds,
+    get_object_detector_enabled, get_object_detector_interval,
+    get_reid_enabled, get_reid_interval, get_handoff_min_confidence,
+    get_factory_state_min_segment_seconds, get_factory_state_unknown_grace_seconds,
+    get_factory_state_min_confidence,
 )
 
 # Let OpenCV use every available core for decode, resize, and color conversion
@@ -981,10 +987,14 @@ class CameraSource:
         # with the plain round-robin) + the temporal contact-event tracker.
         self._hand_object_hot_cursor = 0
         self._hand_object_tick_parity = 0
+        # LEVEL 16: min_event_seconds/merge_gap_seconds are settable via the
+        # Settings page, but only take effect for a NEW tracker instance —
+        # baked in at construction, not re-read per call. Restart required
+        # to pick up a change; see LEVEL16_STATUS.md.
         self._contact_tracker = ContactEventTracker(
             source=f'camera:{source_id}',
-            min_event_seconds=CONTACT_MIN_EVENT_SECONDS,
-            merge_gap_seconds=CONTACT_MERGE_GAP_SECONDS,
+            min_event_seconds=get_contact_min_event_seconds(),
+            merge_gap_seconds=get_contact_merge_gap_seconds(),
         )
         self.live_contact_events: list = []
         # LEVEL 6: full-frame object detector — independent gating/interval
@@ -1014,7 +1024,14 @@ class CameraSource:
         # LEVEL 10: temporal smoothing over the raw signal above — a
         # second, additive output. live_factory_state stays exactly as
         # Level 9 left it.
-        self._factory_state_smoother = FactoryStateSmoother()
+        # LEVEL 16: same restart-required reasoning as the contact tracker
+        # above — these three are settable but only take effect for a NEW
+        # smoother instance.
+        self._factory_state_smoother = FactoryStateSmoother(
+            min_segment_seconds=get_factory_state_min_segment_seconds(),
+            unknown_grace_seconds=get_factory_state_unknown_grace_seconds(),
+            min_confidence=get_factory_state_min_confidence(),
+        )
         self.live_factory_state_smoothed: list = []
         # LEVEL 11: analytics — bounded histories of closed intervals (the
         # only place any of this history is retained; every prior tracker
@@ -1124,9 +1141,9 @@ class CameraSource:
         live pipeline) and the vendored 100DOH checkout present. Never lets
         a 100DOH failure take down the camera's main loop.
         """
-        if not HAND_OBJECT_ENABLED or not activity_results:
+        if not get_hand_object_enabled() or not activity_results:
             return
-        if now_t - self._hand_object_last_run < HAND_OBJECT_INTERVAL:
+        if now_t - self._hand_object_last_run < get_hand_object_interval():
             return
         if not hand_object_available():
             return
@@ -1171,9 +1188,9 @@ class CameraSource:
         interval is independent — that's an acceptable approximation for
         evidence, not a correctness requirement). Never lets a failure take
         down the camera's main loop."""
-        if not OBJECT_DETECTOR_ENABLED:
+        if not get_object_detector_enabled():
             return
-        if now_t - self._object_detector_last_run < OBJECT_DETECTOR_INTERVAL:
+        if now_t - self._object_detector_last_run < get_object_detector_interval():
             return
         if not object_detector_available():
             return
@@ -1288,9 +1305,9 @@ class CameraSource:
                 idx = len(in_zone)
                 in_zone.append((act, track_id, point, matching))
 
-                if REID_ENABLED and reid_available():
+                if get_reid_enabled() and reid_available():
                     last_run = self._reid_last_run_by_track.get(track_id, 0.0)
-                    if now_t - last_run >= REID_INTERVAL:
+                    if now_t - last_run >= get_reid_interval():
                         self._reid_last_run_by_track[track_id] = now_t
                         x1, y1, x2, y2 = [int(c) for c in act['bbox']]
                         cx1, cy1 = max(0, x1), max(0, y1)
@@ -1314,7 +1331,7 @@ class CameraSource:
                     embedding=embeddings_by_idx.get(idx),
                     person_id=act.get('person_id'),
                     now=now_t,
-                    min_confidence=HANDOFF_MIN_CONFIDENCE,
+                    min_confidence=get_handoff_min_confidence(),
                 )
                 if link is not None:
                     results.append(link)
