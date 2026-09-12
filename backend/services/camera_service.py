@@ -49,6 +49,8 @@ from .object_detection_normalizer import normalize as normalize_objects, associa
 from .station_geometry import bbox_bottom_center
 from .station_registry import get_stations as get_cached_stations
 from .station_context import StationDwellTracker, compute_worker_station_context
+from .feature_fusion import HandMotionTracker, compute_feature_vector
+from . import feature_cache
 
 # PECHAAN 2.0: Pose estimation imports
 # Note: We check get_pose_enabled() at runtime in _loop, not at import time,
@@ -988,6 +990,12 @@ class CameraSource:
         # no config/stations.yaml) makes this a correct, cheap no-op.
         self._station_dwell_tracker = StationDwellTracker()
         self.live_station_context: list = []
+        # LEVEL 8: feature fusion — consolidates everything above into one
+        # stable, cached, per-worker feature vector. Cheap, no interval
+        # gating, same reasoning as the station-context cycle.
+        self._hand_motion_tracker = HandMotionTracker()
+        self._latest_identity_sim_by_pid: dict = {}
+        self.live_feature_vectors: list = []
         self._unknown_seq_counter = 0
         self._unknown_seq_map: dict[int, int] = {}
         self._unknown_crops: deque = deque(maxlen=60)
@@ -1186,6 +1194,48 @@ class CameraSource:
             self.live_station_context = contexts
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] station context cycle error: {e!r}')
+
+    def _run_feature_fusion_cycle(self, activity_results, now_t) -> None:
+        """LEVEL 8: consolidates every Level 3-7 output above into one
+        stable FeatureVector per worker and caches it (feature_cache) —
+        the exit criterion's "temporal intelligence can operate from
+        cached features without rerunning expensive perception models,"
+        made structurally true (this is a pure function over already-
+        computed values, no model calls). Cheap, no interval gating.
+        Never lets a failure take down the camera's main loop."""
+        try:
+            if not activity_results:
+                self.live_feature_vectors = []
+                return
+            station_by_worker = {c['worker_track_id']: c for c in self.live_station_context}
+            vectors = []
+            for act in activity_results:
+                track_id = act.get('track_id')
+                if track_id is None:
+                    continue
+                fv = compute_feature_vector(
+                    worker_track_id=track_id,
+                    camera_id=self.source_id,
+                    act=act,
+                    identity_sim_by_pid=self._latest_identity_sim_by_pid,
+                    hand_object_records=self.live_hand_object,
+                    object_detection_records=self.live_object_detections,
+                    station_context=station_by_worker.get(track_id),
+                    all_station_contexts=self.live_station_context,
+                    hand_motion_tracker=self._hand_motion_tracker,
+                    now=now_t,
+                    # Live path has no real per-tick tracking/detection
+                    # confidence today (a known, documented gap — see
+                    # LEVEL8_STATUS.md) — 1.0 simply means "currently
+                    # tracked this tick", not a real detection score.
+                    worker_confidence=1.0,
+                    worker_confidence_source='presence',
+                )
+                vectors.append(fv)
+                feature_cache.put(fv)
+            self.live_feature_vectors = [fv.to_dict() for fv in vectors]
+        except Exception as e:
+            logger.warning(f'[cam-{self.source_id}] feature fusion cycle error: {e!r}')
 
     def start(self):
         self.running = True
@@ -1497,6 +1547,11 @@ class CameraSource:
                                 face_boxes = [tr.box for tr in tracker.active()]
                                 face_person_ids = [tr.pid for tr in tracker.active()]
                                 face_names = {tr.pid: tr.name for tr in tracker.active() if tr.pid}
+                                # LEVEL 8: identity confidence per pid, for the feature-fusion
+                                # cycle below — Level 3's FaceTrack.sim is already exactly the
+                                # value needed; built here since this is the one place
+                                # tracker.active() + pid are already both in scope together.
+                                self._latest_identity_sim_by_pid = {tr.pid: tr.sim for tr in tracker.active() if tr.pid}
 
                                 # Run activity classification
                                 activity_results = self._activity_manager.update(
@@ -1617,6 +1672,7 @@ class CameraSource:
                     # worker association) even on cameras with pose off.
                     self._run_object_detector_cycle(frame, activity_results, now_t)
                     self._run_station_context_cycle(activity_results, now_t)
+                    self._run_feature_fusion_cycle(activity_results, now_t)
 
                     # Draw from the tracker + publish live state.
                     active = tracker.active()

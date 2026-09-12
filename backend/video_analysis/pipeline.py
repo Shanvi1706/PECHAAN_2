@@ -20,6 +20,8 @@ from ..services.object_detection_normalizer import normalize as normalize_object
 from ..services.station_geometry import bbox_bottom_center
 from ..services.station_registry import get_stations as get_cached_stations
 from ..services.station_context import StationDwellTracker, compute_worker_station_context
+from ..services.feature_fusion import HandMotionTracker, compute_feature_vector
+from ..services import feature_cache
 
 logger = logging.getLogger("pechaan.video_analysis.pipeline")
 
@@ -87,6 +89,12 @@ class VideoAnalysisPipeline:
         # no config/stations.yaml) makes this a correct, cheap no-op.
         self._station_dwell_tracker = StationDwellTracker()
         self.latest_station_context: List[Dict[str, Any]] = []
+        # LEVEL 8: feature fusion — same shape as CameraSource's, keyed in
+        # the global feature_cache by this job's own analysis_id rather
+        # than None, so two concurrent offline jobs' same-numbered worker
+        # tracks never collide in that shared, cross-instance cache.
+        self._hand_motion_tracker = HandMotionTracker()
+        self.latest_feature_vectors: List[Dict[str, Any]] = []
 
     def run(
         self,
@@ -209,6 +217,7 @@ class VideoAnalysisPipeline:
                     self._run_hand_object_cycle(frame, detections, current_time_s)
                     self._run_object_detector_cycle(frame, detections, current_time_s)
                     self._run_station_context_cycle(detections, current_time_s)
+                    self._run_feature_fusion_cycle(detections, current_active_tracks, current_time_s)
 
                 # Render Annotations onto frame
                 if writer_obj is not None:
@@ -402,6 +411,59 @@ class VideoAnalysisPipeline:
             self.latest_station_context = contexts
         except Exception as e:
             logger.warning("station context cycle error: %s", e)
+
+    def _run_feature_fusion_cycle(
+        self, detections: List[Dict[str, Any]], active_tracks: List[PersonTrack], timestamp: float
+    ) -> None:
+        """LEVEL 8: consolidates every Level 3-7 output above into one
+        stable FeatureVector per worker and caches it (feature_cache),
+        keyed by this job's analysis_id (not None) so concurrent jobs
+        never collide in that shared cache. Mirrors
+        CameraSource._run_feature_fusion_cycle. No face recognition exists
+        in this pipeline (confirmed since Level 3) — identity_confidence
+        is honestly always None here, not faked. Cheap, no interval
+        gating. Never lets a failure abort the analysis job."""
+        try:
+            if not detections:
+                self.latest_feature_vectors = []
+                return
+            station_by_worker = {c["worker_track_id"]: c for c in self.latest_station_context}
+            track_by_id = {t.track_id: t for t in active_tracks}
+            vectors = []
+            for det in detections:
+                track_id = det.get("track_id")
+                if track_id is None:
+                    continue
+                track = track_by_id.get(track_id)
+                act = {
+                    "track_id": track_id,
+                    "person_id": None,
+                    "posture": getattr(track, "posture", None),
+                    "state": getattr(track, "state", None),
+                    "move_score": getattr(track, "move_score", None),
+                }
+                fv = compute_feature_vector(
+                    worker_track_id=track_id,
+                    camera_id=self.analysis_id,
+                    act=act,
+                    identity_sim_by_pid={},
+                    hand_object_records=self._latest_hand_object_records,
+                    object_detection_records=self._latest_object_detection_records,
+                    station_context=station_by_worker.get(track_id),
+                    all_station_contexts=self.latest_station_context,
+                    hand_motion_tracker=self._hand_motion_tracker,
+                    now=timestamp,
+                    # A real YOLO detection confidence, unlike the live
+                    # path's placeholder — see design decision 3 in
+                    # LEVEL8_STATUS.md.
+                    worker_confidence=float(det.get("conf", 0.0)),
+                    worker_confidence_source="yolo_detection",
+                )
+                vectors.append(fv)
+                feature_cache.put(fv)
+            self.latest_feature_vectors = [fv.to_dict() for fv in vectors]
+        except Exception as e:
+            logger.warning("feature fusion cycle error: %s", e)
 
     def _compile_results(
         self,

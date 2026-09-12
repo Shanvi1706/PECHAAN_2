@@ -115,6 +115,7 @@ def compute_worker_station_context(
         "worker_track_id": worker_track_id,
         "station": station["name"] if station else None,
         "station_id": station_id,
+        "cycle_seconds": station.get("cycle_seconds") if station else None,
         "dwell_seconds": round(dwell, 2),
         "distance_to_nearest_station": round(distance, 2) if distance is not None else None,
         "machine_name": machine["name"] if machine else None,
