@@ -22,6 +22,7 @@ from ..services.station_registry import get_stations as get_cached_stations
 from ..services.station_context import StationDwellTracker, compute_worker_station_context
 from ..services.feature_fusion import HandMotionTracker, compute_feature_vector
 from ..services import feature_cache
+from ..services.factory_state_engine import classify as classify_factory_state, FactoryStateTracker
 
 logger = logging.getLogger("pechaan.video_analysis.pipeline")
 
@@ -95,6 +96,12 @@ class VideoAnalysisPipeline:
         # tracks never collide in that shared, cross-instance cache.
         self._hand_motion_tracker = HandMotionTracker()
         self.latest_feature_vectors: List[Dict[str, Any]] = []
+        self._latest_feature_vector_objs: list = []
+        # LEVEL 9: factory activity state — same shape as CameraSource's,
+        # additive alongside the existing work_rule working/idle verdict
+        # (state_machine.py), not a replacement.
+        self._factory_state_tracker = FactoryStateTracker()
+        self.latest_factory_state: List[Dict[str, Any]] = []
 
     def run(
         self,
@@ -218,6 +225,7 @@ class VideoAnalysisPipeline:
                     self._run_object_detector_cycle(frame, detections, current_time_s)
                     self._run_station_context_cycle(detections, current_time_s)
                     self._run_feature_fusion_cycle(detections, current_active_tracks, current_time_s)
+                    self._run_factory_state_cycle(current_time_s)
 
                 # Render Annotations onto frame
                 if writer_obj is not None:
@@ -461,9 +469,34 @@ class VideoAnalysisPipeline:
                 )
                 vectors.append(fv)
                 feature_cache.put(fv)
+            self._latest_feature_vector_objs = vectors
             self.latest_feature_vectors = [fv.to_dict() for fv in vectors]
         except Exception as e:
             logger.warning("feature fusion cycle error: %s", e)
+
+    def _run_factory_state_cycle(self, timestamp: float) -> None:
+        """LEVEL 9: classifies each worker's just-computed FeatureVector
+        (above) into the richer VALUE_ADDED/NECESSARY_NVA/WAITING/IDLE/
+        ABSENT/UNKNOWN taxonomy. Mirrors CameraSource._run_factory_state_cycle.
+        Purely additive — no change to the existing work_rule-driven
+        state-machine path. Never lets a failure abort the analysis job."""
+        try:
+            results = []
+            for fv in self._latest_feature_vector_objs:
+                verdict = classify_factory_state(fv)
+                interval = self._factory_state_tracker.update(fv.worker_track_id, verdict["state"], timestamp)
+                results.append({
+                    "worker_track_id": fv.worker_track_id,
+                    "state": verdict["state"],
+                    "confidence": verdict["confidence"],
+                    "evidence": verdict["evidence"],
+                    "start_ts": interval["start_ts"],
+                    "duration_so_far": interval["duration_so_far"],
+                    "is_new_interval": interval["is_new_interval"],
+                })
+            self.latest_factory_state = results
+        except Exception as e:
+            logger.warning("factory state cycle error: %s", e)
 
     def _compile_results(
         self,

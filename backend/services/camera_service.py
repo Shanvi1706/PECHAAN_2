@@ -51,6 +51,7 @@ from .station_registry import get_stations as get_cached_stations
 from .station_context import StationDwellTracker, compute_worker_station_context
 from .feature_fusion import HandMotionTracker, compute_feature_vector
 from . import feature_cache
+from .factory_state_engine import classify as classify_factory_state, FactoryStateTracker
 
 # PECHAAN 2.0: Pose estimation imports
 # Note: We check get_pose_enabled() at runtime in _loop, not at import time,
@@ -996,6 +997,13 @@ class CameraSource:
         self._hand_motion_tracker = HandMotionTracker()
         self._latest_identity_sim_by_pid: dict = {}
         self.live_feature_vectors: list = []
+        self._live_feature_vector_objs: list = []
+        # LEVEL 9: factory activity state — classifies each worker's Level 8
+        # FeatureVector into VALUE_ADDED/NECESSARY_NVA/WAITING/IDLE/ABSENT/
+        # UNKNOWN. Additive alongside the existing work_rule working/idle
+        # verdict (used by ActivityLog/attendance) — not a replacement.
+        self._factory_state_tracker = FactoryStateTracker()
+        self.live_factory_state: list = []
         self._unknown_seq_counter = 0
         self._unknown_seq_map: dict[int, int] = {}
         self._unknown_crops: deque = deque(maxlen=60)
@@ -1233,9 +1241,34 @@ class CameraSource:
                 )
                 vectors.append(fv)
                 feature_cache.put(fv)
+            self._live_feature_vector_objs = vectors
             self.live_feature_vectors = [fv.to_dict() for fv in vectors]
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] feature fusion cycle error: {e!r}')
+
+    def _run_factory_state_cycle(self, now_t) -> None:
+        """LEVEL 9: classifies each worker's just-computed FeatureVector
+        (above) into the richer VALUE_ADDED/NECESSARY_NVA/WAITING/IDLE/
+        ABSENT/UNKNOWN taxonomy. Purely additive — no DB write, no change
+        to the existing work_rule-driven ActivityLog/attendance path.
+        Never lets a failure take down the camera's main loop."""
+        try:
+            results = []
+            for fv in self._live_feature_vector_objs:
+                verdict = classify_factory_state(fv)
+                interval = self._factory_state_tracker.update(fv.worker_track_id, verdict['state'], now_t)
+                results.append({
+                    'worker_track_id': fv.worker_track_id,
+                    'state': verdict['state'],
+                    'confidence': verdict['confidence'],
+                    'evidence': verdict['evidence'],
+                    'start_ts': interval['start_ts'],
+                    'duration_so_far': interval['duration_so_far'],
+                    'is_new_interval': interval['is_new_interval'],
+                })
+            self.live_factory_state = results
+        except Exception as e:
+            logger.warning(f'[cam-{self.source_id}] factory state cycle error: {e!r}')
 
     def start(self):
         self.running = True
@@ -1673,6 +1706,7 @@ class CameraSource:
                     self._run_object_detector_cycle(frame, activity_results, now_t)
                     self._run_station_context_cycle(activity_results, now_t)
                     self._run_feature_fusion_cycle(activity_results, now_t)
+                    self._run_factory_state_cycle(now_t)
 
                     # Draw from the tracker + publish live state.
                     active = tracker.active()
