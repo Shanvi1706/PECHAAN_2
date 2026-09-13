@@ -36,7 +36,7 @@ from ..config import (
     # get_*() fresh at each use instead of binding a value once at import.
     get_hand_object_enabled, get_hand_object_interval,
     get_contact_min_event_seconds, get_contact_merge_gap_seconds,
-    get_object_detector_enabled, get_object_detector_interval,
+    get_object_detector_enabled, get_object_detector_interval, get_object_detector_confidence,
     get_reid_enabled, get_reid_interval, get_handoff_min_confidence,
     get_factory_state_min_segment_seconds, get_factory_state_unknown_grace_seconds,
     get_factory_state_min_confidence,
@@ -1258,9 +1258,9 @@ class CameraSource:
         try:
             self._object_detector_last_run = now_t
             _t0 = time.time()
-            raw = ObjectDetectorAdapter.get().detect(frame)
+            raw = ObjectDetectorAdapter.get().detect(frame, confidence=get_object_detector_confidence())
             telemetry.record_latency('object_detector', time.time() - _t0)
-            records = normalize_objects(raw, camera_id=self.source_id, timestamp=now_t)
+            records = normalize_objects(raw, camera_id=self.source_id, timestamp=now_t, exclude_classes={'person'})
 
             worker_bboxes = {
                 act['track_id']: tuple(act['bbox'])
@@ -2506,11 +2506,23 @@ class CameraManager:
         total_faces = sum(s.faces_detected for s in self._sources.values())
         live_faces  = []
         live_activity = []
+        live_objects = []
         for sid, src in self._sources.items():
             for f in src.live_faces:
                 live_faces.append({**f, 'camera': src.label, 'camera_id': sid})
             for a in getattr(src, 'live_activity', []):
                 live_activity.append({**a, 'camera': src.label, 'camera_id': sid})
+            # Ad-hoc: object detections were computed every tick since
+            # LEVEL 6 but never surfaced here — the Live Feed page had no
+            # way to show them (only a burned-in box, no queryable list
+            # for naming/UI). 'person' is filtered out: this app already
+            # has dedicated, better person-tracking (face + pose +
+            # ByteTrack) — the generic object detector's own 'person'
+            # class is pure redundant noise here, not a useful object.
+            for o in getattr(src, 'live_object_detections', []):
+                if o.get('class_label') == 'person':
+                    continue
+                live_objects.append({**o, 'camera': src.label, 'camera_id': sid})
 
         # Report the *real* active execution provider and threshold rather than
         # static config, so Super-Admin sees whether the GPU is actually in use.
@@ -2532,7 +2544,9 @@ class CameraManager:
             'provider':       provider_label,
             'live_faces':     live_faces,
             'live_activity':  live_activity,
+            'live_objects':   live_objects,
             'pose_enabled':   get_pose_enabled(),
+            'object_detector_enabled': get_object_detector_enabled(),
         }
 
     def _position(self, sid: int) -> int:

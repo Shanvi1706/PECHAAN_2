@@ -33,7 +33,7 @@ from ..services.hand_object_normalizer import normalize as normalize_hand_object
 from ..services.adapters.object_detector import ObjectDetectorAdapter, is_available as object_detector_available
 from ..services.object_detection_normalizer import normalize as normalize_objects
 from ..services import named_object_registry
-from ..config import get_object_naming_enabled
+from ..config import get_object_naming_enabled, get_object_detector_confidence
 
 logger = logging.getLogger("pechaan.video_analysis.image_analysis")
 
@@ -123,8 +123,8 @@ def analyze_image(frame_bgr: np.ndarray, enabled_stages: Dict[str, bool]) -> Dic
     if run_object_detector:
         try:
             if object_detector_available(config.object_detector.model_path):
-                raw = ObjectDetectorAdapter.get().detect(frame_bgr)
-                records = normalize_objects(raw, camera_id=None, timestamp=0.0)
+                raw = ObjectDetectorAdapter.get().detect(frame_bgr, confidence=get_object_detector_confidence())
+                records = normalize_objects(raw, camera_id=None, timestamp=0.0, exclude_classes={'person'})
                 if get_object_naming_enabled():
                     named_object_registry.annotate_objects(records, frame_bgr)
                 for rec in records:

@@ -392,6 +392,18 @@ def set_object_detector_interval(v: float) -> None:
     _runtime['object_detector_interval'] = max(0.1, float(v))
     _save_runtime()
 
+def get_object_detector_confidence() -> float:
+    """Live-settable — real, everyday objects (a phone, a bottle) often
+    score noticeably lower than a person with the stock nano checkpoint;
+    a user whose footage isn't showing objects may just need this
+    lowered, not a code fix. No restart needed:
+    ObjectDetectorAdapter.detect() reads this fresh every call."""
+    return float(_runtime.get('object_detector_confidence', OBJECT_DETECTOR_CONFIDENCE))
+
+def set_object_detector_confidence(v: float) -> None:
+    _runtime['object_detector_confidence'] = round(max(0.05, min(0.95, float(v))), 3)
+    _save_runtime()
+
 def get_reid_interval() -> float:
     return float(_runtime.get('reid_interval', REID_INTERVAL))
 

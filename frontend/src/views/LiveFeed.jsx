@@ -784,6 +784,9 @@ export default function LiveFeed({ role = 'public' }) {
   const [poseBusy,     setPoseBusy]     = useState(false)
   const [poseEngine,   setPoseEngineState] = useState('rtmpose')
   const [poseEngines,  setPoseEngines]  = useState([])     // [{id,label}]
+  const [objectDetectionOn, setObjectDetectionOn] = useState(null)   // industrial object detection master switch
+  const [objectDetectionBusy, setObjectDetectionBusy] = useState(false)
+  const [namingBusyKey, setNamingBusyKey] = useState(null)
 
   const showCamCtrl = role === 'superadmin'
   const imgKey      = `${selectedCam}-${retryCount}`
@@ -832,6 +835,68 @@ export default function LiveFeed({ role = 'public' }) {
     if (poseOn == null) return
     postPose({ enabled: !poseOn })
   }, [poseOn, postPose])
+
+  /* ── Ad-hoc: Object Detection quick toggle (Live Feed page) ─────────────── */
+  useEffect(() => {
+    let alive = true
+    fetch(`${API}/api/system/pipeline-settings`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (alive && d) setObjectDetectionOn(!!d.object_detector_enabled) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [])
+
+  const toggleObjectDetection = useCallback(async () => {
+    if (objectDetectionOn == null) return
+    setObjectDetectionBusy(true)
+    try {
+      const r = await fetch(`${API}/api/system/pipeline-settings`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ object_detector_enabled: !objectDetectionOn }),
+      })
+      if (r.ok) {
+        const d = await r.json()
+        setObjectDetectionOn(!!d.object_detector_enabled)
+      }
+    } catch {}
+    setObjectDetectionBusy(false)
+  }, [objectDetectionOn])
+
+  /* ── Ad-hoc: "Name this object" — crops the current raw frame at the
+      detection's bbox and uploads it as a new named object's reference
+      photo, mirroring VideoAnalyze.jsx's own client-side crop approach. */
+  const nameLiveObject = useCallback(async (obj, key) => {
+    const name = window.prompt('Name this object (e.g. "Bob\'s phone", "Wrench #3"):', '')
+    if (name == null || !name.trim()) return
+    setNamingBusyKey(key)
+    try {
+      const imgRes = await fetch(`${API}/snapshot?camera_id=${obj.camera_id}`)
+      if (!imgRes.ok) throw new Error('Could not capture a frame')
+      const blob = await imgRes.blob()
+      const bitmap = await createImageBitmap(blob)
+      const [x1, y1, x2, y2] = obj.bbox
+      const cropW = Math.max(1, Math.round(x2 - x1))
+      const cropH = Math.max(1, Math.round(y2 - y1))
+      const canvas = document.createElement('canvas')
+      canvas.width = cropW
+      canvas.height = cropH
+      canvas.getContext('2d').drawImage(bitmap, x1, y1, cropW, cropH, 0, 0, cropW, cropH)
+      const cropBlob = await new Promise(res => canvas.toBlob(res, 'image/png'))
+      const formData = new FormData()
+      formData.append('name', name.trim())
+      formData.append('file', cropBlob, 'object.png')
+      const saveRes = await fetch(`${API}/api/named-objects`, { method: 'POST', body: formData })
+      if (!saveRes.ok) {
+        const errJson = await saveRes.json().catch(() => ({}))
+        throw new Error(errJson.detail || 'Could not save named object')
+      }
+      alert(`Saved "${name.trim()}". It will be recognized automatically the next time it's detected.`)
+    } catch (e) {
+      alert(`Failed to save named object: ${e.message}`)
+    } finally {
+      setNamingBusyKey(null)
+    }
+  }, [])
 
   /* ── Auto-retry stream on error (handles camera warm-up on first load) ─── */
   useEffect(() => {
@@ -1252,6 +1317,16 @@ export default function LiveFeed({ role = 'public' }) {
                   onClick={togglePose} disabled={poseBusy}
                   title={poseOn ? 'Body detection ON — click to turn off' : 'Body detection OFF — click to turn on'}>
                   {poseBusy ? '…' : poseOn ? '◉ Body Detection' : '○ Body Detection'}
+                </button>
+              )}
+
+              {role !== 'public' && objectDetectionOn != null && (
+                <button type="button" className={`lf-ctl${objectDetectionOn ? ' lf-ctl-on' : ''}`}
+                  onClick={toggleObjectDetection} disabled={objectDetectionBusy}
+                  title={objectDetectionOn
+                    ? 'Object detection ON (phone, bottle, etc — no industrial tools) — some extra processing lag. Click to turn off.'
+                    : 'Object detection OFF — click to turn on (adds some lag)'}>
+                  {objectDetectionBusy ? '…' : objectDetectionOn ? '◉ Object Detection' : '○ Object Detection'}
                 </button>
               )}
 
@@ -1860,6 +1935,72 @@ export default function LiveFeed({ role = 'public' }) {
                   )}
                 </div>
               ))}
+            </div>
+          )}
+
+          {/* Ad-hoc — Detected Objects strip (phone, bottle, tool, etc — 'person'
+              excluded since face/pose already track people). Only shown when
+              the object detector is on and has found something, or when it's
+              on but has found nothing yet (so it's clear the feature is active,
+              not silently broken). */}
+          {objectDetectionOn && (
+            <div style={{
+              padding: '10px 14px', flexShrink: 0,
+              background: 'linear-gradient(135deg, rgba(14,165,233,0.12) 0%, var(--surface-2) 100%)',
+              borderBottom: '1.5px solid #0ea5e9',
+            }}>
+              <div style={{
+                fontSize: '0.6rem', fontWeight: 800, color: '#0ea5e9',
+                letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '8px',
+                display: 'flex', alignItems: 'center', gap: '6px',
+              }}>
+                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#0ea5e9', animation: 'live-pulse 1.4s ease-in-out infinite' }} />
+                Detected Objects
+              </div>
+              {(status?.live_objects?.length > 0) ? status.live_objects.map((o, i) => {
+                const key = `${o.camera_id}-${i}`
+                const label = o.matched_name || o.class_label
+                return (
+                  <div key={key} style={{
+                    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                    marginBottom: i < status.live_objects.length - 1 ? '6px' : 0,
+                  }}>
+                    <span style={{
+                      fontSize: '0.78rem', fontWeight: 800,
+                      color: o.matched_name ? '#d946ef' : '#0ea5e9',
+                      whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '120px',
+                    }}>
+                      {label}
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{
+                        fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-subtle)',
+                        background: 'var(--surface)', borderRadius: '5px', padding: '2px 7px',
+                      }}>
+                        {Math.round((o.confidence || 0) * 100)}%
+                      </span>
+                      <button
+                        onClick={() => nameLiveObject(o, key)}
+                        disabled={namingBusyKey === key}
+                        title="Name this object for future re-identification"
+                        style={{
+                          flexShrink: 0, padding: '3px 8px', borderRadius: '6px',
+                          border: '1.5px solid #0ea5e9', background: 'rgba(14,165,233,0.1)',
+                          color: '#0ea5e9', fontSize: '0.65rem', fontWeight: 800, cursor: 'pointer',
+                          fontFamily: 'inherit', letterSpacing: '0.3px', textTransform: 'uppercase',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {namingBusyKey === key ? '...' : (o.matched_name ? 'Re-name' : 'Name')}
+                      </button>
+                    </div>
+                  </div>
+                )
+              }) : (
+                <p style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', margin: 0 }}>
+                  No objects detected right now (only COCO's general classes are recognized — phone, bottle, laptop, etc — not industrial tools/workpieces).
+                </p>
+              )}
             </div>
           )}
 

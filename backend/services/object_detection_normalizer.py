@@ -68,13 +68,23 @@ def normalize(
     timestamp: float,
     class_map: Optional[Dict[str, str]] = None,
     class_allowlist: Optional[set] = None,
+    exclude_classes: Optional[set] = None,
 ) -> List[ObjectDetectionRecord]:
     """Remap raw class names via class_map (default: OBJECT_CLASS_MAP from
     config — pass explicitly in tests to avoid depending on global config),
     optionally filter to class_allowlist (checked against the REMAPPED
     class_label, the app-facing taxonomy). Unmapped classes pass through
     under their raw name unchanged — this module never drops information
-    silently, only on an explicit allowlist."""
+    silently, only on an explicit allowlist/exclude_classes.
+
+    exclude_classes (checked against the REMAPPED class_label, same as
+    class_allowlist) is the opposite of an allowlist — every real caller
+    in this app passes exclude_classes={'person'}: this app already has
+    dedicated, better person-tracking (face detection + pose + ByteTrack),
+    so the generic object detector's own 'person' class is pure redundant
+    noise for this app's purpose, not a useful "object." Defaults to None
+    (no exclusion) so existing tests calling normalize() directly are
+    unaffected."""
     if class_map is None:
         from ..config import OBJECT_CLASS_MAP as _default_map
 
@@ -84,6 +94,8 @@ def normalize(
     for det in raw_detections:
         label = class_map.get(det.raw_class_name, det.raw_class_name)
         if class_allowlist is not None and label not in class_allowlist:
+            continue
+        if exclude_classes is not None and label in exclude_classes:
             continue
         records.append(
             ObjectDetectionRecord(

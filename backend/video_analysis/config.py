@@ -106,6 +106,21 @@ class HandObjectConfig:
     contact_merge_gap_seconds: float = 2.0
 
 
+def _default_object_detector_model_path() -> str:
+    """Absolute, not relative — a relative "models/..." string resolves
+    against the process's CWD at runtime, which silently breaks object
+    detection (is_available() returns False, the cycle no-ops with no
+    error logged) whenever this backend is started from anywhere other
+    than the repo root. backend/config.py's own OBJECT_DETECTOR_MODEL_PATH
+    already gets this right (derived from BASE_DIR); mirrored here rather
+    than duplicated as a second literal that can drift out of sync."""
+    try:
+        from ..config import OBJECT_DETECTOR_MODEL_PATH
+        return OBJECT_DETECTOR_MODEL_PATH
+    except Exception:
+        return "models/object_detector/yolov8n.pt"
+
+
 @dataclass
 class ObjectDetectorConfig:
     """LEVEL 6: pluggable YOLO-family object detector, off by default —
@@ -114,7 +129,7 @@ class ObjectDetectorConfig:
     convention as HandObjectConfig above). Runs on the full frame, not a
     worker crop — see object_detection_normalizer.py."""
     enabled: bool = False
-    model_path: str = "models/object_detector/yolov8n.pt"
+    model_path: str = field(default_factory=_default_object_detector_model_path)
     interval_seconds: float = 1.0
     confidence: float = 0.4
     association_max_distance: float = 150.0
@@ -203,7 +218,7 @@ def load_config(config_path: Optional[str] = None) -> VideoAnalysisConfig:
         events=EventsConfig(**{k: v for k, v in events_dict.items() if hasattr(EventsConfig, k)}),
         output=OutputConfig(**{k: v for k, v in output_dict.items() if hasattr(OutputConfig, k)}),
         hand_object=HandObjectConfig(**{k: v for k, v in hand_object_dict.items() if hasattr(HandObjectConfig, k)}),
-        object_detector=ObjectDetectorConfig(**{k: v for k, v in object_detector_dict.items() if hasattr(ObjectDetectorConfig, k)}),
+        object_detector=ObjectDetectorConfig(**{k: v for k, v in object_detector_dict.items() if k in ObjectDetectorConfig.__dataclass_fields__}),
         config_sha1=config_sha1,
         config_path=str(target),
     )

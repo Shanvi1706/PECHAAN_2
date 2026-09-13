@@ -1141,10 +1141,16 @@ export default function Settings() {
                   onChange={e => postSamplingSettings({ reid_interval: Number(e.target.value) })}
                   style={{ width: '80px', textAlign: 'center' }} />
               </Row>
-              <Row label="Named-Object Interval (s)" description="Seconds between re-matching a detected object against named objects. Takes effect immediately." last>
+              <Row label="Named-Object Interval (s)" description="Seconds between re-matching a detected object against named objects. Takes effect immediately.">
                 <NeuInput type="number" min={0.1} step={0.1}
                   value={samplingSettings.object_naming_interval}
                   onChange={e => postSamplingSettings({ object_naming_interval: Number(e.target.value) })}
+                  style={{ width: '80px', textAlign: 'center' }} />
+              </Row>
+              <Row label="Object Detection Confidence" description="Lower this if everyday objects (phone, bottle, tool) aren't showing up — they often score lower than a person with the lightweight default model. Takes effect immediately." last>
+                <NeuInput type="number" min={0.05} max={0.95} step={0.05}
+                  value={samplingSettings.object_detector_confidence}
+                  onChange={e => postSamplingSettings({ object_detector_confidence: Number(e.target.value) })}
                   style={{ width: '80px', textAlign: 'center' }} />
               </Row>
             </>

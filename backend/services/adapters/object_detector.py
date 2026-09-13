@@ -71,8 +71,14 @@ class ObjectDetectorAdapter:
         assumption about which classes exist."""
         return dict(self._model.names)
 
-    def detect(self, frame: np.ndarray) -> list:
-        results = self._model.predict(source=frame, conf=self.confidence, verbose=False)
+    def detect(self, frame: np.ndarray, confidence: Optional[float] = None) -> list:
+        """`confidence` overrides self.confidence for this one call —
+        lets callers read a live, Settings-adjustable threshold
+        (config.get_object_detector_confidence()) without needing to
+        reset/reload this singleton, mirroring every other live-settable
+        value's "no restart needed" convention."""
+        conf = confidence if confidence is not None else self.confidence
+        results = self._model.predict(source=frame, conf=conf, verbose=False)
         if not results:
             return []
         r = results[0]

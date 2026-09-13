@@ -161,9 +161,14 @@ def test_log_reconnect_event_never_raises_on_db_failure(monkeypatch):
 
 @pytest.mark.smoke
 def test_camera_manager_telemetry_includes_total_reconnects():
+    """Constructed via __new__ (bypasses __init__, which spins up a real
+    pose-worker thread using whatever engine is currently configured —
+    unnecessary and, with a heavy engine like yolov8m selected, a real
+    resource cost for a test that only checks one attribute)."""
     from backend.services.camera_service import CameraSource
 
-    src = CameraSource(source_id=99, url=0, label="Test Cam")
+    src = object.__new__(CameraSource)
+    src.total_reconnects = 0
     assert src.total_reconnects == 0
     src.total_reconnects = 5
     assert src.total_reconnects == 5

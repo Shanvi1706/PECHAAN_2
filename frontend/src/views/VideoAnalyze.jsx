@@ -122,6 +122,10 @@ export default function VideoAnalyze() {
   const imageNaturalSizeRef = useRef({ width: 0, height: 0 })
   const [namingBusyKey, setNamingBusyKey] = useState(null)
 
+  // Ad-hoc — persisted "Test a Single Image" history.
+  const [imageHistoryList, setImageHistoryList] = useState([])
+  const [viewingImageAnalysis, setViewingImageAnalysis] = useState(null)
+
   // Video Player State
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -157,6 +161,40 @@ export default function VideoAnalyze() {
   useEffect(() => {
     loadHistory()
   }, [loadHistory])
+
+  // Ad-hoc — persisted image-analysis history.
+  const loadImageHistory = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/images`)
+      if (res.ok) setImageHistoryList(await res.json())
+    } catch (e) {
+      console.error('Failed to load image history:', e)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadImageHistory()
+  }, [loadImageHistory])
+
+  const loadImageAnalysisDetail = async (analysisId) => {
+    try {
+      const res = await fetch(`${API_BASE}/images/${analysisId}`)
+      if (!res.ok) throw new Error('Could not load image analysis')
+      setViewingImageAnalysis(await res.json())
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
+  const handleDeleteImageAnalysis = async (analysisId) => {
+    if (!confirm('Delete this image analysis?')) return
+    try {
+      await fetch(`${API_BASE}/images/${analysisId}`, { method: 'DELETE' })
+      loadImageHistory()
+    } catch (e) {
+      console.error('Delete failed:', e)
+    }
+  }
 
   // ── Polling Progress during Processing ────────────────────────────────────────
   useEffect(() => {
@@ -312,6 +350,7 @@ export default function VideoAnalyze() {
       }
       const data = await res.json()
       setImageResult(data)
+      loadImageHistory()
     } catch (e) {
       setImageError(e.message)
     } finally {
@@ -1692,6 +1731,102 @@ export default function VideoAnalyze() {
             </div>
           )}
         </CardRaised>
+      )}
+
+      {/* Ad-hoc — Image Analysis History: "Test a Single Image" results are
+          now persisted (previously purely ephemeral — gone on refresh, and
+          never listed anywhere). Own card, own grid, since a single image
+          has none of a video job's columns (duration, fps, etc). */}
+      {activeView === 'history' && (
+        <CardRaised style={{ padding: '24px', marginTop: '20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', gap: '8px', flexWrap: 'wrap' }}>
+            <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>Past Image Analyses</h2>
+            <Button3D onClick={loadImageHistory} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
+              <RefreshCw size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+              <BtnTxt>Refresh</BtnTxt>
+            </Button3D>
+          </div>
+
+          {imageHistoryList.length === 0 ? (
+            <p style={{ textAlign: 'center', padding: '40px 0', color: 'var(--text-subtle)', fontSize: '0.86rem' }}>
+              No image analyses yet. Use "Test a Single Image" on the Upload &amp; Analyze tab.
+            </p>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '12px' }}>
+              {imageHistoryList.map((img) => (
+                <div
+                  key={img.analysis_id}
+                  style={{
+                    padding: '12px', borderRadius: '10px', background: 'var(--surface-2)',
+                    border: '1px solid var(--glass-border)', cursor: 'pointer',
+                  }}
+                  onClick={() => loadImageAnalysisDetail(img.analysis_id)}
+                >
+                  <img
+                    src={`${API_BASE}/images/${img.analysis_id}/original`}
+                    alt={img.source_filename}
+                    style={{ width: '100%', height: '120px', objectFit: 'cover', borderRadius: '6px', marginBottom: '8px', display: 'block' }}
+                  />
+                  <div style={{ fontSize: '0.78rem', fontWeight: 600, marginBottom: '4px', wordBreak: 'break-all' }}>
+                    {img.source_filename}
+                  </div>
+                  <div style={{ fontSize: '0.7rem', color: 'var(--text-subtle)', marginBottom: '8px' }}>
+                    {fmtDate(img.created_at)} · {img.person_count} people · {img.object_count} objects
+                  </div>
+                  <Button3D
+                    danger
+                    onClick={(e) => { e.stopPropagation(); handleDeleteImageAnalysis(img.analysis_id) }}
+                    style={{ padding: '4px 8px', fontSize: '0.7rem', width: '100%' }}
+                  >
+                    <Trash2 size={11} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                    <BtnTxt>Delete</BtnTxt>
+                  </Button3D>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardRaised>
+      )}
+
+      {/* Ad-hoc — viewing a past image analysis result (reuses the same
+          annotated-image + detections layout as the live "Test a Single
+          Image" panel). */}
+      {viewingImageAnalysis && (
+        <div
+          onClick={() => setViewingImageAnalysis(null)}
+          style={{
+            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            zIndex: 9999, padding: '20px', backdropFilter: 'blur(4px)', overflowY: 'auto',
+          }}
+        >
+          <div onClick={(e) => e.stopPropagation()} style={{ position: 'relative', maxWidth: '720px', width: '100%', background: 'var(--surface)', borderRadius: '14px', padding: '20px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>{viewingImageAnalysis.source_filename}</h3>
+              <button onClick={() => setViewingImageAnalysis(null)} style={{ background: 'none', border: 'none', color: 'var(--text-subtle)', cursor: 'pointer', fontSize: '20px' }}>✕</button>
+            </div>
+            {viewingImageAnalysis.annotated_image_b64 && (
+              <img
+                src={`data:image/png;base64,${viewingImageAnalysis.annotated_image_b64}`}
+                alt="Annotated result"
+                style={{ width: '100%', borderRadius: '10px', border: '1px solid var(--glass-border)', display: 'block', marginBottom: '12px' }}
+              />
+            )}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '220px', overflowY: 'auto' }}>
+              {(viewingImageAnalysis.pose_detections || []).map((d, i) => (
+                <div key={`p-${i}`} style={{ fontSize: '0.74rem', color: 'var(--text-subtle)' }}>Person · conf {d.confidence}</div>
+              ))}
+              {(viewingImageAnalysis.hand_object_detections || []).map((d, i) => (
+                <div key={`h-${i}`} style={{ fontSize: '0.74rem', color: 'var(--text-subtle)' }}>{d.side} hand · {d.contact_state}</div>
+              ))}
+              {(viewingImageAnalysis.object_detections || []).map((d, i) => (
+                <div key={`o-${i}`} style={{ fontSize: '0.76rem' }}>
+                  {d.matched_name ? <strong style={{ color: 'var(--accent)' }}>{d.matched_name}</strong> : d.class_label} · conf {d.confidence}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Snapshot Preview Modal */}

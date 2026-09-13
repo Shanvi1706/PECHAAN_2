@@ -27,7 +27,7 @@ from ..services.factory_state_engine import classify as classify_factory_state, 
 from ..services.factory_state_smoother import FactoryStateSmoother
 from ..services.factory_analytics import compute_analytics_snapshot
 from ..services import named_object_registry
-from ..config import get_object_naming_enabled, get_object_naming_interval
+from ..config import get_object_naming_enabled, get_object_naming_interval, get_object_detector_confidence
 
 logger = logging.getLogger("pechaan.video_analysis.pipeline")
 
@@ -413,8 +413,8 @@ class VideoAnalysisPipeline:
             return
         try:
             self._object_detector_last_run = timestamp
-            raw = ObjectDetectorAdapter.get().detect(frame)
-            records = normalize_objects(raw, camera_id=None, timestamp=timestamp)
+            raw = ObjectDetectorAdapter.get().detect(frame, confidence=get_object_detector_confidence())
+            records = normalize_objects(raw, camera_id=None, timestamp=timestamp, exclude_classes={'person'})
 
             worker_bboxes = {d["track_id"]: tuple(d["bbox"]) for d in detections}
             hand_bboxes = {

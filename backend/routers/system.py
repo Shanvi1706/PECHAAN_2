@@ -56,6 +56,7 @@ from ..config import (
     get_hand_object_interval, set_hand_object_interval,
     get_object_detector_interval, set_object_detector_interval,
     get_reid_interval, set_reid_interval,
+    get_object_detector_confidence, set_object_detector_confidence,
     get_handoff_min_confidence, set_handoff_min_confidence,
     get_contact_min_event_seconds, set_contact_min_event_seconds,
     get_contact_merge_gap_seconds, set_contact_merge_gap_seconds,
@@ -500,6 +501,7 @@ async def get_sampling_settings():
         'object_detector_interval': get_object_detector_interval(),
         'reid_interval': get_reid_interval(),
         'object_naming_interval': get_object_naming_interval(),
+        'object_detector_confidence': get_object_detector_confidence(),
         'requires_restart': False,
     }
 
@@ -515,6 +517,8 @@ async def set_sampling_settings(body: dict = Body({})):
         set_reid_interval(float(body['reid_interval']))
     if body.get('object_naming_interval') is not None:
         set_object_naming_interval(float(body['object_naming_interval']))
+    if body.get('object_detector_confidence') is not None:
+        set_object_detector_confidence(float(body['object_detector_confidence']))
     return await get_sampling_settings()
 
 

@@ -13,6 +13,8 @@ from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 
 from .service import get_analysis_service
 from .image_analysis import analyze_image
+from . import image_analysis_store
+from ..config import logger
 
 router = APIRouter(prefix="/api/video-analysis", tags=["Video Analysis"])
 
@@ -138,7 +140,46 @@ async def analyze_image_endpoint(file: UploadFile = File(...), enabled_stages: O
         raise HTTPException(status_code=400, detail="Select at least one pipeline stage to run")
 
     result = analyze_image(frame, stages)
+
+    # Ad-hoc: persist so "Test a Single Image" results survive a page
+    # refresh and show up in History — previously purely ephemeral.
+    try:
+        safe_filename = re.sub(r'[^a-zA-Z0-9_.-]', '_', Path(file.filename).name)
+        analysis_id = image_analysis_store.save_result(safe_filename, content, suffix, result)
+        result["analysis_id"] = analysis_id
+    except Exception as e:
+        logger.warning(f"Could not persist image analysis: {e!r}")
+
     return result
+
+
+@router.get("/images")
+async def list_image_analyses():
+    """List all past single-image analyses (newest first)."""
+    return image_analysis_store.list_results()
+
+
+@router.get("/images/{analysis_id}")
+async def get_image_analysis(analysis_id: str):
+    result = image_analysis_store.get_result(analysis_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Image analysis '{analysis_id}' not found")
+    return result
+
+
+@router.get("/images/{analysis_id}/original")
+async def get_image_analysis_original(analysis_id: str):
+    path = image_analysis_store.get_original_path(analysis_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Original image not found")
+    return FileResponse(str(path))
+
+
+@router.delete("/images/{analysis_id}")
+async def delete_image_analysis(analysis_id: str):
+    if not image_analysis_store.delete_result(analysis_id):
+        raise HTTPException(status_code=404, detail=f"Image analysis '{analysis_id}' not found")
+    return {"status": "DELETED", "analysis_id": analysis_id}
 
 
 @router.get("")
