@@ -113,6 +113,35 @@ class FaceEmbedding(Base):
     person = relationship('Person', back_populates='embeddings')
 
 
+class NamedObject(Base):
+    """A user-named physical object (ad-hoc, post-LEVEL 16 — the object
+    equivalent of Person/FaceEmbedding). One row per named object; its
+    appearance is one-to-many via NamedObjectEmbedding, mirroring how a
+    Person can have multiple FaceEmbedding rows."""
+    __tablename__ = 'named_objects'
+    id         = Column(Integer, primary_key=True, index=True)
+    name       = Column(String, nullable=False, index=True)
+    notes      = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    embeddings = relationship('NamedObjectEmbedding', back_populates='named_object', cascade='all, delete-orphan')
+
+
+class NamedObjectEmbedding(Base):
+    """One appearance embedding for a NamedObject — mirrors FaceEmbedding's
+    shape exactly (LargeBinary, float32 bytes). source_image_path is kept
+    for audit only (which crop/upload produced this embedding), not read
+    back for matching."""
+    __tablename__ = 'named_object_embeddings'
+    id                = Column(Integer, primary_key=True, index=True)
+    named_object_id   = Column(Integer, ForeignKey('named_objects.id'), nullable=False)
+    embedding         = Column(LargeBinary, nullable=False)
+    source_image_path = Column(String, nullable=True)
+    created_at        = Column(DateTime, default=datetime.datetime.utcnow)
+
+    named_object = relationship('NamedObject', back_populates='embeddings')
+
+
 class DetectionLog(Base):
     """
     One row per debounced recognition event (30-second debounce per person+camera).

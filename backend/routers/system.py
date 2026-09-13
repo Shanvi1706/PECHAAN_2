@@ -69,6 +69,9 @@ from ..config import (
     get_scheduler_gpu_severe_threshold, set_scheduler_gpu_severe_threshold,
     get_scheduler_gpu_elevated_threshold, set_scheduler_gpu_elevated_threshold,
     get_scheduler_cooldown_seconds, set_scheduler_cooldown_seconds,
+    # Ad-hoc, post-LEVEL 16: named-object re-identification
+    get_object_naming_enabled, set_object_naming_enabled,
+    get_object_naming_interval, set_object_naming_interval,
 )
 
 router = APIRouter(prefix='/api/system', tags=['system'])
@@ -321,6 +324,7 @@ async def get_pipeline_settings():
         'hand_object_enabled': get_hand_object_enabled(),
         'object_detector_enabled': get_object_detector_enabled(),
         'reid_enabled': get_reid_enabled(),
+        'object_naming_enabled': get_object_naming_enabled(),
         'requires_restart': False,
     }
 
@@ -334,6 +338,8 @@ async def set_pipeline_settings(body: dict = Body({})):
         set_object_detector_enabled(bool(body['object_detector_enabled']))
     if body.get('reid_enabled') is not None:
         set_reid_enabled(bool(body['reid_enabled']))
+    if body.get('object_naming_enabled') is not None:
+        set_object_naming_enabled(bool(body['object_naming_enabled']))
     return await get_pipeline_settings()
 
 
@@ -345,6 +351,7 @@ async def get_sampling_settings():
         'hand_object_interval': get_hand_object_interval(),
         'object_detector_interval': get_object_detector_interval(),
         'reid_interval': get_reid_interval(),
+        'object_naming_interval': get_object_naming_interval(),
         'requires_restart': False,
     }
 
@@ -358,6 +365,8 @@ async def set_sampling_settings(body: dict = Body({})):
         set_object_detector_interval(float(body['object_detector_interval']))
     if body.get('reid_interval') is not None:
         set_reid_interval(float(body['reid_interval']))
+    if body.get('object_naming_interval') is not None:
+        set_object_naming_interval(float(body['object_naming_interval']))
     return await get_sampling_settings()
 
 

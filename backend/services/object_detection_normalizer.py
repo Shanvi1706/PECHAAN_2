@@ -33,6 +33,11 @@ class ObjectDetectionRecord:
     timestamp: float
     worker_track_id: Optional[int] = None
     hand_id: Optional[str] = None
+    # Ad-hoc, post-LEVEL 16: filled in by named-object re-identification
+    # (named_object_registry.match_embedding()) when OBJECT_NAMING_ENABLED —
+    # additive, defaults None, no existing consumer breaks.
+    matched_name: Optional[str] = None
+    matched_confidence: Optional[float] = None
 
     def to_dict(self) -> dict:
         return {
@@ -44,6 +49,8 @@ class ObjectDetectionRecord:
             "timestamp": round(float(self.timestamp), 2),
             "worker_track_id": self.worker_track_id,
             "hand_id": self.hand_id,
+            "matched_name": self.matched_name,
+            "matched_confidence": self.matched_confidence,
         }
 
 

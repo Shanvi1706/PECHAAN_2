@@ -40,7 +40,9 @@ from ..config import (
     get_reid_enabled, get_reid_interval, get_handoff_min_confidence,
     get_factory_state_min_segment_seconds, get_factory_state_unknown_grace_seconds,
     get_factory_state_min_confidence,
+    get_object_naming_enabled, get_object_naming_interval,
 )
+from . import named_object_registry
 
 # Let OpenCV use every available core for decode, resize, and color conversion
 cv2.setNumThreads(CPU_COUNT)
@@ -1002,6 +1004,11 @@ class CameraSource:
         # since an industrial object isn't necessarily near any worker.
         self.live_object_detections: list = []
         self._object_detector_last_run = 0.0
+        # Ad-hoc, post-LEVEL 16: named-object re-identification — independent
+        # interval from the object-detector cycle itself (matching is cheaper
+        # but still not free; gated the same way REID_INTERVAL gates LEVEL
+        # 12's embedding extraction). Off by default (OBJECT_NAMING_ENABLED).
+        self._object_naming_last_run = 0.0
         # LEVEL 7: station/zone/machine context — cheap (pure geometry + in-
         # memory lookups, no model call), so no interval gating is needed;
         # computed every _loop iteration. Empty station list (the default,
@@ -1211,6 +1218,10 @@ class CameraSource:
                 for h in self.live_hand_object
             }
             associate_objects(records, worker_bboxes, hand_bboxes, OBJECT_ASSOCIATION_MAX_DISTANCE)
+
+            if get_object_naming_enabled() and now_t - self._object_naming_last_run >= get_object_naming_interval():
+                self._object_naming_last_run = now_t
+                named_object_registry.annotate_objects(records, frame)
 
             self.live_object_detections = [r.to_dict() for r in records]
         except Exception as e:

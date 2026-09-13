@@ -26,6 +26,8 @@ from ..services import feature_cache
 from ..services.factory_state_engine import classify as classify_factory_state, FactoryStateTracker
 from ..services.factory_state_smoother import FactoryStateSmoother
 from ..services.factory_analytics import compute_analytics_snapshot
+from ..services import named_object_registry
+from ..config import get_object_naming_enabled, get_object_naming_interval
 
 logger = logging.getLogger("pechaan.video_analysis.pipeline")
 
@@ -44,11 +46,22 @@ class VideoAnalysisPipeline:
         analysis_id: str,
         video_input_path: Path,
         analysis_dir: Path,
+        enabled_stages: Optional[Dict[str, bool]] = None,
     ):
         self.config = config
         self.analysis_id = analysis_id
         self.video_input_path = video_input_path
         self.analysis_dir = analysis_dir
+        # Ad-hoc, post-LEVEL 16: per-job stage selection from the Video
+        # Analysis upload page. None (the default — every existing caller)
+        # reproduces exactly today's behavior: each stage's own
+        # config.hand_object.enabled/config.object_detector.enabled decides.
+        # When present, a key's value overrides that stage's enabled-ness
+        # for this job only. See _stage_enabled().
+        self.enabled_stages = enabled_stages or {}
+        # Ad-hoc, post-LEVEL 16: named-object re-identification — same
+        # interval-gating convention as every other optional stage.
+        self._object_naming_last_run = 0.0
 
         self.output_dir = analysis_dir / "output"
         self.snapshots_dir = analysis_dir / "snapshots"
@@ -313,6 +326,18 @@ class VideoAnalysisPipeline:
         logger.info("Pipeline completed successfully for %s in %.2fs", self.analysis_id, time.time() - start_time)
         return summary
 
+    def _stage_enabled(self, name: str, default: bool) -> bool:
+        """Ad-hoc, post-LEVEL 16: per-job override for whether a pipeline
+        stage runs, from the Video Analysis upload page's stage checkboxes.
+        `default` is that stage's own config-driven enabled-ness
+        (config.hand_object.enabled / config.object_detector.enabled) —
+        the fallback whenever this job didn't specify an override, so
+        enabled_stages=None (every existing caller) reproduces exactly
+        today's behavior."""
+        if name in self.enabled_stages:
+            return bool(self.enabled_stages[name])
+        return default
+
     def _pick_hand_object_worker(self, detections: List[Dict[str, Any]]) -> Dict[str, Any]:
         """LEVEL 5: alternate hot/cold rather than plain round-robin — see
         CameraSource._pick_hand_object_worker in camera_service.py for the
@@ -335,7 +360,7 @@ class VideoAnalysisPipeline:
         config.hand_object.enabled, and requires the vendored 100DOH checkout
         present. Never lets a 100DOH failure abort the analysis job."""
         cfg = self.config.hand_object
-        if not cfg.enabled or not detections:
+        if not self._stage_enabled("hand_object", cfg.enabled) or not detections:
             return
         if timestamp - self._hand_object_last_run < cfg.interval_seconds:
             return
@@ -380,7 +405,7 @@ class VideoAnalysisPipeline:
         unless config.object_detector.enabled. Never lets a failure abort
         the analysis job."""
         cfg = self.config.object_detector
-        if not cfg.enabled:
+        if not self._stage_enabled("object_detector", cfg.enabled):
             return
         if timestamp - self._object_detector_last_run < cfg.interval_seconds:
             return
@@ -397,6 +422,10 @@ class VideoAnalysisPipeline:
                 for h in self._latest_hand_object_records
             }
             associate_objects(records, worker_bboxes, hand_bboxes, cfg.association_max_distance)
+
+            if get_object_naming_enabled() and timestamp - self._object_naming_last_run >= get_object_naming_interval():
+                self._object_naming_last_run = timestamp
+                named_object_registry.annotate_objects(records, frame)
 
             self._latest_object_detection_records = [r.to_dict() for r in records]
             self._object_detection_records.extend(self._latest_object_detection_records)

@@ -6,23 +6,49 @@ import tempfile
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 import cv2
+import numpy as np
 
-from fastapi import APIRouter, UploadFile, File, HTTPException, Header, Response, status, Body
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Header, Response, status, Body
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 
 from .service import get_analysis_service
+from .image_analysis import analyze_image
 
 router = APIRouter(prefix="/api/video-analysis", tags=["Video Analysis"])
 
 ALLOWED_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v"}
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+
+
+def _parse_enabled_stages(raw: Optional[str]) -> Optional[Dict[str, bool]]:
+    """Ad-hoc, post-LEVEL 16: the upload form's optional enabled_stages
+    field is a JSON string (e.g. '{"pose": true, "hand_object": false}') —
+    a malformed or empty value is treated as "no override" (None), never a
+    400, since this field is optional and the pipeline's own config
+    defaults are always a valid fallback."""
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return {str(k): bool(v) for k, v in parsed.items()}
+    except (json.JSONDecodeError, TypeError):
+        pass
+    return None
 
 
 @router.post("/upload", status_code=status.HTTP_201_CREATED)
-async def upload_video(file: UploadFile = File(...)):
+async def upload_video(file: UploadFile = File(...), enabled_stages: Optional[str] = Form(None)):
     """
     Multipart video upload.
     Validates file format and video stream readability, saves to disk,
     and automatically triggers the background analysis pipeline.
+
+    enabled_stages (ad-hoc, post-LEVEL 16): optional JSON-encoded form
+    field selecting which pipeline stages run for this job, e.g.
+    '{"pose": true, "hand_object": true, "object_detector": false}'.
+    Omitted or malformed -> every stage falls back to its own config
+    default (exactly today's behavior).
     """
     if not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
@@ -68,6 +94,7 @@ async def upload_video(file: UploadFile = File(...)):
     analysis_id = service.submit_job(
         source_filename=safe_filename,
         file_bytes=content,
+        enabled_stages=_parse_enabled_stages(enabled_stages),
     )
 
     return {
@@ -76,6 +103,42 @@ async def upload_video(file: UploadFile = File(...)):
         "status": "QUEUED",
         "message": "Video uploaded successfully. Analysis started automatically.",
     }
+
+
+@router.post("/analyze-image")
+async def analyze_image_endpoint(file: UploadFile = File(...), enabled_stages: Optional[str] = Form(None)):
+    """
+    Synchronous single-image analysis (ad-hoc, post-LEVEL 16) — "test a
+    single image" on the Video Analysis page. Runs the selected stages
+    once and returns an annotated image + structured detections
+    immediately. No job queue, no polling — deliberately separate from
+    /upload's background video-job path (see image_analysis.py's
+    docstring for why).
+    """
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="No filename provided")
+
+    suffix = Path(file.filename).suffix.lower()
+    if suffix not in ALLOWED_IMAGE_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported image format '{suffix}'. Supported formats: {', '.join(ALLOWED_IMAGE_EXTENSIONS)}"
+        )
+
+    content = await file.read()
+    if len(content) == 0:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+
+    frame = cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        raise HTTPException(status_code=400, detail="Invalid image: cannot decode file")
+
+    stages = _parse_enabled_stages(enabled_stages) or {}
+    if not any(stages.values()):
+        raise HTTPException(status_code=400, detail="Select at least one pipeline stage to run")
+
+    result = analyze_image(frame, stages)
+    return result
 
 
 @router.get("")

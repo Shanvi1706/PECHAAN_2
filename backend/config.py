@@ -195,6 +195,34 @@ OBJECT_CLASS_MAP = {
     'person': 'person',
 }
 
+# ── Named-object re-identification (ad-hoc, post-LEVEL 16) ───────────────────
+# Off by default, same convention as HAND_OBJECT_ENABLED/OBJECT_DETECTOR_ENABLED.
+# When enabled, a detected object's crop is embedded (see
+# adapters/object_embedding_extractor.py — a generic ImageNet-pretrained
+# torchvision backbone, NOT a model trained for object re-identification;
+# an honest, disclosed accuracy limitation) and matched against the
+# NamedObject/NamedObjectEmbedding tables (named_object_registry.py). Interval-
+# gated the same way REID_INTERVAL gates Level 12's embedding extraction.
+OBJECT_NAMING_ENABLED = os.getenv('OBJECT_NAMING_ENABLED', 'false').lower() == 'true'
+OBJECT_NAMING_INTERVAL = float(os.getenv('OBJECT_NAMING_INTERVAL', '1.0'))
+# Cosine-similarity floor for a match — mirrors SIMILARITY_THRESHOLD's role
+# for face recognition.
+NAMED_OBJECT_MATCH_THRESHOLD = float(os.getenv('NAMED_OBJECT_MATCH_THRESHOLD', '0.6'))
+
+def get_object_naming_enabled() -> bool:
+    return bool(_runtime.get('object_naming_enabled', OBJECT_NAMING_ENABLED))
+
+def set_object_naming_enabled(v: bool) -> None:
+    _runtime['object_naming_enabled'] = bool(v)
+    _save_runtime()
+
+def get_object_naming_interval() -> float:
+    return float(_runtime.get('object_naming_interval', OBJECT_NAMING_INTERVAL))
+
+def set_object_naming_interval(v: float) -> None:
+    _runtime['object_naming_interval'] = max(0.1, float(v))
+    _save_runtime()
+
 # ── Multi-camera spatial intelligence (PECHAAN 2.0, LEVEL 12) ─────────────────
 # Off by default, same convention as HAND_OBJECT_ENABLED/OBJECT_DETECTOR_ENABLED.
 # A deployment with no CameraOverlap rows configured (the default) sees this

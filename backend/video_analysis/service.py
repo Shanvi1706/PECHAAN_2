@@ -36,12 +36,25 @@ class VideoAnalysisService:
         short_id = uuid.uuid4().hex[:6]
         return f"{now.strftime('%Y%m%d-%H%M%S')}-{short_id}"
 
-    def submit_job(self, source_filename: str, file_bytes: bytes) -> str:
+    def submit_job(
+        self, source_filename: str, file_bytes: bytes, enabled_stages: Optional[Dict[str, bool]] = None,
+    ) -> str:
         """
         Creates job directory, saves original file, and submits analysis to background worker.
+
+        enabled_stages (ad-hoc, post-LEVEL 16): optional per-job override of
+        which pipeline stages run (e.g. {"hand_object": true,
+        "object_detector": false}), from the Video Analysis upload page's
+        stage checkboxes. None (every caller before this) reproduces
+        exactly today's behavior — each stage's own config.*.enabled decides.
+        Stored in meta.json purely for visibility (job_store.update_meta
+        already merges arbitrary keys); the pipeline itself receives it
+        directly, not by re-reading meta.json.
         """
         analysis_id = self.generate_analysis_id()
         analysis_dir = self.job_store.create_job(analysis_id, source_filename)
+        if enabled_stages:
+            self.job_store.update_meta(analysis_id, enabled_stages=enabled_stages)
 
         suffix = Path(source_filename).suffix or ".mp4"
         input_file = analysis_dir / "input" / f"original{suffix}"
@@ -49,7 +62,7 @@ class VideoAnalysisService:
             f.write(file_bytes)
 
         # Enqueue background execution
-        self.executor.submit(self._run_job_worker, analysis_id, input_file, analysis_dir)
+        self.executor.submit(self._run_job_worker, analysis_id, input_file, analysis_dir, enabled_stages)
         return analysis_id
 
     def cancel_job(self, analysis_id: str) -> bool:
@@ -76,7 +89,10 @@ class VideoAnalysisService:
                     n += 1
         return n
 
-    def _run_job_worker(self, analysis_id: str, input_path: Path, analysis_dir: Path):
+    def _run_job_worker(
+        self, analysis_id: str, input_path: Path, analysis_dir: Path,
+        enabled_stages: Optional[Dict[str, bool]] = None,
+    ):
         with self._lock:
             if analysis_id in self.cancelled_jobs:
                 return
@@ -119,6 +135,7 @@ class VideoAnalysisService:
                 analysis_id=analysis_id,
                 video_input_path=input_path,
                 analysis_dir=analysis_dir,
+                enabled_stages=enabled_stages,
             )
             pipeline.run(
                 progress_callback=progress_cb,

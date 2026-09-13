@@ -1109,8 +1109,11 @@ export default function Settings() {
               <Row label="Industrial Object Detection" description="Full-frame object detector (tools, workpieces, etc). Takes effect immediately.">
                 <Toggle value={pipelineSettings.object_detector_enabled} onChange={v => postPipelineSettings({ object_detector_enabled: v })} />
               </Row>
-              <Row label="Cross-Camera Re-ID" description="Appearance-based worker handoff between overlapping cameras. Takes effect immediately." last>
+              <Row label="Cross-Camera Re-ID" description="Appearance-based worker handoff between overlapping cameras. Takes effect immediately.">
                 <Toggle value={pipelineSettings.reid_enabled} onChange={v => postPipelineSettings({ reid_enabled: v })} />
+              </Row>
+              <Row label="Named-Object Re-Identification" description="Match detected objects against objects you've named (generic appearance similarity — approximate for near-identical objects). Takes effect immediately." last>
+                <Toggle value={pipelineSettings.object_naming_enabled} onChange={v => postPipelineSettings({ object_naming_enabled: v })} />
               </Row>
             </>
           )}
@@ -1132,10 +1135,16 @@ export default function Settings() {
                   onChange={e => postSamplingSettings({ object_detector_interval: Number(e.target.value) })}
                   style={{ width: '80px', textAlign: 'center' }} />
               </Row>
-              <Row label="Re-ID Interval (s)" description="Seconds between re-embedding the same worker in a handoff zone. Takes effect immediately." last>
+              <Row label="Re-ID Interval (s)" description="Seconds between re-embedding the same worker in a handoff zone. Takes effect immediately.">
                 <NeuInput type="number" min={0.1} step={0.1}
                   value={samplingSettings.reid_interval}
                   onChange={e => postSamplingSettings({ reid_interval: Number(e.target.value) })}
+                  style={{ width: '80px', textAlign: 'center' }} />
+              </Row>
+              <Row label="Named-Object Interval (s)" description="Seconds between re-matching a detected object against named objects. Takes effect immediately." last>
+                <NeuInput type="number" min={0.1} step={0.1}
+                  value={samplingSettings.object_naming_interval}
+                  onChange={e => postSamplingSettings({ object_naming_interval: Number(e.target.value) })}
                   style={{ width: '80px', textAlign: 'center' }} />
               </Row>
             </>
