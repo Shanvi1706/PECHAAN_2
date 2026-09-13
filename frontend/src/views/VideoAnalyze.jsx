@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
   CardRaised, Button3D, BtnTxt, Text3D, PulseDot
 } from '../components/Neumorph.jsx'
@@ -125,6 +125,32 @@ export default function VideoAnalyze() {
   // Ad-hoc — persisted "Test a Single Image" history.
   const [imageHistoryList, setImageHistoryList] = useState([])
   const [viewingImageAnalysis, setViewingImageAnalysis] = useState(null)
+
+  // Ad-hoc — video + image analyses merged into one date-sorted list, so
+  // "Recent Analyses" and History show both kinds together instead of
+  // images being invisible in a separate section nobody looks at.
+  const combinedHistory = useMemo(() => {
+    const videos = historyList.map(job => ({
+      kind: 'video',
+      id: job.analysis_id,
+      label: job.display_name || job.source_filename,
+      date: job.started_at,
+      job,
+    }))
+    const images = imageHistoryList.map(img => ({
+      kind: 'image',
+      id: img.analysis_id,
+      label: img.source_filename,
+      date: img.created_at,
+      img,
+    }))
+    return [...videos, ...images].sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
+  }, [historyList, imageHistoryList])
+
+  const openHistoryItem = (item) => {
+    if (item.kind === 'image') loadImageAnalysisDetail(item.id)
+    else loadAnalysisDetails(item.id)
+  }
 
   // Video Player State
   const [isPlaying, setIsPlaying] = useState(false)
@@ -785,40 +811,45 @@ export default function VideoAnalyze() {
             </div>
           </CardRaised>
 
-          {/* Quick past runs list */}
-          {historyList.length > 0 && (
+          {/* Quick past runs list — videos and images merged into one
+              date-sorted list (ad-hoc: images used to be invisible in a
+              separate section nobody looked at). */}
+          {combinedHistory.length > 0 && (
             <CardRaised style={{ padding: '20px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-                <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>Recent Video Analyses</h3>
+                <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>Recent Analyses</h3>
                 <button
                   onClick={() => setActiveView('history')}
                   style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600 }}
                 >
-                  View All ({historyList.length}) →
+                  View All ({combinedHistory.length}) →
                 </button>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px' }}>
-                {historyList.slice(0, 4).map((job) => (
+                {combinedHistory.slice(0, 4).map((item) => (
                   <div
-                    key={job.analysis_id}
-                    onClick={() => loadAnalysisDetails(job.analysis_id)}
+                    key={`${item.kind}-${item.id}`}
+                    onClick={() => openHistoryItem(item)}
                     style={{
                       padding: '12px 14px', borderRadius: '10px',
                       background: 'var(--surface-2)', border: '1px solid var(--glass-border)',
                       cursor: 'pointer', transition: 'transform 0.15s ease',
-                      display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+                      display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px',
                     }}
                   >
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '2px', wordBreak: 'break-all' }}>
-                        {job.display_name || job.source_filename}
-                      </div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)' }}>
-                        {fmtDate(job.started_at)}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                      {item.kind === 'image' ? <Eye size={15} color="#0ea5e9" style={{ flexShrink: 0 }} /> : <FileVideo size={15} color="var(--accent)" style={{ flexShrink: 0 }} />}
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '2px', wordBreak: 'break-all' }}>
+                          {item.label}
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)' }}>
+                          {fmtDate(item.date)} · {item.kind === 'image' ? 'Image' : 'Video'}
+                        </div>
                       </div>
                     </div>
-                    <ChevronRight size={16} color="var(--text-subtle)" />
+                    <ChevronRight size={16} color="var(--text-subtle)" style={{ flexShrink: 0 }} />
                   </div>
                 ))}
               </div>
@@ -1607,7 +1638,7 @@ export default function VideoAnalyze() {
       {activeView === 'history' && (
         <CardRaised style={{ padding: '24px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', gap: '8px', flexWrap: 'wrap' }}>
-            <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>Past Video Analyses</h2>
+            <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>Past Analyses</h2>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               {selectedIds.size > 0 && (
                 <Button3D danger onClick={handleDeleteSelected} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
@@ -1621,16 +1652,16 @@ export default function VideoAnalyze() {
                   <BtnTxt>Clear cancelled / failed</BtnTxt>
                 </Button3D>
               )}
-              <Button3D onClick={loadHistory} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
+              <Button3D onClick={() => { loadHistory(); loadImageHistory() }} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
                 <RefreshCw size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
                 <BtnTxt>Refresh</BtnTxt>
               </Button3D>
             </div>
           </div>
 
-          {historyList.length === 0 ? (
+          {combinedHistory.length === 0 ? (
             <p style={{ textAlign: 'center', padding: '40px 0', color: 'var(--text-subtle)', fontSize: '0.86rem' }}>
-              No past video analyses found. Upload a video to start your first analysis.
+              No past analyses found. Upload a video or test a single image to start your first analysis.
             </p>
           ) : (
             <div style={{ overflowX: 'auto' }}>
@@ -1641,10 +1672,11 @@ export default function VideoAnalyze() {
                       <input type="checkbox"
                         checked={historyList.length > 0 && selectedIds.size === historyList.length}
                         ref={el => { if (el) el.indeterminate = selectedIds.size > 0 && selectedIds.size < historyList.length }}
-                        onChange={toggleSelectAll} />
+                        onChange={toggleSelectAll}
+                        title="Select videos (bulk actions apply to videos only)" />
                     </th>
+                    <th style={{ padding: '10px 8px' }}>Type</th>
                     <th style={{ padding: '10px 8px' }}>File Name</th>
-                    <th style={{ padding: '10px 8px' }}>Analysis ID</th>
                     <th style={{ padding: '10px 8px' }}>Date</th>
                     <th style={{ padding: '10px 8px' }}>Duration</th>
                     <th style={{ padding: '10px 8px' }}>People</th>
@@ -1654,11 +1686,47 @@ export default function VideoAnalyze() {
                   </tr>
                 </thead>
                 <tbody>
-                  {historyList.map((job) => {
+                  {combinedHistory.map((item) => {
+                    if (item.kind === 'image') {
+                      const img = item.img
+                      return (
+                        <tr key={`image-${img.analysis_id}`} style={{ borderBottom: '1px solid var(--glass-border-soft)' }}>
+                          <td style={{ padding: '10px 8px' }} />
+                          <td style={{ padding: '10px 8px' }}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.7rem', fontWeight: 700, color: '#0ea5e9' }}>
+                              <Eye size={12} /> Image
+                            </span>
+                          </td>
+                          <td style={{ padding: '10px 8px', fontWeight: 600 }}>{img.source_filename}</td>
+                          <td style={{ padding: '10px 8px', color: 'var(--text-subtle)' }}>{fmtDate(img.created_at)}</td>
+                          <td style={{ padding: '10px 8px' }}>—</td>
+                          <td style={{ padding: '10px 8px' }}>{img.person_count}</td>
+                          <td style={{ padding: '10px 8px' }}>—</td>
+                          <td style={{ padding: '10px 8px' }}>
+                            <span style={{ padding: '2px 8px', borderRadius: '4px', background: 'rgba(34, 197, 94, 0.15)', color: '#22c55e', fontWeight: 700, fontSize: '0.72rem' }}>
+                              DONE
+                            </span>
+                          </td>
+                          <td style={{ padding: '10px 8px', textAlign: 'right' }}>
+                            <div style={{ display: 'inline-flex', gap: '6px' }}>
+                              <Button3D blue onClick={() => loadImageAnalysisDetail(img.analysis_id)} style={{ padding: '4px 10px', fontSize: '0.72rem' }}>
+                                <Eye size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                                <BtnTxt>Open</BtnTxt>
+                              </Button3D>
+                              <Button3D danger onClick={() => handleDeleteImageAnalysis(img.analysis_id)} style={{ padding: '4px 8px', fontSize: '0.72rem' }}>
+                                <Trash2 size={12} />
+                              </Button3D>
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    }
+
+                    const job = item.job
                     const isDone = job.status === 'COMPLETED'
                     return (
                       <tr
-                        key={job.analysis_id}
+                        key={`video-${job.analysis_id}`}
                         style={{ borderBottom: '1px solid var(--glass-border-soft)', background: selectedIds.has(job.analysis_id) ? 'var(--accent-soft)' : undefined }}
                       >
                         <td style={{ padding: '10px 8px' }}>
@@ -1666,14 +1734,16 @@ export default function VideoAnalyze() {
                             checked={selectedIds.has(job.analysis_id)}
                             onChange={() => toggleSelect(job.analysis_id)} />
                         </td>
+                        <td style={{ padding: '10px 8px' }}>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.7rem', fontWeight: 700, color: 'var(--accent)' }}>
+                            <FileVideo size={12} /> Video
+                          </span>
+                        </td>
                         <td style={{ padding: '10px 8px', fontWeight: 600 }}>
                           {job.display_name || job.source_filename}
                           {job.display_name && (
                             <div style={{ fontWeight: 400, fontSize: '0.68rem', color: 'var(--text-subtle)' }}>{job.source_filename}</div>
                           )}
-                        </td>
-                        <td style={{ padding: '10px 8px', fontFamily: 'monospace', fontSize: '0.74rem', color: 'var(--text-subtle)' }}>
-                          {job.analysis_id}
                         </td>
                         <td style={{ padding: '10px 8px', color: 'var(--text-subtle)' }}>{fmtDate(job.started_at)}</td>
                         <td style={{ padding: '10px 8px' }}>
@@ -1728,61 +1798,6 @@ export default function VideoAnalyze() {
                   })}
                 </tbody>
               </table>
-            </div>
-          )}
-        </CardRaised>
-      )}
-
-      {/* Ad-hoc — Image Analysis History: "Test a Single Image" results are
-          now persisted (previously purely ephemeral — gone on refresh, and
-          never listed anywhere). Own card, own grid, since a single image
-          has none of a video job's columns (duration, fps, etc). */}
-      {activeView === 'history' && (
-        <CardRaised style={{ padding: '24px', marginTop: '20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px', gap: '8px', flexWrap: 'wrap' }}>
-            <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>Past Image Analyses</h2>
-            <Button3D onClick={loadImageHistory} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
-              <RefreshCw size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
-              <BtnTxt>Refresh</BtnTxt>
-            </Button3D>
-          </div>
-
-          {imageHistoryList.length === 0 ? (
-            <p style={{ textAlign: 'center', padding: '40px 0', color: 'var(--text-subtle)', fontSize: '0.86rem' }}>
-              No image analyses yet. Use "Test a Single Image" on the Upload &amp; Analyze tab.
-            </p>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '12px' }}>
-              {imageHistoryList.map((img) => (
-                <div
-                  key={img.analysis_id}
-                  style={{
-                    padding: '12px', borderRadius: '10px', background: 'var(--surface-2)',
-                    border: '1px solid var(--glass-border)', cursor: 'pointer',
-                  }}
-                  onClick={() => loadImageAnalysisDetail(img.analysis_id)}
-                >
-                  <img
-                    src={`${API_BASE}/images/${img.analysis_id}/original`}
-                    alt={img.source_filename}
-                    style={{ width: '100%', height: '120px', objectFit: 'cover', borderRadius: '6px', marginBottom: '8px', display: 'block' }}
-                  />
-                  <div style={{ fontSize: '0.78rem', fontWeight: 600, marginBottom: '4px', wordBreak: 'break-all' }}>
-                    {img.source_filename}
-                  </div>
-                  <div style={{ fontSize: '0.7rem', color: 'var(--text-subtle)', marginBottom: '8px' }}>
-                    {fmtDate(img.created_at)} · {img.person_count} people · {img.object_count} objects
-                  </div>
-                  <Button3D
-                    danger
-                    onClick={(e) => { e.stopPropagation(); handleDeleteImageAnalysis(img.analysis_id) }}
-                    style={{ padding: '4px 8px', fontSize: '0.7rem', width: '100%' }}
-                  >
-                    <Trash2 size={11} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
-                    <BtnTxt>Delete</BtnTxt>
-                  </Button3D>
-                </div>
-              ))}
             </div>
           )}
         </CardRaised>
