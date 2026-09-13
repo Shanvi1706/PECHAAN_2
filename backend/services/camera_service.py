@@ -43,6 +43,7 @@ from ..config import (
     get_object_naming_enabled, get_object_naming_interval,
 )
 from . import named_object_registry
+from . import telemetry
 
 # Let OpenCV use every available core for decode, resize, and color conversion
 cv2.setNumThreads(CPU_COUNT)
@@ -694,7 +695,7 @@ class _FrameReader:
     when it stops; no one else touches it.
     """
 
-    __slots__ = ('_cap', '_latest', '_ready', '_running', '_done')
+    __slots__ = ('_cap', '_latest', '_ready', '_running', '_done', 'frames_produced')
 
     def __init__(self, cap: cv2.VideoCapture):
         self._cap     = cap
@@ -702,6 +703,13 @@ class _FrameReader:
         self._ready   = threading.Event()
         self._done    = threading.Event()   # set once the read loop has fully exited
         self._running = True
+        # LEVEL 17: total frames this reader has pulled off the camera —
+        # compared against the inference loop's own consumed-frame count
+        # to derive dropped_frames (see CameraSource._loop). A plain int,
+        # incremented only from this reader's own thread — GIL makes the
+        # increment atomic, same reliance every other counter in this
+        # class already has (e.g. self._latest's ref swap above).
+        self.frames_produced = 0
         threading.Thread(target=self._run, daemon=True, name='frame-drain').start()
 
     def _run(self) -> None:
@@ -712,6 +720,7 @@ class _FrameReader:
                     time.sleep(0.005)
                     continue
                 self._latest = frame  # atomic ref swap — old frame GC'd automatically
+                self.frames_produced += 1
                 self._ready.set()
         finally:
             # Sole owner releases the capture here — safe, single-threaded.
@@ -880,8 +889,11 @@ class AsyncDetector:
                     self._result = (v_boxes, v_scores, v_kpss, face_info)
                     self._version += 1
 
+                telemetry.record_latency('face', time.time() - t0)
+
             except Exception as exc:
                 logger.debug(f'AsyncDetector error: {exc}')
+                telemetry.record_error('face', str(exc))
 
             if self._interval > 0:
                 dt = time.time() - t0
@@ -978,6 +990,13 @@ class CameraSource:
         self.fps            = 0.0
         self.faces_detected = 0
         self._frame_count   = 0
+        # LEVEL 17: System Info page telemetry — the camera's own reported
+        # FPS (nominal, from the driver/stream) vs. self.fps above (the
+        # inference loop's actual processing rate), plus a dropped-frame
+        # counter. See _loop()'s per-tick delta computation.
+        self.source_fps      = 0.0
+        self.dropped_frames  = 0
+        self._last_reader_produced = 0
         self.live_faces:   list = []   # [{'name': str, 'status': str, 'sim': float}]
         self.live_activity: list = []  # [{'name','state','posture','raw','confidence','long_idle'}]
         # LEVEL 4: most recent 100DOH cycle's normalized records (HandObjectRecord.to_dict()).
@@ -1169,7 +1188,9 @@ class CameraSource:
                 return
             crop = frame[cy1:cy2, cx1:cx2]
 
+            _t0 = time.time()
             detections = HandObjectDetectorAdapter.get().detect(crop)
+            telemetry.record_latency('hand_object', time.time() - _t0)
             records = normalize_hand_object(
                 detections,
                 worker_track_id=act.get('track_id'),
@@ -1183,6 +1204,7 @@ class CameraSource:
             self.live_contact_events = self._contact_tracker.live_events(now_t)
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] hand/object cycle error: {e!r}')
+            telemetry.record_error('hand_object', str(e))
 
     def _run_object_detector_cycle(self, frame, activity_results, now_t) -> None:
         """LEVEL 6: at most one object-detector call per
@@ -1205,7 +1227,9 @@ class CameraSource:
             return
         try:
             self._object_detector_last_run = now_t
+            _t0 = time.time()
             raw = ObjectDetectorAdapter.get().detect(frame)
+            telemetry.record_latency('object_detector', time.time() - _t0)
             records = normalize_objects(raw, camera_id=self.source_id, timestamp=now_t)
 
             worker_bboxes = {
@@ -1226,6 +1250,7 @@ class CameraSource:
             self.live_object_detections = [r.to_dict() for r in records]
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] object detector cycle error: {e!r}')
+            telemetry.record_error('object_detector', str(e))
 
     def _run_station_context_cycle(self, activity_results, now_t) -> None:
         """LEVEL 7: composes station/zone/machine data with this tick's
@@ -1329,7 +1354,9 @@ class CameraSource:
             embeddings_by_idx = {}
             if crops_needing_embedding:
                 indices, crops = zip(*crops_needing_embedding)
+                _t0 = time.time()
                 batch = ReIDExtractorAdapter.get().extract_batch(list(crops))
+                telemetry.record_latency('reid', time.time() - _t0)
                 embeddings_by_idx = dict(zip(indices, batch))
 
             results = []
@@ -1349,6 +1376,7 @@ class CameraSource:
             self.live_worker_handoffs = results
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] handoff cycle error: {e!r}')
+            telemetry.record_error('reid', str(e))
 
     def _run_feature_fusion_cycle(self, activity_results, now_t) -> None:
         """LEVEL 8: consolidates every Level 3-7 output above into one
@@ -1653,6 +1681,8 @@ class CameraSource:
         cap           = self._open_cap()
         reader        = _FrameReader(cap)
         self._reader  = reader   # stop() signals this reader to release its cap
+        self.source_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+        self._last_reader_produced = 0
 
         detector   = self._load_detector()
         recognizer = self._load_recognizer()
@@ -1694,6 +1724,8 @@ class CameraSource:
                     cap          = self._open_cap()
                     reader       = _FrameReader(cap)
                     self._reader = reader    # stop() now targets the fresh reader
+                    self.source_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+                    self._last_reader_produced = 0
                     if not cap.isOpened():
                         logger.error(f'[cam-{self.source_id}] Reconnect failed')
                     continue
@@ -1711,6 +1743,8 @@ class CameraSource:
                     cap = self._open_cap()
                     reader = _FrameReader(cap)
                     self._reader = reader
+                    self.source_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+                    self._last_reader_produced = 0
                     if not cap.isOpened():
                         logger.warning(
                             f'[cam-{self.source_id}] USB camera unavailable — will retry')
@@ -1734,6 +1768,14 @@ class CameraSource:
                 self.fps = round(fps_cnt / elapsed, 1)
                 fps_cnt  = 0
                 t0       = time.time()
+
+            # LEVEL 17: how many frames the camera delivered between this
+            # read and the last one, beyond the single one just processed —
+            # a real, cheap dropped-frame count (this reader deliberately
+            # keeps only the latest frame; see _FrameReader's docstring).
+            produced_now = reader.frames_produced
+            self.dropped_frames += max(0, (produced_now - self._last_reader_produced) - 1)
+            self._last_reader_produced = produced_now
 
             # Stash the latest raw frame for /snapshot (encoded lazily in get_raw)
             with self._lock:
@@ -2442,6 +2484,30 @@ class CameraManager:
             for sid, src in self._sources.items()
         ]
         items.sort(key=lambda c: (c['position'], c['id']))
+        return items
+
+    def telemetry(self) -> list:
+        """LEVEL 17: per-camera telemetry for the System Info page —
+        source_fps (the camera's own reported rate), effective_fps
+        (self.fps — the inference loop's actual processing rate),
+        dropped_frames (real, cumulative), and queue_depth. This
+        architecture deliberately keeps only the single latest frame (see
+        _FrameReader's docstring) rather than a real multi-item queue, so
+        queue_depth is honestly always 0/1, not a fabricated backlog
+        count."""
+        items = [
+            {
+                'id': sid,
+                'label': src.label,
+                'running': src.running,
+                'source_fps': src.source_fps,
+                'effective_fps': src.fps,
+                'dropped_frames': src.dropped_frames,
+                'queue_depth': 1 if src.running else 0,
+            }
+            for sid, src in self._sources.items()
+        ]
+        items.sort(key=lambda c: c['id'])
         return items
 
     def reorder(self, order_ids: list) -> list:

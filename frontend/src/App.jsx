@@ -3,7 +3,7 @@ import {
   Radio, ScrollText, UserPlus, BookOpen, Users, Archive, CalendarCheck,
   Building2, Cctv, FileVideo, Activity as ActivityIcon, SlidersHorizontal,
   LogIn, LogOut, Sun, Moon, ChevronLeft, ChevronRight, ShieldCheck, Star, Menu,
-  ClipboardCheck,
+  ClipboardCheck, Cpu,
 } from 'lucide-react'
 import logo from './assets/logo.png'
 import LiveFeed       from './views/LiveFeed.jsx'
@@ -35,6 +35,7 @@ const ADMIN_ITEMS = [
 ]
 const SUPERADMIN_ITEMS = [
   { id: 'system', label: 'Settings', icon: 'system' },
+  { id: 'sysinfo', label: 'System Info', icon: 'sysinfo' },
 ]
 
 const ADMIN_VIEWS    = new Set([...ADMIN_ITEMS, ...SUPERADMIN_ITEMS].map(i => i.id))
@@ -70,6 +71,7 @@ const ICONS = {
   activity: ActivityIcon,
   dailyreview: ClipboardCheck,
   system: SlidersHorizontal,
+  sysinfo: Cpu,
   login: LogIn,
   logout: LogOut,
   sun: Sun,
@@ -187,7 +189,7 @@ export default function App() {
 
   const needsAuth      = ADMIN_VIEWS.has(view)
   const showLogin      = view === 'login' || (needsAuth && role === 'public')
-  const adminSection   = view === 'system' && role !== 'superadmin' ? 'persons' : view
+  const adminSection   = ['system', 'sysinfo'].includes(view) && role !== 'superadmin' ? 'persons' : view
   const sectionAllowed = adminPageAllowed(adminSection, role, adminFeatures)
   const opsItems       = navItems.filter(i => ['live','datalog','register','login'].includes(i.id))
   const adminItemsList = navItems.filter(i => ADMIN_ITEM_IDS.has(i.id))

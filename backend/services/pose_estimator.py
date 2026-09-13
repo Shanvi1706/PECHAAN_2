@@ -22,6 +22,7 @@ from ..config import (
     logger
 )
 from .runtime_service import get_runtime_manager
+from . import telemetry
 
 # Caps concurrent heavy det+pose inference across ALL per-camera workers so N
 # cameras time-slice the CPU/GPU instead of stampeding it.
@@ -318,12 +319,14 @@ class PoseEstimator(threading.Thread):
             except Exception as e:
                 logger.warning(f'[pose-{self._camera_id}/{self.engine}] infer error: {e!r}')
                 out = []
+                telemetry.record_error('pose', str(e))
             finally:
                 if acquired:
                     _INFLIGHT.release()
             if out is not None:
                 with self._lock:
                     self._result = out
+                telemetry.record_latency('pose', time.time() - t0)
             dt = time.time() - t0
             time.sleep(max(0.0, self._interval - dt))
 

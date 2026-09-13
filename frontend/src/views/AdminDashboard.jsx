@@ -3,6 +3,7 @@ import PersonsList       from './PersonsList.jsx'
 import ArchivedPersons   from './ArchivedPersons.jsx'
 import VideoAnalyze      from './VideoAnalyze.jsx'
 import Settings          from './Settings.jsx'
+import SystemInfo        from './SystemInfo.jsx'
 import AttendanceReport  from './AttendanceReport.jsx'
 import Premises          from './Premises.jsx'
 import { CardRaised, Button3D, BtnTxt, Text3D, NeuInput } from '../components/Neumorph.jsx'
@@ -784,6 +785,7 @@ export default function AdminDashboard({ role, section = 'persons' }) {
           {section === 'cameras'  && <CameraControls />}
           {section === 'analyze'  && <VideoAnalyze />}
           {section === 'system'   && role === 'superadmin' && <Settings />}
+          {section === 'sysinfo'  && role === 'superadmin' && <SystemInfo />}
         </div>
       </div>
     </>

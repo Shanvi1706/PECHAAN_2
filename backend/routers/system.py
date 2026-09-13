@@ -249,6 +249,7 @@ async def get_system_info():
 
     return {
         'os':              platform.system() + ' ' + platform.release(),
+        'architecture':    platform.machine(),
         'python':          platform.python_version(),
         'cpu_cores':       cpu_count,
         'cpu_model':       platform.processor() or platform.machine() or 'N/A',
@@ -260,6 +261,150 @@ async def get_system_info():
         'mode':            rm.mode,
         'active_provider': rm.active_provider_label(),
         'has_gpu':         rm.has_gpu(),
+    }
+
+
+# ── LEVEL 17: System Information / Explainability page ───────────────────────
+# Everything below answers the roadmap's Runtime/Cameras/Pipeline/Per-model
+# telemetry sections with the actual runtime state — never hardcoded
+# marketing text. Where a genuinely real signal doesn't exist yet (e.g. a
+# model that's never been called has no latency to report), the response
+# says so explicitly rather than fabricating a number.
+
+def _active_models_info() -> list:
+    """Introspects each model adapter's own lazy-singleton `_instance`
+    (never triggers a load — a model this deployment has never used stays
+    correctly reported as not loaded) plus whatever device/version fields
+    that adapter already exposes."""
+    models = []
+
+    # Face detection + recognition share one InsightFace engine.
+    from ..services import face_engine
+    models.append({
+        'name': 'face_detection_recognition',
+        'label': 'Face Detection + Recognition',
+        'loaded': face_engine.is_loaded(),
+        'device': face_engine.active_provider_label() if face_engine.is_loaded() else None,
+        'version': face_engine.model_pack() if face_engine.is_loaded() else None,
+    })
+
+    # Live pose bundle (RTMPose) or per-engine YOLOv8-pose cache.
+    from ..services import pose_estimator
+    engine = get_pose_engine()
+    if engine == 'rtmpose':
+        loaded = pose_estimator._model_bundle is not None
+        device = pose_estimator._model_bundle.pose_providers[0] if loaded else None
+    else:
+        cached = pose_estimator._yolo_models.get(engine)
+        loaded = bool(cached and cached[0] is not None)
+        device = cached[1] if loaded else None
+    models.append({
+        'name': 'pose',
+        'label': f'Pose ({engine})',
+        'loaded': loaded,
+        'device': device,
+        'version': POSE_ENGINES.get(engine, {}).get('file'),
+    })
+
+    from ..services.adapters.hand_object_detector import HandObjectDetectorAdapter
+    inst = HandObjectDetectorAdapter._instance
+    models.append({
+        'name': 'hand_object',
+        'label': 'Hand/Object Detection (100DOH)',
+        'loaded': inst is not None,
+        'device': inst.device if inst is not None else None,
+        'version': 'res101_handobj_100K',
+    })
+
+    from ..services.adapters.object_detector import ObjectDetectorAdapter
+    from ..config import OBJECT_DETECTOR_MODEL_PATH
+    from pathlib import Path as _Path
+    inst = ObjectDetectorAdapter._instance
+    models.append({
+        'name': 'object_detector',
+        'label': 'Industrial Object Detection',
+        'loaded': inst is not None,
+        'device': 'auto (ultralytics-managed)' if inst is not None else None,
+        'version': _Path(OBJECT_DETECTOR_MODEL_PATH).name,
+    })
+
+    from ..services.adapters.reid_extractor import ReIDExtractorAdapter
+    inst = ReIDExtractorAdapter._instance
+    models.append({
+        'name': 'reid',
+        'label': 'Cross-Camera Re-ID',
+        'loaded': inst is not None,
+        'device': inst.device if inst is not None else None,
+        'version': 'osnet_x0_25_msmt17',
+    })
+
+    from ..services.adapters.object_embedding_extractor import ObjectEmbeddingExtractorAdapter
+    inst = ObjectEmbeddingExtractorAdapter._instance
+    models.append({
+        'name': 'object_naming',
+        'label': 'Named-Object Re-Identification',
+        'loaded': inst is not None,
+        'device': inst.device if inst is not None else None,
+        'version': 'mobilenet_v3_small (ImageNet-pretrained)',
+    })
+
+    return models
+
+
+def _active_precision() -> str:
+    """Derived, not a separate setting — no general FP16/FP32 toggle
+    exists in this codebase. TensorRT (when active) requests FP16 (see
+    RuntimeManager.get_providers_with_options()); the live pose model
+    also attempts FP16 on CUDA (detector.py's model.model.half()).
+    Everything else runs at whatever precision its own checkpoint ships
+    in — reported honestly as fp32 (default) rather than guessed."""
+    rm = get_runtime_manager()
+    label = rm.active_provider_label()
+    if 'TensorRT' in label:
+        return 'fp16 (TensorRT)'
+    if 'CUDA' in label:
+        return 'fp16 (attempted on pose model; other models fp32)'
+    return 'fp32'
+
+
+# Static pipeline order (the roadmap's own diagram) — each stage's `enabled`
+# reflects the ACTUAL current setting, not a hardcoded assumption. This is
+# the live-camera pipeline; the offline Video Analysis job pipeline has its
+# own per-job stage selection, shown on that page instead (ad-hoc,
+# post-LEVEL 16).
+def _pipeline_stages() -> list:
+    return [
+        {'name': 'capture', 'label': 'Frame captured', 'enabled': True},
+        {'name': 'decode', 'label': 'Decode', 'enabled': True},
+        {'name': 'buffer', 'label': 'Buffer (latest-frame-only)', 'enabled': True},
+        {'name': 'tracking', 'label': 'Tracking', 'enabled': True},
+        {'name': 'face', 'label': 'Face', 'enabled': True},
+        {'name': 'pose', 'label': 'Pose', 'enabled': get_pose_enabled()},
+        {'name': 'hand_object', 'label': 'Hand/Object', 'enabled': get_hand_object_enabled()},
+        {'name': 'object_detector', 'label': 'Object Detection', 'enabled': get_object_detector_enabled()},
+        {'name': 'feature_fusion', 'label': 'Feature Fusion', 'enabled': True},
+        {'name': 'temporal_model', 'label': 'Temporal Model (smoothing)', 'enabled': True},
+        {'name': 'smoothing', 'label': 'Smoothing', 'enabled': True},
+        {'name': 'state', 'label': 'State', 'enabled': True},
+        {'name': 'analytics', 'label': 'Analytics', 'enabled': True},
+        {'name': 'database', 'label': 'Database', 'enabled': True},
+        {'name': 'ui', 'label': 'UI', 'enabled': True},
+    ]
+
+
+@router.get('/telemetry')
+async def get_system_telemetry():
+    from ..services.camera_service import get_camera_manager
+    from ..services import telemetry
+
+    return {
+        'runtime': {
+            'precision': _active_precision(),
+            'active_models': _active_models_info(),
+        },
+        'cameras': get_camera_manager().telemetry(),
+        'pipeline': _pipeline_stages(),
+        'per_model': telemetry.snapshot(),
     }
 
 
