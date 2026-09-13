@@ -22,8 +22,17 @@ import backend.services.resource_scheduler as resource_scheduler
 
 @pytest.fixture(autouse=True)
 def _isolate_runtime_config():
+    """Isolates backend.config's real _runtime store for the duration of
+    each test — both directions. Restoring only at teardown (as this
+    fixture originally did) left every "defaults" assertion fragile
+    against whatever the real instance/runtime_config.json happens to
+    hold on this machine (e.g. a user's own live settings) — clearing
+    _runtime to {} up front makes these tests deterministic regardless
+    of real environment state, without ever touching the real file
+    until teardown restores it exactly as found."""
     original = dict(cfg._runtime)
     existed_before = cfg._RUNTIME_CONFIG_PATH.exists()
+    cfg._runtime = {}
     yield
     cfg._runtime = original
     if existed_before:

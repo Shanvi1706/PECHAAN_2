@@ -78,6 +78,9 @@ _COL_KNOWN     = ( 34, 197,  94)   # #22c55e green  (BGR)
 _COL_UNCERTAIN = ( 36, 191, 251)   # #fbbf24 amber  (BGR)
 _COL_UNKNOWN   = ( 68,  68, 239)   # #ef4444 red    (BGR)
 _COL_ARCHIVED  = (  0, 140, 255)   # #ff8c00 orange (BGR) — archived personnel
+_COL_HAND_OBJECT = (246, 130,  59)   # blue   (BGR) — 100DOH hand/held-object boxes
+_COL_OBJECT      = (233, 165,  14)   # cyan   (BGR) — industrial object detections
+_COL_NAMED_OBJECT= (239,  70, 217)   # magenta(BGR) — a matched named object
 
 # ── Module-level embedding cache ─────────────────────────────────────────────
 _emb_cache:     dict = {}   # {person_id: [np.ndarray]}
@@ -1918,6 +1921,14 @@ class CameraSource:
                                 )
 
                                 self._run_hand_object_cycle(frame, activity_results, now_t)
+                                try:
+                                    for h in self.live_hand_object:
+                                        label = f"{h.get('side', '?')} hand · {h.get('contact_state', '?')}"
+                                        self._draw_object_box(annotated, h['bbox'], label, None, _COL_HAND_OBJECT)
+                                        if h.get('object_bbox'):
+                                            self._draw_object_box(annotated, h['object_bbox'], 'held object', h.get('object_confidence'), _COL_HAND_OBJECT)
+                                except Exception as hde:
+                                    logger.debug(f'[cam-{self.source_id}] hand/object draw error: {hde!r}')
 
                                 live_act = []
                                 for act in activity_results:
@@ -2030,6 +2041,14 @@ class CameraSource:
                     # full frame, not a worker crop, so it works (with no
                     # worker association) even on cameras with pose off.
                     self._run_object_detector_cycle(frame, activity_results, now_t)
+                    try:
+                        for o in self.live_object_detections:
+                            named = o.get('matched_name')
+                            label = named or o.get('class_label', 'object')
+                            color = _COL_NAMED_OBJECT if named else _COL_OBJECT
+                            self._draw_object_box(annotated, o['bbox'], label, o.get('confidence'), color)
+                    except Exception as ode:
+                        logger.debug(f'[cam-{self.source_id}] object detection draw error: {ode!r}')
                     self._run_station_context_cycle(activity_results, now_t)
                     self._run_handoff_cycle(frame, activity_results, now_t)
                     self._run_feature_fusion_cycle(activity_results, now_t)
@@ -2165,6 +2184,25 @@ class CameraSource:
                 pt = (int(keypoints[i][0]), int(keypoints[i][1]))
                 cv2.circle(frame, pt, 3, (255, 255, 255), -1, cv2.LINE_AA)
                 cv2.circle(frame, pt, 2, edge_color, -1, cv2.LINE_AA)
+
+    @staticmethod
+    def _draw_object_box(frame, bbox, label, confidence, color):
+        """Draws one industrial-object / hand-object detection box —
+        mirrors _draw()'s label-bar style but simpler (no quality dot,
+        no archived/known/uncertain states). Previously these detections
+        (LEVEL 4/6) were computed every tick but never actually drawn
+        onto the live feed — only exposed via a separate JSON endpoint
+        nothing on the Live Feed page ever queried. This is the fix."""
+        x1, y1, x2, y2 = [int(c) for c in bbox]
+        cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+        text = f'{label} {confidence:.2f}' if confidence is not None else label
+        font, scale, thick = cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1
+        (tw, th), bl = cv2.getTextSize(text, font, scale, thick)
+        pad = 4
+        ly = max(0, y1 - th - bl - pad * 2)
+        cv2.rectangle(frame, (x1, ly), (x1 + tw + pad * 2, ly + th + bl + pad * 2), color, -1)
+        cv2.putText(frame, text, (x1 + pad, ly + th + pad),
+                    font, scale, (255, 255, 255), thick, cv2.LINE_AA)
 
     @staticmethod
     def _draw_activity_badge(frame, x1, y1, x2, lines, color):

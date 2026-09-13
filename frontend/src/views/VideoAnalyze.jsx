@@ -1283,10 +1283,16 @@ export default function VideoAnalyze() {
           </div>
 
           {/* Ad-hoc, post-LEVEL 16 — Object Detections (LEVEL 6's data;
-              first time it's ever rendered). Only shown when this job
-              actually recorded any — write_all() only writes the file
-              when non-empty. */}
-          {objectDetections.length > 0 && (
+              first time it's ever rendered). Shown whenever this job
+              actually requested the object-detector stage, whether or
+              not it found anything — a silent "hide the whole section"
+              on zero results was indistinguishable from the feature
+              being broken; an explicit empty state disambiguates that
+              the detector ran correctly and simply found nothing (the
+              shipped model only recognizes COCO's 80 general classes —
+              person, chair, bottle, cell phone, scissors, etc — NOT
+              industrial tools/workpieces/machine parts; see LEVEL6_STATUS.md). */}
+          {(objectDetections.length > 0 || analysisDetails?.meta?.enabled_stages?.object_detector) && (
             <CardRaised style={{ padding: '16px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                 <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>
@@ -1296,6 +1302,14 @@ export default function VideoAnalyze() {
                   Click a row to seek · "Name this object" saves it for future re-identification
                 </span>
               </div>
+              {objectDetections.length === 0 ? (
+                <p style={{ fontSize: '0.82rem', color: 'var(--text-subtle)', padding: '12px 0' }}>
+                  No objects detected in this recording. The object detector ran correctly — it only recognizes
+                  COCO's general classes (person, cell phone, scissors, bottle, chair, laptop, etc), not
+                  industrial tools/workpieces/machine parts, so footage without those specific objects will
+                  correctly show zero results here.
+                </p>
+              ) : (
               <div style={{ overflowX: 'auto', maxHeight: '320px', overflowY: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
                   <thead>
@@ -1335,6 +1349,7 @@ export default function VideoAnalyze() {
                   </tbody>
                 </table>
               </div>
+              )}
             </CardRaised>
           )}
 
