@@ -1,0 +1,30 @@
+{
+  "frames_total": 20,
+  "frames_analysed": 10,
+  "source_fps": 10.0,
+  "analysis_fps": 5,
+  "resolution": [
+    640,
+    480
+  ],
+  "duration_seconds": 2.0,
+  "summary_keys": [
+    "aggregate",
+    "analysis_fps",
+    "analysis_id",
+    "avg_simultaneous_persons",
+    "duration_seconds",
+    "frames_analysed",
+    "frames_total",
+    "gesture_seconds",
+    "max_simultaneous_persons",
+    "model_versions",
+    "persons",
+    "posture_seconds",
+    "processing_seconds",
+    "resolution",
+    "source_filename",
+    "source_fps",
+    "unique_persons"
+  ]
+}

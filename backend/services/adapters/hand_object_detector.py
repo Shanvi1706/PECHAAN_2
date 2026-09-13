@@ -100,7 +100,8 @@ class HandObjectDetectorAdapter:
             return cls._instance
         with cls._lock:
             if cls._instance is None:
-                cls._instance = cls()
+                from .. import model_load_diagnostics
+                cls._instance = model_load_diagnostics.timed_load('hand_object', cls)
             return cls._instance
 
     @classmethod

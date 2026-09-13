@@ -756,6 +756,28 @@ def _safe_release(cap) -> None:
         pass
 
 
+def _log_reconnect_event(camera_id: int, camera_label: str, reason: str, attempt_number: int) -> None:
+    """LEVEL 18: append-only audit log of camera reconnects — mirrors
+    RuntimeManager._log_telemetry()'s own already-established pattern
+    (SessionLocal() directly, never lets a logging failure block the
+    actual reconnect)."""
+    try:
+        from ..database import SessionLocal
+        from ..models import CameraReconnectEvent
+
+        db = SessionLocal()
+        try:
+            db.add(CameraReconnectEvent(
+                camera_id=camera_id, camera_label=camera_label,
+                reason=reason, attempt_number=attempt_number,
+            ))
+            db.commit()
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning(f'[cam-{camera_id}] failed to log reconnect event: {e!r}')
+
+
 def _open_capture(url) -> cv2.VideoCapture:
     """
     Open a VideoCapture with the right backend and low-latency flags.
@@ -997,6 +1019,11 @@ class CameraSource:
         self.source_fps      = 0.0
         self.dropped_frames  = 0
         self._last_reader_produced = 0
+        # LEVEL 18: cumulative reconnect count (survives across the
+        # per-outage `reconnect_fails` backoff counter in _loop, which
+        # resets to 0 once a frame arrives again) + a durable audit
+        # trail row per reconnect (see _log_reconnect_event).
+        self.total_reconnects = 0
         self.live_faces:   list = []   # [{'name': str, 'status': str, 'sim': float}]
         self.live_activity: list = []  # [{'name','state','posture','raw','confidence','long_idle'}]
         # LEVEL 4: most recent 100DOH cycle's normalized records (HandObjectRecord.to_dict()).
@@ -1726,6 +1753,8 @@ class CameraSource:
                     self._reader = reader    # stop() now targets the fresh reader
                     self.source_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
                     self._last_reader_produced = 0
+                    self.total_reconnects += 1
+                    _log_reconnect_event(self.source_id, self.label, 'network_stream_lost', reconnect_fails)
                     if not cap.isOpened():
                         logger.error(f'[cam-{self.source_id}] Reconnect failed')
                     continue
@@ -1745,6 +1774,8 @@ class CameraSource:
                     self._reader = reader
                     self.source_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
                     self._last_reader_produced = 0
+                    self.total_reconnects += 1
+                    _log_reconnect_event(self.source_id, self.label, 'usb_read_failing', self.total_reconnects)
                     if not cap.isOpened():
                         logger.warning(
                             f'[cam-{self.source_id}] USB camera unavailable — will retry')
@@ -2487,14 +2518,15 @@ class CameraManager:
         return items
 
     def telemetry(self) -> list:
-        """LEVEL 17: per-camera telemetry for the System Info page —
+        """LEVEL 17/18: per-camera telemetry for the System Info page —
         source_fps (the camera's own reported rate), effective_fps
         (self.fps — the inference loop's actual processing rate),
-        dropped_frames (real, cumulative), and queue_depth. This
-        architecture deliberately keeps only the single latest frame (see
-        _FrameReader's docstring) rather than a real multi-item queue, so
-        queue_depth is honestly always 0/1, not a fabricated backlog
-        count."""
+        dropped_frames (real, cumulative), queue_depth, and
+        total_reconnects (LEVEL 18 — a durable per-event audit trail also
+        exists, see CameraReconnectEvent). This architecture deliberately
+        keeps only the single latest frame (see _FrameReader's docstring)
+        rather than a real multi-item queue, so queue_depth is honestly
+        always 0/1, not a fabricated backlog count."""
         items = [
             {
                 'id': sid,
@@ -2504,6 +2536,7 @@ class CameraManager:
                 'effective_fps': src.fps,
                 'dropped_frames': src.dropped_frames,
                 'queue_depth': 1 if src.running else 0,
+                'total_reconnects': src.total_reconnects,
             }
             for sid, src in self._sources.items()
         ]

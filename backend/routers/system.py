@@ -395,7 +395,7 @@ def _pipeline_stages() -> list:
 @router.get('/telemetry')
 async def get_system_telemetry():
     from ..services.camera_service import get_camera_manager
-    from ..services import telemetry
+    from ..services import telemetry, memory_watchdog, model_load_diagnostics
 
     return {
         'runtime': {
@@ -405,6 +405,9 @@ async def get_system_telemetry():
         'cameras': get_camera_manager().telemetry(),
         'pipeline': _pipeline_stages(),
         'per_model': telemetry.snapshot(),
+        # LEVEL 18
+        'memory': memory_watchdog.get_trend(),
+        'model_load_diagnostics': model_load_diagnostics.snapshot(),
     }
 
 
@@ -586,3 +589,74 @@ async def set_scheduler_settings(body: dict = Body({})):
     if body.get('cooldown_seconds') is not None:
         set_scheduler_cooldown_seconds(float(body['cooldown_seconds']))
     return await get_scheduler_settings()
+
+
+# ── LEVEL 18: detailed health endpoint ────────────────────────────────────────
+# Deliberately separate from the top-level /health in main.py, which
+# App.jsx polls every 5s for the online indicator and must stay fast/cheap.
+# This one does real, slightly-more-expensive checks (DB round-trip, disk
+# usage, directory access) for an operator who actually wants to know
+# "is this deployment healthy," not just "is the process alive."
+
+def _check_database() -> dict:
+    try:
+        from sqlalchemy import text
+        from ..database import get_session
+        db = get_session()
+        try:
+            db.execute(text('SELECT 1'))
+        finally:
+            db.close()
+        return {'ok': True}
+    except Exception as e:
+        return {'ok': False, 'error': str(e)}
+
+
+def _check_directory(path) -> dict:
+    try:
+        ok = path.is_dir() and os.access(str(path), os.W_OK)
+        return {'ok': ok, 'path': str(path)}
+    except Exception as e:
+        return {'ok': False, 'path': str(path), 'error': str(e)}
+
+
+def _check_disk_space(path) -> dict:
+    try:
+        import shutil as _shutil
+        usage = _shutil.disk_usage(str(path))
+        free_gb = round(usage.free / (1024 ** 3), 2)
+        # Below 1 GB free is the same order-of-magnitude floor as a single
+        # video-analysis upload's own max size guard elsewhere in this app.
+        return {'ok': free_gb > 1.0, 'free_gb': free_gb}
+    except Exception as e:
+        return {'ok': False, 'error': str(e)}
+
+
+def _check_model_loads() -> dict:
+    from ..services import model_load_diagnostics
+    snap = model_load_diagnostics.snapshot()
+    recent_failures = {m: evs[-1] for m, evs in snap.items() if evs and not evs[-1]['success']}
+    return {'ok': not recent_failures, 'recent_failures': recent_failures}
+
+
+def _check_memory() -> dict:
+    from ..services import memory_watchdog
+    trend = memory_watchdog.get_trend()
+    return {'ok': trend['trend'] != 'growing', **trend}
+
+
+@router.get('/health')
+async def get_detailed_health():
+    from ..config import STORAGE_DIR, INSTANCE_DIR, MODEL_DIR
+
+    checks = {
+        'database': _check_database(),
+        'dir_storage': _check_directory(STORAGE_DIR),
+        'dir_instance': _check_directory(INSTANCE_DIR),
+        'dir_models': _check_directory(MODEL_DIR),
+        'disk': _check_disk_space(STORAGE_DIR),
+        'memory': _check_memory(),
+        'model_loads': _check_model_loads(),
+    }
+    overall_ok = all(c.get('ok', True) for c in checks.values())
+    return {'status': 'healthy' if overall_ok else 'degraded', 'checks': checks}

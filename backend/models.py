@@ -377,3 +377,18 @@ class RuntimeTelemetryEvent(Base):
     mode                    = Column(String, nullable=False)
     active_provider_label   = Column(String, nullable=True)
     changed_at              = Column(DateTime, default=datetime.datetime.utcnow, index=True)
+
+
+class CameraReconnectEvent(Base):
+    """Append-only audit log of camera stream reconnects (LEVEL 18) —
+    mirrors RuntimeTelemetryEvent's own already-established append-only-
+    audit-log pattern. Answers the roadmap's "camera reconnect metrics"
+    + "event audit trail" items as durable history, not just the live
+    in-memory counter CameraSource.total_reconnects already tracks."""
+    __tablename__ = 'camera_reconnect_events'
+    id             = Column(Integer, primary_key=True, index=True)
+    camera_id      = Column(Integer, nullable=False, index=True)
+    camera_label   = Column(String, nullable=True)
+    reason         = Column(String, nullable=True)   # 'network_stream_lost' | 'usb_read_failing'
+    attempt_number = Column(Integer, nullable=False)
+    occurred_at    = Column(DateTime, default=datetime.datetime.utcnow, index=True)

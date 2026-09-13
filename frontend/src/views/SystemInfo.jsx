@@ -98,17 +98,20 @@ function EnabledBadge({ enabled }) {
 export default function SystemInfo() {
   const [hwInfo, setHwInfo] = useState(null)
   const [telemetry, setTelemetry] = useState(null)
+  const [health, setHealth] = useState(null)
   const [error, setError] = useState(null)
   const [lastUpdated, setLastUpdated] = useState(null)
 
   const load = useCallback(async () => {
     try {
-      const [infoRes, telRes] = await Promise.all([
+      const [infoRes, telRes, healthRes] = await Promise.all([
         fetch('/api/system/info'),
         fetch('/api/system/telemetry'),
+        fetch('/api/system/health'),
       ])
       if (infoRes.ok) setHwInfo(await infoRes.json())
       if (telRes.ok) setTelemetry(await telRes.json())
+      if (healthRes.ok) setHealth(await healthRes.json())
       setLastUpdated(new Date())
       setError(null)
     } catch (e) {
@@ -135,6 +138,17 @@ export default function SystemInfo() {
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          {health && (
+            <span style={{
+              display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.76rem', fontWeight: 700,
+              padding: '4px 10px', borderRadius: '999px',
+              color: health.status === 'healthy' ? '#22c55e' : '#f59e0b',
+              background: health.status === 'healthy' ? 'rgba(34,197,94,0.12)' : 'rgba(245,158,11,0.12)',
+            }}>
+              {health.status === 'healthy' ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+              {health.status}
+            </span>
+          )}
           {lastUpdated && (
             <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
               Updated {lastUpdated.toLocaleTimeString()}
@@ -204,6 +218,7 @@ export default function SystemInfo() {
                 { key: 'effective_fps', label: 'Effective FPS', render: c => c.effective_fps ? c.effective_fps.toFixed(1) : '—' },
                 { key: 'dropped_frames', label: 'Dropped Frames' },
                 { key: 'queue_depth', label: 'Queue Depth' },
+                { key: 'total_reconnects', label: 'Reconnects' },
               ]}
               rows={telemetry.cameras}
             />
@@ -255,6 +270,49 @@ export default function SystemInfo() {
             <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '10px' }}>
               A model with no rows here has not been called yet since the backend started (e.g. a disabled stage) —
               that's reported as "nothing to show," not a fabricated zero.
+            </p>
+          </Section>
+
+          <Section title="Health &amp; Diagnostics">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', marginBottom: '16px' }}>
+              <InfoCard label="Process Memory" value={telemetry.memory.current_mb != null ? `${telemetry.memory.current_mb} MB` : 'Sampling…'} />
+              <InfoCard
+                label="Memory Trend"
+                value={telemetry.memory.trend}
+                accent={telemetry.memory.trend === 'growing' ? '#ef4444' : telemetry.memory.trend === 'stable' ? '#22c55e' : undefined}
+              />
+              <InfoCard
+                label="Growth Rate"
+                value={telemetry.memory.growth_mb_per_hour != null ? `${telemetry.memory.growth_mb_per_hour} MB/hr` : '—'}
+              />
+              <InfoCard label="Database" value={health?.checks?.database?.ok ? 'reachable' : 'unreachable'} accent={health?.checks?.database?.ok ? '#22c55e' : '#ef4444'} />
+              <InfoCard label="Disk Free" value={health?.checks?.disk?.free_gb != null ? `${health.checks.disk.free_gb} GB` : '—'} />
+            </div>
+            <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
+              Memory trend needs at least ~5 minutes of samples to say "stable" or "growing" — a freshly-started backend
+              correctly shows "unknown" rather than a premature guess.
+            </p>
+
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '8px', fontWeight: 700, textTransform: 'uppercase' }}>
+              Model Load Diagnostics
+            </div>
+            <Table
+              rowKey={r => r.key}
+              columns={[
+                { key: 'model', label: 'Model' },
+                { key: 'success', label: 'Result', render: r => <EnabledBadge enabled={r.success} /> },
+                { key: 'duration_ms', label: 'Load Time', render: r => `${r.duration_ms} ms` },
+                { key: 'when', label: 'When', render: r => new Date(r.timestamp * 1000).toLocaleTimeString() },
+                {
+                  key: 'error', label: 'Error',
+                  render: r => r.error ? <span title={r.error} style={{ color: 'var(--danger)' }}>{r.error.slice(0, 40)}</span> : '—',
+                },
+              ]}
+              rows={Object.entries(telemetry.model_load_diagnostics).flatMap(([model, events]) =>
+                events.map((ev, i) => ({ key: `${model}-${i}`, model, ...ev })))}
+            />
+            <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '10px' }}>
+              A model never loaded (never used since the backend started) has no rows here.
             </p>
           </Section>
         </>

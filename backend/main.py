@@ -405,6 +405,14 @@ async def startup_event():
     except Exception as exc:
         logger.error(f'tmp_imports cleanup failed: {exc}')
     asyncio.create_task(_daily_retention_loop())
+    # LEVEL 18: memory-leak detection — a single daemon thread samples this
+    # process's RSS every 60s; idempotent, so safe even if something else
+    # (a test) already started it.
+    try:
+        from .services import memory_watchdog
+        memory_watchdog.start()
+    except Exception as exc:
+        logger.error(f'memory watchdog start failed: {exc}')
     # Auto-start saved cameras on boot (instead of lazily on first stream
     # request) so the persisted camera config comes up immediately. Run off the
     # event loop since camera init opens captures / loads embeddings.
