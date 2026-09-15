@@ -4,7 +4,7 @@ import {
 } from '../components/Neumorph.jsx'
 import {
   Fingerprint, LogIn, LogOut, CheckCircle2, XCircle, AlertTriangle,
-  Settings, Wifi, WifiOff, Loader2, UserCheck, ScanLine,
+  Settings, Wifi, WifiOff, Loader2, UserCheck, ScanLine, Users, MinusCircle,
 } from 'lucide-react'
 
 const API = ''
@@ -12,18 +12,29 @@ const API = ''
 /* ── Abstracted scanner states — never expose raw biometric data, only
    these high-level states, per the feature's own explicit requirement. ── */
 const IDLE_RESET_MS = 3200
+const ROSTER_POLL_MS = 8000
 
 function fmtClock(iso) {
   if (!iso) return '—'
-  try { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }
+  try { return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true }) }
   catch { return '—' }
+}
+
+/* 24-hour "HH:MM" (as stored/returned by the backend) → 12-hour "h:MM AM/PM". */
+function fmt12(hhmm) {
+  if (!hhmm) return '—'
+  const [h, m] = hhmm.split(':').map(Number)
+  if (Number.isNaN(h) || Number.isNaN(m)) return hhmm
+  const period = h >= 12 ? 'PM' : 'AM'
+  const h12 = h % 12 === 0 ? 12 : h % 12
+  return `${h12}:${String(m).padStart(2, '0')} ${period}`
 }
 
 /* ── Central scanner visual ─────────────────────────────────────────────── */
 function ScannerVisual({ phase }) {
   const cfg = {
-    ready:       { color: 'var(--text-subtle)', label: 'READY', pulse: false },
-    scanning:    { color: 'var(--accent)', label: 'PLACE FINGER ON SCANNER', pulse: true },
+    ready:       { color: 'var(--text-subtle)', label: 'READY — PLACE FINGER ANYTIME', pulse: true },
+    scanning:    { color: 'var(--accent)', label: 'READING FINGERPRINT…', pulse: true },
     finger:      { color: 'var(--accent)', label: 'FINGER DETECTED', pulse: true },
     verifying:   { color: 'var(--warning)', label: 'VERIFYING…', pulse: true },
     identified:  { color: 'var(--success)', label: 'IDENTITY VERIFIED', pulse: false },
@@ -50,7 +61,7 @@ function ScannerVisual({ phase }) {
       </div>
       <div style={{
         fontSize: '0.85rem', fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase',
-        color: cfg.color,
+        color: cfg.color, textAlign: 'center',
       }}>
         {cfg.label}
       </div>
@@ -100,11 +111,97 @@ function WindowCard({ icon: Icon, label, open, start, end, lastAction }) {
         </span>
       </div>
       <div style={{ fontSize: '0.75rem', color: 'var(--text-subtle)' }}>
-        Window: {start || '—'} – {end || '—'}
+        Window: {fmt12(start)} – {fmt12(end)}
       </div>
       {lastAction && (
         <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
           Last: {lastAction}
+        </div>
+      )}
+    </CardRaised>
+  )
+}
+
+/* ── Roster — who is checked in and who is not ────────────────────────────
+   Every active person, refreshed on a timer and after every scan, so the
+   kiosk (or anyone watching it) can see attendance status live without
+   opening a separate report. */
+const ROSTER_STATUS_CFG = {
+  checked_in:     { label: 'Checked In', color: 'var(--success)' },
+  checked_out:    { label: 'Checked Out', color: 'var(--info)' },
+  not_checked_in: { label: 'Not Checked In', color: 'var(--text-subtle)' },
+}
+
+function RosterPanel({ roster, loading }) {
+  const [filter, setFilter] = useState('all') // all | checked_in | not_checked_in | checked_out
+  const counts = {
+    checked_in: roster.filter(r => r.status === 'checked_in').length,
+    checked_out: roster.filter(r => r.status === 'checked_out').length,
+    not_checked_in: roster.filter(r => r.status === 'not_checked_in').length,
+  }
+  const visible = filter === 'all' ? roster : roster.filter(r => r.status === filter)
+
+  return (
+    <CardRaised style={{ padding: '20px 22px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px', flexWrap: 'wrap' }}>
+        <Users size={18} color="var(--accent)" />
+        <Text3D as="h3" style={{ fontSize: '0.95rem', margin: 0 }}>Today's Attendance</Text3D>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {['all', 'checked_in', 'not_checked_in', 'checked_out'].map(f => (
+            <button key={f} onClick={() => setFilter(f)} style={{
+              padding: '4px 12px', borderRadius: '999px', cursor: 'pointer',
+              fontSize: '0.7rem', fontWeight: 700, border: '1px solid var(--border)',
+              background: filter === f ? 'var(--accent)' : 'var(--surface-2)',
+              color: filter === f ? '#fff' : 'var(--text-muted)',
+              transition: 'all 150ms',
+            }}>
+              {f === 'all' ? `All (${roster.length})`
+                : f === 'checked_in' ? `Checked In (${counts.checked_in})`
+                : f === 'checked_out' ? `Checked Out (${counts.checked_out})`
+                : `Not Checked In (${counts.not_checked_in})`}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {loading ? (
+        <div style={{ fontSize: '0.8rem', color: 'var(--text-subtle)', padding: '12px 0' }}>Loading roster…</div>
+      ) : visible.length === 0 ? (
+        <div style={{ fontSize: '0.8rem', color: 'var(--text-subtle)', padding: '12px 0' }}>No one matches this filter.</div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '360px', overflowY: 'auto' }}>
+          {visible.map(p => {
+            const sc = ROSTER_STATUS_CFG[p.status]
+            return (
+              <div key={p.person_id} style={{
+                display: 'flex', alignItems: 'center', gap: '10px',
+                padding: '9px 12px', borderRadius: '8px',
+                background: 'var(--surface-2)', border: '1px solid var(--border)',
+              }}>
+                {p.status === 'not_checked_in'
+                  ? <MinusCircle size={14} color={sc.color} style={{ flexShrink: 0 }} />
+                  : <CheckCircle2 size={14} color={sc.color} style={{ flexShrink: 0 }} />}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text)' }}>
+                    {p.name} {!p.enrolled && <span style={{ fontSize: '0.65rem', color: 'var(--text-subtle)', fontWeight: 500 }}>(not enrolled)</span>}
+                  </div>
+                  <div style={{ fontSize: '0.68rem', color: 'var(--text-subtle)' }}>
+                    {p.employee_id || '—'} · {p.department || '—'}
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                  <NeuBadge text={sc.label} color={sc.color} />
+                  {(p.check_in_time || p.check_out_time) && (
+                    <div style={{ fontSize: '0.65rem', color: 'var(--text-subtle)', marginTop: '3px' }}>
+                      {p.check_in_time && `In ${fmtClock(p.check_in_time)}`}
+                      {p.check_in_time && p.check_out_time && ' · '}
+                      {p.check_out_time && `Out ${fmtClock(p.check_out_time)}`}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )
+          })}
         </div>
       )}
     </CardRaised>
@@ -221,6 +318,8 @@ export default function CheckInOut({ role = 'public' }) {
   const [busy, setBusy] = useState(false)
   const [lastCheckIn, setLastCheckIn] = useState(null)
   const [lastCheckOut, setLastCheckOut] = useState(null)
+  const [roster, setRoster] = useState([])
+  const [rosterLoading, setRosterLoading] = useState(true)
   const resetTimer = useRef(null)
 
   const loadConfig = useCallback(() => {
@@ -235,13 +334,19 @@ export default function CheckInOut({ role = 'public' }) {
       setSimulatePersonId(prev => prev || (d && d[0] ? String(d[0].person_id) : ''))
     }).catch(() => {})
   }, [])
+  const loadRoster = useCallback(() => {
+    fetch(`${API}/api/attendance/fingerprint/roster`).then(r => r.ok ? r.json() : null).then(d => {
+      if (d) setRoster(Array.isArray(d.items) ? d.items : [])
+    }).catch(() => {}).finally(() => setRosterLoading(false))
+  }, [])
 
   useEffect(() => {
-    loadConfig(); loadScannerStatus(); loadEnrolled()
+    loadConfig(); loadScannerStatus(); loadEnrolled(); loadRoster()
     const t1 = setInterval(loadConfig, 5000)
     const t2 = setInterval(loadScannerStatus, 5000)
-    return () => { clearInterval(t1); clearInterval(t2) }
-  }, [loadConfig, loadScannerStatus, loadEnrolled])
+    const t3 = setInterval(loadRoster, ROSTER_POLL_MS)
+    return () => { clearInterval(t1); clearInterval(t2); clearInterval(t3) }
+  }, [loadConfig, loadScannerStatus, loadEnrolled, loadRoster])
 
   useEffect(() => () => resetTimer.current && clearTimeout(resetTimer.current), [])
 
@@ -255,7 +360,16 @@ export default function CheckInOut({ role = 'public' }) {
   const isMock = scannerStatus?.adapter === 'mock' || config?.adapter_kind === 'mock'
   const connected = scannerStatus ? scannerStatus.connected : false
 
-  const runAction = async (action) => {
+  /* The scanner stays "on" the whole time — there is no separate Check In
+     / Check Out button to press. Placing a finger (or, in dev/mock mode,
+     clicking the single scan trigger below) always runs the same flow:
+     capture → identify → auto-mark. auto-mark itself decides whether that
+     scan is a check-in or a check-out from the person's attendance state
+     and the current, server-computed window — never from a frontend
+     choice. On real MFS110 hardware this same call would be driven by a
+     background listener for the device's own "finger placed" event
+     instead of a click; see biometric_service.MFS110Adapter. */
+  const runScan = async () => {
     if (busy) return
     if (!connected) {
       setPhase('disconnected')
@@ -301,32 +415,32 @@ export default function CheckInOut({ role = 'public' }) {
       setPhase('identified')
       await new Promise(res => setTimeout(res, 400))
 
-      const actionRes = await fetch(`${API}/api/attendance/fingerprint/${action}`, {
+      const markRes = await fetch(`${API}/api/attendance/fingerprint/auto-mark`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ person_id: idData.person_id }),
       })
-      const actionData = await actionRes.json().catch(() => ({}))
+      const markData = await markRes.json().catch(() => ({}))
 
       const outcomeFor = () => {
-        switch (actionData.status) {
+        switch (markData.status) {
           case 'success':
-            if (action === 'check-in') setLastCheckIn({ name: idData.name, time: actionData.check_in_time })
-            else setLastCheckOut({ name: idData.name, time: actionData.check_out_time })
+            if (markData.action === 'check-in') setLastCheckIn({ name: idData.name, time: markData.check_in_time })
+            else setLastCheckOut({ name: idData.name, time: markData.check_out_time })
             return {
               kind: 'success',
-              title: action === 'check-in' ? 'Check-In Success' : 'Check-Out Success',
-              detail: `${idData.name} · ${fmtClock(action === 'check-in' ? actionData.check_in_time : actionData.check_out_time)}`,
+              title: markData.action === 'check-in' ? 'Check-In Success' : 'Check-Out Success',
+              detail: `${idData.name} · ${fmtClock(markData.action === 'check-in' ? markData.check_in_time : markData.check_out_time)}`,
             }
           case 'already_checked_in':
-            return { kind: 'warn', title: 'Already Checked In', detail: `${actionData.name} already checked in at ${fmtClock(actionData.check_in_time)}.` }
+            return { kind: 'warn', title: 'Already Checked In', detail: `${markData.name} already checked in at ${fmtClock(markData.check_in_time)}.` }
           case 'already_checked_out':
-            return { kind: 'warn', title: 'Already Checked Out', detail: `${actionData.name} already checked out at ${fmtClock(actionData.check_out_time)}.` }
+            return { kind: 'warn', title: 'Already Checked Out', detail: `${markData.name} already checked out at ${fmtClock(markData.check_out_time)}.` }
           case 'no_checkin':
             return { kind: 'error', title: 'Check-Out Without Check-In', detail: 'No check-in record found for today — cannot check out.' }
           case 'window_closed': {
-            const s = actionData.checkin_start || actionData.checkout_start
-            const e = actionData.checkin_end || actionData.checkout_end
-            return { kind: 'error', title: 'Attendance Window Closed', detail: `Allowed window: ${s || '—'} – ${e || '—'}.` }
+            const s = markData.checkin_start || markData.checkout_start
+            const e = markData.checkin_end || markData.checkout_end
+            return { kind: 'error', title: 'Attendance Window Closed', detail: `Allowed window: ${fmt12(s)} – ${fmt12(e)}.` }
           }
           case 'not_found':
             return { kind: 'error', title: 'Person Not Eligible', detail: 'This person is not an active, registered person.' }
@@ -335,8 +449,9 @@ export default function CheckInOut({ role = 'public' }) {
         }
       }
 
-      setPhase(actionData.status === 'success' ? 'success' : 'error')
+      setPhase(markData.status === 'success' ? 'success' : 'error')
       setOutcome(outcomeFor())
+      loadRoster()
     } catch {
       setPhase('error')
       setOutcome({ kind: 'error', title: 'Network Error', detail: 'Could not reach the attendance service.' })
@@ -355,7 +470,7 @@ export default function CheckInOut({ role = 'public' }) {
             CHECK IN / CHECK OUT
           </h1>
           <p style={{ color: 'var(--text-subtle)', fontSize: '0.78rem', margin: '5px 0 0' }}>
-            Fingerprint attendance kiosk · Mantra MFS110
+            Fingerprint attendance kiosk · Mantra MFS110 · scanner always on
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -378,7 +493,8 @@ export default function CheckInOut({ role = 'public' }) {
         </div>
       )}
 
-      {/* Central scanner card */}
+      {/* Central scanner card — no Check In / Check Out choice; the
+          scanner just stays on and the server decides the direction. */}
       <CardRaised style={{ padding: '36px 24px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '24px' }}>
         <ScannerVisual phase={phase} />
 
@@ -393,26 +509,30 @@ export default function CheckInOut({ role = 'public' }) {
         <ResultBanner outcome={outcome} />
 
         {isMock && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.75rem', color: 'var(--text-subtle)' }}>
-            <ScanLine size={14} />
-            <span>Simulate scan as (dev only):</span>
-            <select value={simulatePersonId} onChange={e => setSimulatePersonId(e.target.value)}
-              style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: '0.75rem' }}>
-              {enrolledPersons.length === 0 && <option value="">No enrolled persons</option>}
-              {enrolledPersons.map(p => <option key={p.person_id} value={p.person_id}>{p.name} ({p.employee_id})</option>)}
-            </select>
-          </div>
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.75rem', color: 'var(--text-subtle)' }}>
+              <ScanLine size={14} />
+              <span>Simulate scan as (dev only):</span>
+              <select value={simulatePersonId} onChange={e => setSimulatePersonId(e.target.value)}
+                style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: '0.75rem' }}>
+                {enrolledPersons.length === 0 && <option value="">No enrolled persons</option>}
+                {enrolledPersons.map(p => <option key={p.person_id} value={p.person_id}>{p.name} ({p.employee_id})</option>)}
+              </select>
+            </div>
+            <Button3D blue onClick={runScan} disabled={busy} style={{ padding: '16px 32px', display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+              <Fingerprint size={18} /> <BtnTxt style={{ fontSize: '0.95rem', fontWeight: 700 }}>SIMULATE FINGER PLACEMENT</BtnTxt>
+            </Button3D>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-subtle)', textAlign: 'center', maxWidth: 420 }}>
+              On the real MFS110 this happens automatically the instant a finger is placed —
+              no button, no choosing Check In or Check Out. This trigger only stands in for
+              that physical event while running on the mock adapter.
+            </div>
+          </>
         )}
-
-        <div style={{ display: 'flex', gap: '16px' }}>
-          <Button3D green onClick={() => runAction('check-in')} disabled={busy} style={{ padding: '16px 32px', display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
-            <LogIn size={18} /> <BtnTxt style={{ fontSize: '0.95rem', fontWeight: 700 }}>CHECK IN</BtnTxt>
-          </Button3D>
-          <Button3D blue onClick={() => runAction('check-out')} disabled={busy} style={{ padding: '16px 32px', display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
-            <LogOut size={18} /> <BtnTxt style={{ fontSize: '0.95rem', fontWeight: 700 }}>CHECK OUT</BtnTxt>
-          </Button3D>
-        </div>
       </CardRaised>
+
+      {/* Today's roster — who is checked in and who is not */}
+      <RosterPanel roster={roster} loading={rosterLoading} />
 
       {/* SuperAdmin-only settings — vanishes immediately if role isn't
           superadmin (e.g. right after logout, since `role` is re-read from

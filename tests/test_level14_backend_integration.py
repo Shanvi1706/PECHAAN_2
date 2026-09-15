@@ -20,7 +20,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from backend.database import Base, get_session
+from backend.database import Base
 from backend.models import ContactEventRecord, FactoryStateIntervalRecord, RuntimeTelemetryEvent
 from backend.services.hand_object_normalizer import HandObjectRecord
 from backend.services.contact_event_tracker import ContactEventTracker
@@ -128,11 +128,21 @@ def test_runtime_telemetry_event_round_trip(db_session):
 
 @pytest.fixture
 def client_with_test_db():
-    """FastAPI TestClient against the real app, but with get_session
-    overridden to a throwaway in-memory DB — must never touch the real
-    instance/app.db."""
+    """FastAPI TestClient against the real app, but with stations.py's and
+    intelligence.py's own DB dependencies overridden to a throwaway
+    in-memory DB — must never touch the real instance/app.db.
+
+    Each router in this codebase defines its own local `get_db()`
+    generator (see cameras.py/reports.py/etc.), so the override must
+    target those exact function objects rather than `database.get_session`:
+    overriding the latter no longer reaches these routers now that they
+    wrap `get_session()` in their own closing generator instead of
+    passing the bare function to `Depends()` directly (the fix for a
+    real connection-pool leak — see stations.py/intelligence.py's own
+    get_db docstrings)."""
     from fastapi.testclient import TestClient
     from backend.main import app
+    from backend.routers import stations, intelligence
 
     # TestClient dispatches requests on a different thread than the test
     # itself; a plain sqlite:///:memory: engine gives each new connection
@@ -147,14 +157,20 @@ def client_with_test_db():
     Base.metadata.create_all(bind=engine)
     TestSessionLocal = sessionmaker(bind=engine)
 
-    def _override_get_session():
-        return TestSessionLocal()
+    def _override_get_db():
+        db = TestSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
 
-    app.dependency_overrides[get_session] = _override_get_session
+    app.dependency_overrides[stations.get_db] = _override_get_db
+    app.dependency_overrides[intelligence.get_db] = _override_get_db
     try:
         yield TestClient(app), TestSessionLocal
     finally:
-        app.dependency_overrides.pop(get_session, None)
+        app.dependency_overrides.pop(stations.get_db, None)
+        app.dependency_overrides.pop(intelligence.get_db, None)
 
 
 @pytest.mark.smoke

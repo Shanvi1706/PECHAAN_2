@@ -311,3 +311,103 @@ def test_scan_id_is_single_use(client, test_person):
 def test_identify_unknown_scan_id(client):
     r = client.post('/api/attendance/fingerprint/identify', json={'scan_id': 'not-a-real-scan-id'})
     assert r.status_code == 400
+
+
+# ── auto_mark — single-action, window-decided check-in/out ──────────────────
+
+def test_auto_mark_checks_in_when_checkin_window_open(test_person):
+    fas.set_window_config({'checkin_start': '00:00', 'checkin_end': '23:59',
+                            'checkout_start': '00:00', 'checkout_end': '00:01'}, changed_by='pytest')
+    result = fas.auto_mark(test_person)
+    assert result['status'] == 'success'
+    assert result['action'] == 'check-in'
+
+
+def test_auto_mark_rejects_when_neither_window_open(test_person):
+    fas.set_window_config({'checkin_start': '00:00', 'checkin_end': '00:01',
+                            'checkout_start': '00:02', 'checkout_end': '00:03'}, changed_by='pytest')
+    result = fas.auto_mark(test_person)
+    assert result['status'] == 'window_closed'
+    assert 'checkin_start' in result and 'checkout_start' in result
+
+
+def test_auto_mark_checks_out_when_already_checked_in_and_checkout_open(test_person):
+    fas.set_window_config({'checkin_start': '00:00', 'checkin_end': '23:59',
+                            'checkout_start': '00:00', 'checkout_end': '23:59'}, changed_by='pytest')
+    first = fas.auto_mark(test_person)
+    assert first['action'] == 'check-in'
+    second = fas.auto_mark(test_person)
+    assert second['status'] == 'success'
+    assert second['action'] == 'check-out'
+
+
+def test_auto_mark_already_checked_in_when_checkout_window_not_open(test_person):
+    fas.set_window_config({'checkin_start': '00:00', 'checkin_end': '23:59',
+                            'checkout_start': '00:00', 'checkout_end': '00:01'}, changed_by='pytest')
+    first = fas.auto_mark(test_person)
+    assert first['action'] == 'check-in'
+    second = fas.auto_mark(test_person)
+    assert second['status'] == 'already_checked_in'
+
+
+def test_auto_mark_no_checkin_when_checkout_open_but_never_checked_in(test_person):
+    fas.set_window_config({'checkin_start': '00:00', 'checkin_end': '00:01',
+                            'checkout_start': '00:00', 'checkout_end': '23:59'}, changed_by='pytest')
+    result = fas.auto_mark(test_person)
+    assert result['status'] == 'no_checkin'
+
+
+def test_auto_mark_already_checked_out(test_person):
+    fas.set_window_config({'checkin_start': '00:00', 'checkin_end': '23:59',
+                            'checkout_start': '00:00', 'checkout_end': '23:59'}, changed_by='pytest')
+    assert fas.auto_mark(test_person)['action'] == 'check-in'
+    assert fas.auto_mark(test_person)['action'] == 'check-out'
+    third = fas.auto_mark(test_person)
+    assert third['status'] == 'already_checked_out'
+
+
+def test_auto_mark_not_found_for_unknown_person():
+    assert fas.auto_mark(999999999)['status'] == 'not_found'
+
+
+def test_auto_mark_router_endpoint(client, test_person):
+    _widen_windows_direct()
+    r = client.post('/api/attendance/fingerprint/auto-mark', json={'person_id': test_person})
+    assert r.status_code == 200
+    assert r.json()['status'] == 'success'
+    assert r.json()['action'] == 'check-in'
+
+
+def _widen_windows_direct():
+    fas.set_window_config({'checkin_start': '00:00', 'checkin_end': '23:59',
+                            'checkout_start': '00:00', 'checkout_end': '23:59'}, changed_by='pytest')
+
+
+# ── roster ────────────────────────────────────────────────────────────────
+
+def test_roster_shows_not_checked_in_by_default(test_person):
+    roster = fas.get_roster()
+    row = next(r for r in roster if r['person_id'] == test_person)
+    assert row['status'] == 'not_checked_in'
+    assert row['enrolled'] is False
+    assert row['check_in_time'] is None
+
+
+def test_roster_reflects_enrollment_and_checkin_status(client, test_person):
+    _widen_windows_direct()
+    client.post(f'/api/attendance/fingerprint/enroll/{test_person}', json={})
+    fas.check_in(test_person)
+
+    roster = fas.get_roster()
+    row = next(r for r in roster if r['person_id'] == test_person)
+    assert row['enrolled'] is True
+    assert row['status'] == 'checked_in'
+    assert row['check_in_time'] is not None
+
+
+def test_roster_endpoint(client, test_person):
+    r = client.get('/api/attendance/fingerprint/roster')
+    assert r.status_code == 200
+    body = r.json()
+    assert 'items' in body
+    assert any(item['person_id'] == test_person for item in body['items'])

@@ -19,7 +19,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from backend.database import Base, get_session
+from backend.database import Base
 from backend.models import FactoryStateIntervalRecord
 
 
@@ -28,8 +28,21 @@ from backend.models import FactoryStateIntervalRecord
 
 @pytest.fixture
 def client_with_test_db():
+    """FastAPI TestClient against the real app, but with intelligence.py's
+    own DB dependency overridden to a throwaway in-memory DB — must never
+    touch the real instance/app.db.
+
+    intelligence.py defines its own local `get_db()` generator (each
+    router in this codebase does — see cameras.py/reports.py/etc.), so
+    the override must target that exact function object, not
+    `database.get_session`: overriding the latter no longer reaches this
+    router now that it wraps `get_session()` in its own closing
+    generator instead of passing the bare function to `Depends()`
+    directly (the fix for a real connection-pool leak — see
+    intelligence.py's own get_db docstring)."""
     from fastapi.testclient import TestClient
     from backend.main import app
+    from backend.routers import intelligence
 
     engine = create_engine(
         "sqlite:///:memory:",
@@ -39,14 +52,18 @@ def client_with_test_db():
     Base.metadata.create_all(bind=engine)
     TestSessionLocal = sessionmaker(bind=engine)
 
-    def _override_get_session():
-        return TestSessionLocal()
+    def _override_get_db():
+        db = TestSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
 
-    app.dependency_overrides[get_session] = _override_get_session
+    app.dependency_overrides[intelligence.get_db] = _override_get_db
     try:
         yield TestClient(app), TestSessionLocal
     finally:
-        app.dependency_overrides.pop(get_session, None)
+        app.dependency_overrides.pop(intelligence.get_db, None)
 
 
 @pytest.mark.smoke

@@ -19,7 +19,7 @@ from typing import Optional
 
 from ..config import logger
 from ..database import SessionLocal
-from ..models import Person, FingerprintAttendance, AttendanceWindowAuditLog
+from ..models import Person, FingerprintAttendance, AttendanceWindowAuditLog, FingerprintEnrollment
 from . import attendance_settings_service
 
 
@@ -228,6 +228,117 @@ def check_out(person_id: int, device_id: Optional[str] = None) -> dict:
             **person_info(person),
             'check_out_time': _to_local(now_utc).isoformat(),
         }
+    finally:
+        db.close()
+
+
+def auto_mark(person_id: int, device_id: Optional[str] = None) -> dict:
+    """The kiosk's only action: a finger was placed and identified as
+    `person_id` — this decides check-in vs. check-out itself from
+    today's existing attendance row and the current window state, so
+    the frontend never has to ask "which button did they press". Mirrors
+    the user's own spec: a person is marked in/out only when their scan
+    falls inside the matching, server-computed window; anything else is
+    a clear rejection, never a silent no-op."""
+    person = get_eligible_person(person_id)
+    if person is None:
+        return {'status': 'not_found'}
+
+    today = _to_local(_utc_now()).date().isoformat()
+    db = SessionLocal()
+    try:
+        existing = db.query(FingerprintAttendance).filter(
+            FingerprintAttendance.person_id == person_id,
+            FingerprintAttendance.date == today,
+        ).first()
+        checked_in_at = existing.check_in_time if existing else None
+        checked_out_at = existing.check_out_time if existing else None
+    finally:
+        db.close()
+
+    if checked_out_at is not None:
+        return {
+            'status': 'already_checked_out',
+            'name': person.name,
+            'check_out_time': _to_local(checked_out_at).isoformat(),
+        }
+
+    window = get_window_config()
+
+    if checked_in_at is not None:
+        if window['checkout_open']:
+            result = check_out(person_id, device_id=device_id)
+            result['action'] = 'check-out'
+            return result
+        return {
+            'status': 'already_checked_in',
+            'name': person.name,
+            'check_in_time': _to_local(checked_in_at).isoformat(),
+        }
+
+    if window['checkin_open']:
+        result = check_in(person_id, device_id=device_id)
+        result['action'] = 'check-in'
+        return result
+
+    if window['checkout_open']:
+        # Checkout window is open, but this person never checked in today —
+        # matches the user's own spec: never mark a check-out without a
+        # matching check-in, regardless of which window is currently open.
+        return {
+            'status': 'no_checkin',
+            'checkout_start': window['checkout_start'],
+            'checkout_end': window['checkout_end'],
+        }
+
+    return {
+        'status': 'window_closed',
+        'checkin_start': window['checkin_start'],
+        'checkin_end': window['checkin_end'],
+        'checkout_start': window['checkout_start'],
+        'checkout_end': window['checkout_end'],
+    }
+
+
+def get_roster(date: Optional[str] = None) -> list:
+    """Every active person's attendance status for a given day (defaults
+    to today, local time) — "who is checked in and who is not", per the
+    kiosk's own dashboard requirement. Includes persons with no
+    fingerprint enrollment too (flagged via `enrolled`), since "not
+    checked in" should show the whole roster, not just who could
+    possibly scan in."""
+    if date is None:
+        date = _to_local(_utc_now()).date().isoformat()
+
+    db = SessionLocal()
+    try:
+        persons = db.query(Person).filter(Person.is_archived == 0).order_by(Person.name).all()
+        enrolled_ids = {row[0] for row in db.query(FingerprintEnrollment.person_id).distinct().all()}
+        attendance_by_person = {
+            row.person_id: row
+            for row in db.query(FingerprintAttendance).filter(FingerprintAttendance.date == date).all()
+        }
+
+        roster = []
+        for p in persons:
+            att = attendance_by_person.get(p.id)
+            if att is not None and att.check_out_time is not None:
+                status = 'checked_out'
+            elif att is not None and att.check_in_time is not None:
+                status = 'checked_in'
+            else:
+                status = 'not_checked_in'
+            roster.append({
+                'person_id': p.id,
+                'name': p.name,
+                'employee_id': p.pehchaan_id,
+                'department': _department(p),
+                'enrolled': p.id in enrolled_ids,
+                'status': status,
+                'check_in_time': _to_local(att.check_in_time).isoformat() if att and att.check_in_time else None,
+                'check_out_time': _to_local(att.check_out_time).isoformat() if att and att.check_out_time else None,
+            })
+        return roster
     finally:
         db.close()
 

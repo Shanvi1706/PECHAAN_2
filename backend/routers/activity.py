@@ -29,6 +29,20 @@ from ..services.export_service import persons_to_csv, persons_to_xlsx, persons_t
 router = APIRouter(prefix="/api/activity", tags=["activity"])
 
 
+def get_db():
+    """`get_session()` is a plain (non-generator) function — passing it to
+    `Depends()` directly never closes the session, leaking a pooled
+    connection per request until the pool (10 + 20 overflow) is exhausted.
+    This wrapper is the same fix every other router in this codebase
+    already applies (see cameras.py/reports.py/retention.py/
+    late_permissions.py's own local get_db())."""
+    db = get_session()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
 # ── Pydantic Models ─────────────────────────────────────────────────────────────
 
 class LiveActivity(BaseModel):
@@ -109,7 +123,7 @@ def _parse_date(date_str: str) -> datetime.datetime:
 # ── Endpoints ───────────────────────────────────────────────────────────────────
 
 @router.get("/live", response_model=List[LiveActivity])
-def live_activity(db: Session = Depends(get_session)):
+def live_activity(db: Session = Depends(get_db)):
     """Current activity and posture state for all tracked persons."""
     # Get latest activity per person from activity_logs (most recent state)
     subq = db.query(
@@ -162,7 +176,7 @@ def timeline(
     person_id: int,
     start: str = Query(..., description="Start date (YYYY-MM-DD)"),
     end: str = Query(..., description="End date (YYYY-MM-DD)"),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ):
     """Activity timeline for a person within a date range."""
     start_dt = _parse_date(start)
@@ -194,7 +208,7 @@ def summary(
     start: str = Query(..., description="Start date (YYYY-MM-DD)"),
     end: str = Query(..., description="End date (YYYY-MM-DD)"),
     role: Optional[str] = Query(None, description="Filter by role"),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ):
     """Working/idle summary per person for a date range with posture and long-idle breakdown."""
     start_dt = _parse_date(start)
@@ -297,7 +311,7 @@ def summary(
 
 
 @router.post("/roles", response_model=RoleOut)
-def assign_role(body: RoleAssign, db: Session = Depends(get_session)):
+def assign_role(body: RoleAssign, db: Session = Depends(get_db)):
     """Assign or update a worker's role."""
     role = _validate_role(body.role)
     
@@ -330,7 +344,7 @@ def assign_role(body: RoleAssign, db: Session = Depends(get_session)):
 
 
 @router.get("/roles", response_model=List[RoleOut])
-def list_roles(db: Session = Depends(get_session)):
+def list_roles(db: Session = Depends(get_db)):
     """List all worker role assignments."""
     roles = db.query(WorkerRole).all()
     result = []
@@ -347,7 +361,7 @@ def list_roles(db: Session = Depends(get_session)):
 
 
 @router.delete("/roles/{person_id}")
-def delete_role(person_id: int, db: Session = Depends(get_session)):
+def delete_role(person_id: int, db: Session = Depends(get_db)):
     """Remove a worker's role assignment."""
     existing = db.query(WorkerRole).filter(WorkerRole.person_id == person_id).first()
     if not existing:
@@ -369,7 +383,7 @@ def export(
     start: str = Query(..., description="Start date (YYYY-MM-DD)"),
     end: str = Query(..., description="End date (YYYY-MM-DD)"),
     role: Optional[str] = Query(None, description="Filter by role"),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ):
     """Export activity logs as CSV, Excel, or PDF with posture and long-idle annotations."""
     start_dt = _parse_date(start)
@@ -540,7 +554,7 @@ class OverrideIn(BaseModel):
 
 @router.get("/daily/{person_id}")
 def daily_review(person_id: int, date: str = Query(..., description="YYYY-MM-DD"),
-                 db: Session = Depends(get_session)):
+                 db: Session = Depends(get_db)):
     person = db.query(Person).filter(Person.id == person_id).first()
     if not person:
         raise HTTPException(404, "Person not found")
@@ -566,7 +580,7 @@ def daily_review(person_id: int, date: str = Query(..., description="YYYY-MM-DD"
 
 
 @router.post("/daily/{person_id}/override")
-def add_override(person_id: int, body: OverrideIn, db: Session = Depends(get_session)):
+def add_override(person_id: int, body: OverrideIn, db: Session = Depends(get_db)):
     if body.verdict not in ("working", "not_working"):
         raise HTTPException(400, "verdict must be 'working' or 'not_working'")
     if not db.query(Person).filter(Person.id == person_id).first():
@@ -592,7 +606,7 @@ def add_override(person_id: int, body: OverrideIn, db: Session = Depends(get_ses
 def daily_snapshots(person_id: int, date: str = Query(...),
                     start: Optional[str] = Query(None), end: Optional[str] = Query(None),
                     limit: int = Query(60, ge=1, le=400),
-                    db: Session = Depends(get_session)):
+                    db: Session = Depends(get_db)):
     """Person-crop filmstrip for the Daily-Review timeline. Optionally clip to a
     [start, end] ISO window (used when the reviewer drags a span)."""
     day_start, day_end = _day_bounds(date)
@@ -619,7 +633,7 @@ def daily_snapshots(person_id: int, date: str = Query(...),
 
 
 @router.delete("/daily/override/{override_id}")
-def delete_override(override_id: int, db: Session = Depends(get_session)):
+def delete_override(override_id: int, db: Session = Depends(get_db)):
     row = db.query(ActivityOverride).filter(ActivityOverride.id == override_id).first()
     if not row:
         raise HTTPException(404, "Override not found")
@@ -630,7 +644,7 @@ def delete_override(override_id: int, db: Session = Depends(get_session)):
 
 @router.get("/daily/{person_id}/report")
 def daily_report(person_id: int, date: str = Query(...), fmt: str = Query("csv"),
-                 db: Session = Depends(get_session)):
+                 db: Session = Depends(get_db)):
     data = daily_review(person_id, date, db)  # reuse the assembler
     name = data["person"]["name"]
     totals = data["totals"]

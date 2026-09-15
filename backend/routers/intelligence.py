@@ -35,6 +35,20 @@ from ..services.factory_analytics import compute_analytics_snapshot
 router = APIRouter(prefix="/api/intelligence", tags=["intelligence"])
 
 
+def get_db():
+    """`get_session()` is a plain (non-generator) function — passing it to
+    `Depends()` directly never closes the session, leaking a pooled
+    connection per request until the pool (10 + 20 overflow) is exhausted.
+    This wrapper is the same fix every other router in this codebase
+    already applies (see cameras.py/reports.py/retention.py/
+    late_permissions.py's own local get_db())."""
+    db = get_session()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
 # ── Schemas ──────────────────────────────────────────────────────────────────
 
 class ContactEventRead(BaseModel):
@@ -121,7 +135,7 @@ def list_contacts(
     start_ts_to: Optional[float] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=1000),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ):
     q = db.query(ContactEventRecord)
     if camera_id is not None:
@@ -151,7 +165,7 @@ def list_activity_intervals(
     start_ts_to: Optional[float] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=1000),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ):
     q = db.query(FactoryStateIntervalRecord)
     if camera_id is not None:
@@ -176,7 +190,7 @@ def list_activity_intervals(
 # ── Current states (LEVEL 15) ───────────────────────────────────────────────
 
 @router.get("/current-states", response_model=List[CurrentStateRead])
-def list_current_states(db: Session = Depends(get_session)):
+def list_current_states(db: Session = Depends(get_db)):
     """Each worker's most recently CLOSED factory-state interval — the
     same "most-recent-row-per-key" pattern activity.py's own /live
     endpoint already uses against ActivityLog, applied here against
@@ -213,7 +227,7 @@ def list_current_states(db: Session = Depends(get_session)):
 def get_analytics(
     start_ts_from: Optional[float] = Query(None, description="Defaults to 24h before now"),
     start_ts_to: Optional[float] = Query(None, description="Defaults to now"),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ):
     now = start_ts_to if start_ts_to is not None else datetime.datetime.utcnow().timestamp()
     since = start_ts_from if start_ts_from is not None else now - 86400.0
@@ -256,7 +270,7 @@ def get_analytics(
 def list_runtime_telemetry(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=1000),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ):
     q = db.query(RuntimeTelemetryEvent)
     total = q.count()

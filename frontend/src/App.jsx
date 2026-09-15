@@ -43,6 +43,12 @@ const SUPERADMIN_ITEMS = [
 const ADMIN_VIEWS    = new Set([...ADMIN_ITEMS, ...SUPERADMIN_ITEMS].map(i => i.id))
 const ALL_IDS        = new Set([...PUBLIC_ITEMS, ...ADMIN_ITEMS, ...SUPERADMIN_ITEMS].map(i => i.id).concat('login', 'guide'))
 const ADMIN_ITEM_IDS = new Set(ADMIN_ITEMS.map(i => i.id))
+// Admin-gated views with their own dedicated top-level component (not one
+// of AdminDashboard's own `section` cases) — rendering AdminDashboard for
+// these too left its empty section shell stacked below the real page,
+// inflating the scrollable area with a blank block the height of the
+// viewport (the "page keeps scrolling into blank space" bug).
+const STANDALONE_ADMIN_VIEWS = new Set(['activity', 'dailyreview'])
 
 function adminPageAllowed(id, role, features) {
   if (role === 'superadmin') return true
@@ -404,7 +410,7 @@ export default function App() {
           {view === 'dailyreview' && <DailyReview role={role} />}
           {view === 'checkinout' && <CheckInOut role={role} />}
           {showLogin && <Login onLogin={nr => { setRole(nr); localStorage.setItem('pehchan_role', nr); window.location.hash = 'persons' }} />}
-          {needsAuth && role !== 'public' && sectionAllowed && <AdminDashboard role={role} section={adminSection} />}
+          {needsAuth && role !== 'public' && sectionAllowed && !STANDALONE_ADMIN_VIEWS.has(view) && <AdminDashboard role={role} section={adminSection} />}
         </div>
       </main>
     </div>

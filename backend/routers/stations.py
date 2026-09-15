@@ -29,6 +29,20 @@ from ..services import station_registry
 router = APIRouter(prefix="/api/stations", tags=["stations"])
 
 
+def get_db():
+    """`get_session()` is a plain (non-generator) function — passing it to
+    `Depends()` directly never closes the session, leaking a pooled
+    connection per request until the pool (10 + 20 overflow) is exhausted.
+    This wrapper is the same fix every other router in this codebase
+    already applies (see cameras.py/reports.py/retention.py/
+    late_permissions.py's own local get_db())."""
+    db = get_session()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
 # ── Schemas ──────────────────────────────────────────────────────────────────
 
 class ZoneRead(BaseModel):
@@ -105,13 +119,13 @@ def _to_station_read(station: Station, db: Session) -> StationRead:
 # ── Routes ───────────────────────────────────────────────────────────────────
 
 @router.get("", response_model=List[StationRead])
-def list_stations(db: Session = Depends(get_session)):
+def list_stations(db: Session = Depends(get_db)):
     stations = db.query(Station).order_by(Station.id).all()
     return [_to_station_read(s, db) for s in stations]
 
 
 @router.get("/{station_id}", response_model=StationRead)
-def get_station(station_id: int, db: Session = Depends(get_session)):
+def get_station(station_id: int, db: Session = Depends(get_db)):
     station = db.query(Station).filter(Station.id == station_id).first()
     if station is None:
         raise HTTPException(status_code=404, detail="Station not found")
@@ -119,19 +133,19 @@ def get_station(station_id: int, db: Session = Depends(get_session)):
 
 
 @router.get("/{station_id}/zones", response_model=List[ZoneRead])
-def list_station_zones(station_id: int, db: Session = Depends(get_session)):
+def list_station_zones(station_id: int, db: Session = Depends(get_db)):
     zones = db.query(Zone).filter(Zone.station_id == station_id).all()
     return [ZoneRead(id=z.id, name=z.name, polygon=json.loads(z.polygon_json), zone_type=z.zone_type) for z in zones]
 
 
 @router.get("/{station_id}/machines", response_model=List[MachineRead])
-def list_station_machines(station_id: int, db: Session = Depends(get_session)):
+def list_station_machines(station_id: int, db: Session = Depends(get_db)):
     machines = db.query(Machine).filter(Machine.station_id == station_id).all()
     return [MachineRead(id=m.id, name=m.name, state=m.state, state_source=m.state_source) for m in machines]
 
 
 @router.post("", response_model=StationRead, status_code=201)
-def create_station(payload: StationCreate, db: Session = Depends(get_session)):
+def create_station(payload: StationCreate, db: Session = Depends(get_db)):
     station = Station(
         name=payload.name,
         camera_id=payload.camera_id,
@@ -148,7 +162,7 @@ def create_station(payload: StationCreate, db: Session = Depends(get_session)):
 
 
 @router.patch("/{station_id}", response_model=StationRead)
-def update_station(station_id: int, payload: StationUpdate, db: Session = Depends(get_session)):
+def update_station(station_id: int, payload: StationUpdate, db: Session = Depends(get_db)):
     station = db.query(Station).filter(Station.id == station_id).first()
     if station is None:
         raise HTTPException(status_code=404, detail="Station not found")
@@ -172,7 +186,7 @@ def update_station(station_id: int, payload: StationUpdate, db: Session = Depend
 
 
 @router.delete("/{station_id}", status_code=204)
-def delete_station(station_id: int, db: Session = Depends(get_session)):
+def delete_station(station_id: int, db: Session = Depends(get_db)):
     station = db.query(Station).filter(Station.id == station_id).first()
     if station is None:
         raise HTTPException(status_code=404, detail="Station not found")

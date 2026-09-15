@@ -370,7 +370,7 @@ export default function ActivityDashboard({ role = 'public' }) {
   }
 
   return (
-    <div style={{ padding: '28px 24px 48px', display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: 1500, margin: '0 auto', width: '100%', minHeight: '100%' }}>
+    <div style={{ padding: '28px 24px 48px', display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: 1500, margin: '0 auto', width: '100%' }}>
       {/* Header — title on its own row, controls wrap below */}
       <CardRaised style={{ padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: '12px', flexShrink: 0, overflow: 'visible' }}>
         <div>

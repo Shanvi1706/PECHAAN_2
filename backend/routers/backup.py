@@ -24,8 +24,22 @@ from ..services.backup_service import (
 router = APIRouter(prefix="/api/backup", tags=["backup"])
 
 
+def get_db():
+    """`get_session()` is a plain (non-generator) function — passing it to
+    `Depends()` directly never closes the session, leaking a pooled
+    connection per request until the pool (10 + 20 overflow) is exhausted.
+    This wrapper is the same fix every other router in this codebase
+    already applies (see cameras.py/reports.py/retention.py/
+    late_permissions.py's own local get_db())."""
+    db = get_session()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
 @router.get("/export")
-async def export_backup(db: Session = Depends(get_session)):
+async def export_backup(db: Session = Depends(get_db)):
     """
     Create and download a complete PECHAAN system backup.
 
@@ -67,7 +81,7 @@ async def export_backup(db: Session = Depends(get_session)):
 @router.post("/import")
 async def import_backup(
     file: UploadFile = File(...),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ):
     """
     Import and merge a PECHAAN Super Export backup.
@@ -118,7 +132,7 @@ async def import_backup(
 @router.post("/preview")
 async def preview_import(
     file: UploadFile = File(...),
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_db),
 ):
     """
     Preview what a Super Import would do without actually importing.

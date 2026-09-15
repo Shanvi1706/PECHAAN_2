@@ -31,6 +31,21 @@ from ..services import auth_service, biometric_service, fingerprint_attendance_s
 
 router = APIRouter(prefix="/api/attendance/fingerprint", tags=["fingerprint-attendance"])
 
+
+def get_db():
+    """`get_session()` is a plain (non-generator) function — passing it to
+    `Depends()` directly never closes the session, leaking a pooled
+    connection per request until the pool (10 + 20 overflow) is exhausted.
+    This wrapper is the same fix every other router in this codebase
+    already applies (see cameras.py/reports.py/retention.py/
+    late_permissions.py's own local get_db())."""
+    db = get_session()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
 # In-memory scan-result cache: capture() runs synchronously and stores its
 # result under an opaque scan_id for a subsequent /identify call to consume.
 # Bounded + time-limited so a client that never calls /identify doesn't leak
@@ -127,8 +142,27 @@ async def check_out(body: dict = Body(...)):
     return fingerprint_attendance_service.check_out(int(person_id), device_id=body.get("device_id"))
 
 
+@router.post("/auto-mark")
+async def auto_mark(body: dict = Body(...)):
+    """The kiosk's single action once a finger is identified — decides
+    check-in vs. check-out itself from today's attendance state and the
+    current window, so the frontend never presents a Check In / Check
+    Out choice to press."""
+    person_id = body.get("person_id")
+    if person_id is None:
+        raise HTTPException(status_code=400, detail="person_id is required")
+    return fingerprint_attendance_service.auto_mark(int(person_id), device_id=body.get("device_id"))
+
+
+@router.get("/roster")
+async def roster(date: Optional[str] = None):
+    """Every active person's today status — who is checked in, checked
+    out, or not yet checked in — for the kiosk's own attendance view."""
+    return {"items": fingerprint_attendance_service.get_roster(date)}
+
+
 @router.post("/enroll/{person_id}")
-async def enroll(person_id: int, body: dict = Body({}), db: Session = Depends(get_session)):
+async def enroll(person_id: int, body: dict = Body({}), db: Session = Depends(get_db)):
     person = db.query(Person).filter(Person.id == person_id, Person.is_archived == 0).first()
     if person is None:
         raise HTTPException(status_code=404, detail="Person not found")
@@ -147,7 +181,7 @@ async def enroll(person_id: int, body: dict = Body({}), db: Session = Depends(ge
 
 
 @router.get("/enrolled-persons")
-async def enrolled_persons(db: Session = Depends(get_session)):
+async def enrolled_persons(db: Session = Depends(get_db)):
     """Dev/mock convenience only — lets the kiosk UI's "Simulate scan
     as…" picker (visible only when the mock adapter is active) list who
     can be simulated. A real scanner has no equivalent concept."""

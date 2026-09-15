@@ -157,7 +157,7 @@ export default function DailyReview({ role = 'public' }) {
   const t = data?.totals
 
   return (
-    <div style={{ padding: '28px 24px 48px', maxWidth: 1240, margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: '16px', minHeight: '100%' }}>
+    <div style={{ padding: '28px 24px 48px', maxWidth: 1240, margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <CardRaised style={{ padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: '12px', flexShrink: 0, overflow: 'visible' }}>
         <div>
           <Text3D as="h2" style={{ margin: 0, fontSize: '1.25rem', lineHeight: 1.35, display: 'block' }}>Daily Work Review</Text3D>
