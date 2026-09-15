@@ -260,6 +260,15 @@ SMOKING_MOTION_MAX        = float(os.getenv('SMOKING_MOTION_MAX', '0.06'))      
 SMOKING_MIN_HOLD_FRAC     = float(os.getenv('SMOKING_MIN_HOLD_FRAC', '0.45'))    # frac of recent frames hand-at-mouth
 SMOKING_RELEASE_SECONDS   = float(os.getenv('SMOKING_RELEASE_SECONDS', '6.0'))   # dwell before leaving "smoking"
 
+# ── Phone-use estimate (Activity Dashboard) ──────────────────────────────────
+# NOT proof of phone use. A 'phone'-class object-detector hit (LEVEL 6,
+# already maps COCO's 'cell phone' -> 'phone') associated with this worker's
+# track, held across a rolling buffer the same way the smoking gesture is —
+# a phone visible near someone doesn't prove they're using it, same caveat
+# this codebase already discloses for smoking.
+PHONE_FLAG_ENABLED       = os.getenv('PHONE_FLAG_ENABLED', 'true').lower() == 'true'
+PHONE_MIN_HOLD_FRAC      = float(os.getenv('PHONE_MIN_HOLD_FRAC', '0.45'))       # frac of recent frames phone-nearby
+
 # ── Runtime config (LEVEL 16: persisted to instance/runtime_config.json —
 # previously in-memory only, resetting on every restart despite already
 # having UI + real runtime effect; this was the actual gap Level 16's own
@@ -320,6 +329,13 @@ def get_pose_enabled_map() -> dict:
 
 def get_smoking_enabled() -> bool:
     return bool(_runtime.get('smoking_enabled', SMOKING_ENABLED))
+
+def get_phone_flag_enabled() -> bool:
+    return bool(_runtime.get('phone_flag_enabled', PHONE_FLAG_ENABLED))
+
+def set_phone_flag_enabled(v: bool) -> None:
+    _runtime['phone_flag_enabled'] = bool(v)
+    _save_runtime()
 
 def set_smoking_enabled(v: bool) -> None:
     _runtime['smoking_enabled'] = bool(v)

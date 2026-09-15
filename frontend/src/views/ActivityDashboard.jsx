@@ -1,12 +1,16 @@
 import { useState, useEffect, useMemo } from 'react'
 import { CardRaised, Button3D, BtnTxt, Text3D, SegmentedControl, NeuBadge } from '../components/Neumorph.jsx'
-import { Armchair, UserCheck, AlertTriangle, Clock, Activity, Shield, Users, Cigarette } from 'lucide-react'
+import { Armchair, UserCheck, AlertTriangle, Clock, Activity, Shield, Users, Cigarette, Smartphone } from 'lucide-react'
+import DailyReview from './DailyReview.jsx'
+
+const PHONE_COLOR = '#c850dc'
 
 const API = ''
 
 function statusColor(s) {
   if (s === 'working') return 'var(--success)'
   if (s === 'smoking') return 'var(--warning)'
+  if (s === 'phone') return PHONE_COLOR
   if (s === 'idle') return 'var(--warning)'
   return 'var(--text-subtle)'
 }
@@ -36,17 +40,20 @@ const FACTORY_STATE_LABELS = {
 function StatusBadge({ status, posture, longIdle }) {
   const color = statusColor(status)
   const isSmoking = status === 'smoking'
+  const isPhone = status === 'phone'
   return (
     <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
       <span className="badge-pill" style={{
-        background: status === 'working' ? 'var(--success-soft)' : (status === 'idle' || isSmoking) ? 'var(--warning-soft)' : 'var(--surface-3)',
+        background: status === 'working' ? 'var(--success-soft)' : (status === 'idle' || isSmoking) ? 'var(--warning-soft)' : isPhone ? `${PHONE_COLOR}22` : 'var(--surface-3)',
         border: `1px solid ${color}`,
         color,
       }}>
         {isSmoking
           ? <Cigarette size={11} />
+          : isPhone
+          ? <Smartphone size={11} />
           : <span style={{ width: 6, height: 6, borderRadius: '50%', background: color }} />}
-        {isSmoking ? 'smoking (est.)' : status}
+        {isSmoking ? 'smoking (est.)' : isPhone ? 'phone (est.)' : status}
       </span>
       {posture && posture !== 'unclear' && (
         <span className="badge-pill" style={{
@@ -132,7 +139,7 @@ function DayBar({ rows = [] }) {
       const a = new Date(r.started_at).getTime()
       const b = new Date(r.ended_at || Date.now()).getTime()
       const st = (r.state || r.activity || '').toLowerCase()
-      const col = st === 'working' ? 'var(--success)' : st === 'smoking' ? 'var(--warning)' : 'var(--danger)'
+      const col = st === 'working' ? 'var(--success)' : st === 'smoking' ? 'var(--warning)' : st === 'phone' ? PHONE_COLOR : 'var(--danger)'
       return { left: ((a - t0) / span) * 100, width: Math.max(0.4, ((b - a) / span) * 100), col, title: `${st} · ${new Date(a).toLocaleTimeString()}` }
     })
   }, [rows])
@@ -165,6 +172,18 @@ export default function ActivityDashboard({ role = 'public' }) {
   // (not replacing) the working/not-working data above.
   const [factoryStates, setFactoryStates] = useState([])
   const [factoryAnalytics, setFactoryAnalytics] = useState(null)
+
+  // Merged Daily Review — one page, two tabs (per the user's own "combine
+  // these pages" ask). Clicking a person anywhere in Live Overview jumps
+  // to Daily Review pre-selected to them + today.
+  const [activeTab, setActiveTab] = useState('overview') // 'overview' | 'daily'
+  const [reviewPersonId, setReviewPersonId] = useState(null)
+  const [reviewNonce, setReviewNonce] = useState(0) // bumps so re-clicking the same person still jumps
+  const openDailyReview = (personId) => {
+    setReviewPersonId(personId)
+    setReviewNonce(n => n + 1)
+    setActiveTab('daily')
+  }
 
   const today = new Date().toISOString().split('T')[0]
   const weekAgo = new Date(Date.now() - 7*86400000).toISOString().split('T')[0]
@@ -283,20 +302,24 @@ export default function ActivityDashboard({ role = 'public' }) {
     const lying = todayData.reduce((a, s) => a + (s.lying_seconds || 0), 0)
     const longIdleCount = todayData.reduce((a, s) => a + (s.long_idle_count || 0), 0)
     const smoking = todayData.reduce((a, s) => a + (s.smoking_seconds || 0), 0)
+    const phone = todayData.reduce((a, s) => a + (s.phone_seconds || 0), 0)
     // live "now" counts come from the camera pose overlay (all cameras)
     const src = liveNow.length ? liveNow : liveData.map(p => ({ verdict: p.state === 'working' ? 'working' : 'not_working', state: p.state, posture: (p.posture || '').toUpperCase() }))
-    const nowWorking = src.filter(a => a.verdict === 'working' && a.posture !== 'LYING' && a.state !== 'smoking').length
+    const nowWorking = src.filter(a => a.verdict === 'working' && a.posture !== 'LYING' && a.state !== 'smoking' && a.state !== 'phone').length
     const nowNot     = src.filter(a => a.verdict === 'not_working' || a.posture === 'LYING').length
     const nowSmoking = src.filter(a => a.state === 'smoking').length
+    const nowPhone   = src.filter(a => a.state === 'phone').length
     return {
       workers: todayData.length,
       activeNow: nowWorking,
       notWorkingNow: nowNot,
       smokingNow: nowSmoking,
+      phoneNow: nowPhone,
       workingTime: fmtMinutes(working),
       idleTime: fmtMinutes(idle),
       notWorkingTime: fmtMinutes(idle),
       smokingTime: fmtMinutes(smoking),
+      phoneTime: fmtMinutes(phone),
       sittingIdleTime: fmtMinutes(sittingIdle),
       standingIdleTime: fmtMinutes(standingIdle),
       lyingTime: fmtMinutes(lying),
@@ -337,6 +360,25 @@ export default function ActivityDashboard({ role = 'public' }) {
     return allIdleWorkers
   }, [idleTab, sittingIdleWorkers, standingIdleWorkers, longIdleWorkers, allIdleWorkers])
 
+  // Real identity fix: factoryStates is keyed by an ephemeral worker_track_id
+  // that gets reassigned every time the same person's tracking is briefly
+  // lost and reacquired — collapse to one badge per real person_id (most
+  // recent state wins), and fold every still-unresolved track into a single
+  // honest "unidentified" count instead of a wall of "Worker N" noise.
+  const identifiedFactoryStates = useMemo(() => {
+    const byPerson = new Map()
+    for (const s of factoryStates) {
+      if (!s.person_id) continue
+      const existing = byPerson.get(s.person_id)
+      if (!existing || (s.end_ts || 0) > (existing.end_ts || 0)) byPerson.set(s.person_id, s)
+    }
+    return [...byPerson.values()]
+  }, [factoryStates])
+  const unidentifiedTrackCount = useMemo(
+    () => new Set(factoryStates.filter(s => !s.person_id).map(s => s.worker_track_id)).size,
+    [factoryStates]
+  )
+
   const handleAssignRole = async (personId, roleValue) => {
     try {
       const r = await fetch(`${API}/api/activity/roles`, {
@@ -371,7 +413,7 @@ export default function ActivityDashboard({ role = 'public' }) {
 
   return (
     <div style={{ padding: '28px 24px 48px', display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: 1500, margin: '0 auto', width: '100%' }}>
-      {/* Header — title on its own row, controls wrap below */}
+      {/* Header — title on its own row, tabs + controls wrap below */}
       <CardRaised style={{ padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: '12px', flexShrink: 0, overflow: 'visible' }}>
         <div>
           <Text3D as="h2" style={{ margin: 0, fontSize: '1.25rem', lineHeight: 1.35, display: 'block' }}>Activity Dashboard</Text3D>
@@ -379,28 +421,42 @@ export default function ActivityDashboard({ role = 'public' }) {
             Is each worker <strong>working</strong> or <strong>not working</strong> — from body posture + movement. Lying down is never working; a still sitter / stander becomes “not working” after ~15 s. AI-assisted estimates for human review.
           </div>
         </div>
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <input type="date" value={dateRange.start}
-            onChange={e => setDateRange(d => ({ ...d, start: e.target.value }))}
-            style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }} />
-          <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>to</span>
-          <input type="date" value={dateRange.end}
-            onChange={e => setDateRange(d => ({ ...d, end: e.target.value }))}
-            style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }} />
-          <select value={selectedRole} onChange={e => setSelectedRole(e.target.value)}
-            style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }}>
-            <option value="">All Roles</option>
-            <option value="carpenter">Carpenter</option>
-            <option value="welder">Welder</option>
-            <option value="security">Security</option>
-            <option value="laborer">Laborer</option>
-          </select>
-          <div style={{ flex: 1 }} />
-          <Button3D onClick={() => exportData('csv')}><BtnTxt>CSV</BtnTxt></Button3D>
-          <Button3D onClick={() => exportData('xlsx')}><BtnTxt>Excel</BtnTxt></Button3D>
-        </div>
+        <SegmentedControl
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            { value: 'overview', label: 'Live Overview' },
+            { value: 'daily', label: 'Daily Review' },
+          ]}
+        />
+        {activeTab === 'overview' && (
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <input type="date" value={dateRange.start}
+              onChange={e => setDateRange(d => ({ ...d, start: e.target.value }))}
+              style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }} />
+            <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>to</span>
+            <input type="date" value={dateRange.end}
+              onChange={e => setDateRange(d => ({ ...d, end: e.target.value }))}
+              style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }} />
+            <select value={selectedRole} onChange={e => setSelectedRole(e.target.value)}
+              style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }}>
+              <option value="">All Roles</option>
+              <option value="carpenter">Carpenter</option>
+              <option value="welder">Welder</option>
+              <option value="security">Security</option>
+              <option value="laborer">Laborer</option>
+            </select>
+            <div style={{ flex: 1 }} />
+            <Button3D onClick={() => exportData('csv')}><BtnTxt>CSV</BtnTxt></Button3D>
+            <Button3D onClick={() => exportData('xlsx')}><BtnTxt>Excel</BtnTxt></Button3D>
+          </div>
+        )}
       </CardRaised>
 
+      {activeTab === 'daily' ? (
+        <DailyReview key={`daily-${reviewNonce}`} role={role} initialPersonId={reviewPersonId} />
+      ) : (
+      <>
       {/* Today at a glance — Working vs Not-Working */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(168px, 1fr))', gap: '12px' }}>
         <DayStat label="Workers today" value={dayStats.workers} sub="with logged activity" accent="var(--accent)" icon={Users} />
@@ -408,6 +464,7 @@ export default function ActivityDashboard({ role = 'public' }) {
         <DayStat label="Working time today" value={dayStats.workingTime} sub="sum across workers" accent="var(--success)" icon={Clock} />
         <DayStat label="Not-working today" value={dayStats.notWorkingTime} sub={`Sit ${dayStats.sittingIdleTime} · Stand ${dayStats.standingIdleTime} · Lying ${dayStats.lyingTime}`} accent="var(--danger)" icon={Armchair} />
         <DayStat label="Smoking breaks (est.)" value={dayStats.smokingNow} sub={`${dayStats.smokingTime} today`} accent="var(--warning)" icon={Cigarette} />
+        <DayStat label="On phone (est.)" value={dayStats.phoneNow} sub={`${dayStats.phoneTime} today`} accent={PHONE_COLOR} icon={Smartphone} />
         <DayStat label="Working ratio" value={dayStats.pct == null ? '—' : `${dayStats.pct}%`} sub="working ÷ (working + not working)" accent={dayStats.pct != null && dayStats.pct >= 70 ? 'var(--success)' : 'var(--danger)'} />
       </div>
 
@@ -433,13 +490,20 @@ export default function ActivityDashboard({ role = 'public' }) {
           {factoryStates.length === 0 && (
             <div style={{ fontSize: '0.75rem', color: 'var(--text-subtle)' }}>No worker states recorded yet.</div>
           )}
-          {factoryStates.map(s => (
-            <NeuBadge
-              key={s.worker_track_id}
-              text={`Worker ${s.worker_track_id} · ${FACTORY_STATE_LABELS[s.state] || s.state}`}
-              color={FACTORY_STATE_COLORS[s.state] || 'var(--text-subtle)'}
-            />
+          {identifiedFactoryStates.map(s => (
+            <span key={s.person_id} onClick={() => openDailyReview(s.person_id)} style={{ cursor: 'pointer' }} title="Open Daily Review for this person">
+              <NeuBadge
+                text={`${s.person_name} · ${FACTORY_STATE_LABELS[s.state] || s.state}`}
+                color={FACTORY_STATE_COLORS[s.state] || 'var(--text-subtle)'}
+              />
+            </span>
           ))}
+          {unidentifiedTrackCount > 0 && (
+            <NeuBadge
+              text={`${unidentifiedTrackCount} unidentified track${unidentifiedTrackCount === 1 ? '' : 's'}`}
+              color="var(--text-subtle)"
+            />
+          )}
         </div>
       </CardRaised>
 
@@ -453,14 +517,16 @@ export default function ActivityDashboard({ role = 'public' }) {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '10px' }}>
             {liveNow.map((a, i) => {
               const nw = a.verdict === 'not_working' || a.posture === 'LYING'
-              const col = a.state === 'smoking' ? 'var(--warning)' : nw ? 'var(--danger)' : 'var(--success)'
+              const col = a.state === 'smoking' ? 'var(--warning)' : a.state === 'phone' ? PHONE_COLOR : nw ? 'var(--danger)' : 'var(--success)'
               const hist = moveHist[a.name] || []
               return (
-                <div key={i} className="glass-inset" style={{ padding: '12px 14px', borderLeft: `3px solid ${col}` }}>
+                <div key={i} className="glass-inset" onClick={() => a.person_id && openDailyReview(a.person_id)}
+                  style={{ padding: '12px 14px', borderLeft: `3px solid ${col}`, cursor: a.person_id ? 'pointer' : 'default' }}
+                  title={a.person_id ? 'Open Daily Review for this person' : undefined}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' }}>
                     <span style={{ fontWeight: 800, fontSize: '0.88rem', color: a.identified ? 'var(--text)' : 'var(--text-subtle)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{a.name}</span>
                     <span style={{ fontSize: '0.62rem', fontWeight: 800, textTransform: 'uppercase', color: col }}>
-                      {a.state === 'smoking' ? 'Smoking (est.)' : nw ? 'Not working' : 'Working'}
+                      {a.state === 'smoking' ? 'Smoking (est.)' : a.state === 'phone' ? 'Phone (est.)' : nw ? 'Not working' : 'Working'}
                     </span>
                   </div>
                   <div style={{ fontSize: '0.68rem', color: 'var(--text-subtle)', marginTop: '3px', textTransform: 'capitalize' }}>
@@ -486,11 +552,12 @@ export default function ActivityDashboard({ role = 'public' }) {
         <CardRaised style={{ padding: '18px 20px' }}>
           <Text3D as="h3" style={{ margin: '0 0 4px', fontSize: '0.95rem' }}>Today’s Timeline per Worker</Text3D>
           <div style={{ fontSize: '0.7rem', color: 'var(--text-subtle)', marginBottom: '12px' }}>
-            <LegendDot c="var(--success)" /> Working &nbsp; <LegendDot c="var(--danger)" /> Not working &nbsp; <LegendDot c="var(--warning)" /> Smoking (est.)
+            <LegendDot c="var(--success)" /> Working &nbsp; <LegendDot c="var(--danger)" /> Not working &nbsp; <LegendDot c="var(--warning)" /> Smoking (est.) &nbsp; <LegendDot c={PHONE_COLOR} /> Phone (est.)
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {todayData.map(p => (
-              <div key={p.person_id} style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div key={p.person_id} onClick={() => openDailyReview(p.person_id)} title="Open Daily Review for this person"
+                style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
                 <span style={{ width: 120, fontSize: '0.76rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.person_name}</span>
                 <DayBar rows={dayTimelines[p.person_id] || []} />
                 <span style={{ width: 46, textAlign: 'right', fontSize: '0.72rem', fontWeight: 800, color: p.working_pct >= 70 ? 'var(--success)' : p.working_pct >= 40 ? 'var(--warning)' : 'var(--danger)' }}>
@@ -533,11 +600,14 @@ export default function ActivityDashboard({ role = 'public' }) {
               <div
                 key={p.person_id}
                 className="glass-inset glass-lift"
+                onClick={() => openDailyReview(p.person_id)}
+                title="Open Daily Review for this person"
                 style={{
                   padding: '14px 16px',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '8px',
+                  cursor: 'pointer',
                   borderLeft: isLong ? '3px solid var(--danger)' : p.posture === 'sitting' ? '3px solid var(--warning)' : '3px solid var(--info)',
                 }}
               >
@@ -605,7 +675,8 @@ export default function ActivityDashboard({ role = 'public' }) {
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px' }}>
           {liveData.map((p) => (
-            <CardRaised key={p.person_id} className="glass-lift" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <CardRaised key={p.person_id} className="glass-lift" onClick={() => openDailyReview(p.person_id)} title="Open Daily Review for this person"
+              style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px', cursor: 'pointer' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
                   <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{p.person_name}</div>
@@ -638,14 +709,15 @@ export default function ActivityDashboard({ role = 'public' }) {
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
             <thead>
               <tr style={{ borderBottom: '1px solid var(--border)', textAlign: 'left' }}>
-                {['Person', 'Role', 'Working Time', 'Idle (Standing)', 'Idle (Sitting)', 'Total Idle', 'Long Idle (>5m)', 'Smoking (est.)', 'Working %'].map(h => (
+                {['Person', 'Role', 'Working Time', 'Idle (Standing)', 'Idle (Sitting)', 'Total Idle', 'Long Idle (>5m)', 'Smoking (est.)', 'Phone (est.)', 'Working %'].map(h => (
                   <th key={h} style={{ padding: '9px 8px', fontSize: '0.64rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-subtle)' }}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {summaryData.map((s) => (
-                <tr key={s.person_id} style={{ borderBottom: '1px solid var(--surface-3)' }}>
+                <tr key={s.person_id} onClick={() => openDailyReview(s.person_id)} title="Open Daily Review for this person"
+                  style={{ borderBottom: '1px solid var(--surface-3)', cursor: 'pointer' }}>
                   <td style={{ padding: '9px 8px', fontWeight: 600 }}>{s.person_name}</td>
                   <td style={{ padding: '9px 8px' }}>
                     <span className="badge-pill badge-pill-green" style={{ textTransform: 'capitalize' }}>{s.role}</span>
@@ -660,13 +732,16 @@ export default function ActivityDashboard({ role = 'public' }) {
                   <td style={{ padding: '9px 8px', fontWeight: 600, color: (s.smoking_seconds || 0) > 0 ? 'var(--warning)' : 'var(--text-subtle)' }}>
                     {(s.smoking_seconds || 0) > 0 ? `${fmtMinutes(s.smoking_seconds)} · ${s.smoking_episodes || 0}×` : '—'}
                   </td>
+                  <td style={{ padding: '9px 8px', fontWeight: 600, color: (s.phone_seconds || 0) > 0 ? PHONE_COLOR : 'var(--text-subtle)' }}>
+                    {(s.phone_seconds || 0) > 0 ? `${fmtMinutes(s.phone_seconds)} · ${s.phone_episodes || 0}×` : '—'}
+                  </td>
                   <td style={{ padding: '9px 8px', fontWeight: 800, color: s.working_pct >= 70 ? 'var(--success)' : s.working_pct >= 40 ? 'var(--warning)' : 'var(--danger)' }}>
                     {s.working_pct.toFixed(1)}%
                   </td>
                 </tr>
               ))}
               {summaryData.length === 0 && (
-                <tr><td colSpan={9} style={{ padding: '22px', textAlign: 'center', color: 'var(--text-subtle)' }}>No data for the selected range.</td></tr>
+                <tr><td colSpan={10} style={{ padding: '22px', textAlign: 'center', color: 'var(--text-subtle)' }}>No data for the selected range.</td></tr>
               )}
             </tbody>
           </table>
@@ -678,6 +753,7 @@ export default function ActivityDashboard({ role = 'public' }) {
           <div>• <strong>Minor-Movement Band:</strong> Small weight shifts, scratching, and head turns below the movement threshold remain classified as non-productive idle and do not reset the idle timer.</div>
           <div>• <strong>Long-Idle Alert:</strong> Flagged when continuous idle duration exceeds 5 minutes (300 seconds).</div>
           <div>• <strong>Smoking (estimate):</strong> A sustained hand-to-mouth pose (wrist near the mouth, elbow sharply bent) held with low body motion. This is <em>not</em> cigarette detection — drinking, phone calls and eating can trigger it. Counted as neither working nor idle; shown for human review only, never for automatic penalty.</div>
+          <div>• <strong>Phone (estimate):</strong> A 'phone'-class object detected near this worker's hand/body, sustained over a rolling window. This does <em>not</em> prove active use — a phone visible on a nearby surface can trigger it, same honesty caveat as the smoking estimate above.</div>
         </div>
       </CardRaised>
 
@@ -714,6 +790,8 @@ export default function ActivityDashboard({ role = 'public' }) {
         <div style={{ padding: '12px', background: 'var(--danger-soft)', border: '1px solid var(--danger)', borderRadius: '8px', color: 'var(--danger)' }}>
           {error}
         </div>
+      )}
+      </>
       )}
     </div>
   )

@@ -248,6 +248,35 @@ def _run_migrations():
             conn.commit()
         logger.info('Migration: created activity_overrides table')
 
+    # ── Activity Dashboard real-identity fix: person_id/person_name on the
+    # Level 9-15 worker_track_id-only tables, so the Factory Activity State
+    # UI can show a real name instead of an anonymous "Worker N" track id.
+    if 'contact_event_records' in inspector.get_table_names():
+        ccols = {c['name'] for c in inspector.get_columns('contact_event_records')}
+        if 'person_id' not in ccols:
+            with engine.connect() as conn:
+                conn.execute(text('ALTER TABLE contact_event_records ADD COLUMN person_id INTEGER'))
+                conn.commit()
+            logger.info('Migration: added contact_event_records.person_id')
+        if 'person_name' not in ccols:
+            with engine.connect() as conn:
+                conn.execute(text('ALTER TABLE contact_event_records ADD COLUMN person_name TEXT'))
+                conn.commit()
+            logger.info('Migration: added contact_event_records.person_name')
+
+    if 'factory_state_interval_records' in inspector.get_table_names():
+        fcols = {c['name'] for c in inspector.get_columns('factory_state_interval_records')}
+        if 'person_id' not in fcols:
+            with engine.connect() as conn:
+                conn.execute(text('ALTER TABLE factory_state_interval_records ADD COLUMN person_id INTEGER'))
+                conn.commit()
+            logger.info('Migration: added factory_state_interval_records.person_id')
+        if 'person_name' not in fcols:
+            with engine.connect() as conn:
+                conn.execute(text('ALTER TABLE factory_state_interval_records ADD COLUMN person_name TEXT'))
+                conn.commit()
+            logger.info('Migration: added factory_state_interval_records.person_name')
+
     # ── LEVEL 7: Station / Zone / Machine / Workpiece / Material ─────────────────
     # Base.metadata.create_all() (already run at import time) creates these
     # brand-new tables before this function ever runs, so these blocks are

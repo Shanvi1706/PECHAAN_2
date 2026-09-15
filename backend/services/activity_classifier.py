@@ -15,8 +15,8 @@ from typing import Optional, Dict, List, Tuple
 from ..config import (
     IDLE_GRACE_SECONDS, MINOR_MOVEMENT_THRESHOLD, LONG_IDLE_THRESHOLD_SECONDS,
     SMOKING_WRIST_HEAD_DIST, SMOKING_ELBOW_ANGLE_MAX, SMOKING_MOTION_MAX,
-    SMOKING_MIN_HOLD_FRAC, SMOKING_RELEASE_SECONDS,
-    get_smoking_enabled, logger,
+    SMOKING_MIN_HOLD_FRAC, SMOKING_RELEASE_SECONDS, PHONE_MIN_HOLD_FRAC,
+    get_smoking_enabled, get_phone_flag_enabled, logger,
 )
 from . import work_rule
 
@@ -76,6 +76,9 @@ class Track:
     # Longer, cheap ring of (hand_at_mouth, motion_ok) booleans for the smoking
     # gesture — a held/repeated pose reads over seconds, not the 1.5 s motion buffer.
     smoke_buf: deque = field(default_factory=lambda: deque(maxlen=90))
+    # Same shape, for the phone-use estimate: whether a 'phone'-class object
+    # detection was associated with this track on a given tick.
+    phone_buf: deque = field(default_factory=lambda: deque(maxlen=90))
     # classify() already applies the still-grace, so the FSM only needs a short
     # anti-flicker grace on top (not the old 180 s idle grace).
     fsm: 'ActivityFSM' = field(default_factory=lambda: ActivityFSM(min_dwell=1.5, idle_grace=2.0))
@@ -264,10 +267,22 @@ class Track:
         # not enough history yet — fall back to the instantaneous pose
         return bool(f["hand_at_mouth"])
 
+    def is_phone_gesture(self) -> bool:
+        """Sustained 'phone'-class object detection associated with this
+        worker's track. Heuristic estimate — a phone visible near someone
+        doesn't prove use, the same caveat already disclosed for smoking;
+        the rolling-buffer requirement softens single-tick flicker the same
+        way is_smoking_gesture()'s does."""
+        if len(self.phone_buf) >= 8:
+            return (sum(1 for p in self.phone_buf if p) / len(self.phone_buf)) >= PHONE_MIN_HOLD_FRAC
+        # not enough history yet — fall back to the instantaneous signal
+        return bool(self.phone_buf[-1]) if self.phone_buf else False
+
     def classify(self, posture: Optional[str] = None) -> str:
-        """Universal working / idle / smoking verdict — posture + movement, no job
-        roles. LYING is never working; a little movement while sitting/standing IS
-        working; only sustained stillness (grace) is 'idle' (not working)."""
+        """Universal working / idle / smoking / phone verdict — posture +
+        movement, no job roles. LYING is never working; a little movement
+        while sitting/standing IS working; only sustained stillness (grace)
+        is 'idle' (not working)."""
         f = self.features()
         if f is None:
             return "unknown"
@@ -278,6 +293,10 @@ class Track:
         # Smoking / cigarette-pose estimate takes precedence.
         if get_smoking_enabled() and self.is_smoking_gesture():
             return "smoking"
+
+        # Phone-use estimate — checked next, same "(est.)" honesty as smoking.
+        if get_phone_flag_enabled() and self.is_phone_gesture():
+            return "phone"
 
         now = time.time()
         ms = self.compute_move_score()
@@ -333,14 +352,15 @@ class ActivityFSM:
             
         now = time.time()
 
-        # "smoking" engages fast (fewer votes, no dwell wait) and releases slow
-        # (drags have gaps — hold the badge steady across them).
+        # "smoking"/"phone" engage fast (fewer votes, no dwell wait) and
+        # release slow (drags/glances have gaps — hold the badge steady
+        # across them).
         enter_votes = self.n
         dwell_ok = (now - self.since) >= self.min_dwell
-        if cand == "smoking":
+        if cand in ("smoking", "phone"):
             enter_votes = max(3, self.n - 2)
             dwell_ok = True
-        elif self.state == "smoking":
+        elif self.state in ("smoking", "phone"):
             dwell_ok = (now - self.since) >= max(self.min_dwell, SMOKING_RELEASE_SECONDS)
 
         if cand != self.state and cnt >= enter_votes and dwell_ok:
@@ -438,11 +458,20 @@ class ActivityManager:
     def get_person_role(self, person_id: int) -> str:
         return _ROLE_CACHE.get(person_id, "laborer")
     
-    def update(self, skeletons: List[Tuple], face_boxes: List[List[float]], 
-               face_person_ids: List[Optional[int]]) -> List[Dict]:
-        """Process new pose + face results, return activity states for logging."""
+    def update(self, skeletons: List[Tuple], face_boxes: List[List[float]],
+               face_person_ids: List[Optional[int]],
+               phone_nearby_by_track: Optional[Dict[int, bool]] = None) -> List[Dict]:
+        """Process new pose + face results, return activity states for logging.
+
+        `phone_nearby_by_track` (worker_track_id -> bool) comes from the
+        live object detector's 'phone'-class associations (LEVEL 6) — one
+        tick stale, same tolerance already accepted elsewhere in this
+        pipeline (see camera_service.py's own comment where it's built).
+        Optional/None is a normal case (object detector off, or no phone
+        anywhere in frame)."""
         now = time.time()
         results = []
+        phone_nearby_by_track = phone_nearby_by_track or {}
         
         # Match skeletons to faces
         matches = match_face_to_skeleton(face_boxes, skeletons)
@@ -483,6 +512,7 @@ class ActivityManager:
             _sf = track.features()
             if _sf is not None:
                 track.smoke_buf.append((_sf["hand_at_mouth"], _sf["motion"] <= SMOKING_MOTION_MAX))
+            track.phone_buf.append(bool(phone_nearby_by_track.get(best_tid, False)))
 
             # Assign identity if matched to a face
             if si in matches:
@@ -513,7 +543,7 @@ class ActivityManager:
                 "still_seconds": int(still_seconds),
                 "long_idle": is_long_idle,
                 "idle_seconds": idle_sec,
-                "confidence": 0.6 if raw == "smoking" else (0.85 if raw != "unknown" else 0.3),
+                "confidence": 0.6 if raw in ("smoking", "phone") else (0.85 if raw != "unknown" else 0.3),
                 "bbox": bbox,
                 "keypoints": kpts,
                 "scores": sc,

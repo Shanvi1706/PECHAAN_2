@@ -334,6 +334,12 @@ class ContactEventRecord(Base):
     event_id         = Column(String, nullable=False, unique=True)
     camera_id        = Column(Integer, nullable=True, index=True)
     worker_track_id  = Column(Integer, nullable=False, index=True)
+    # Loose ref (no FK, matches Station.camera_id's own convention) —
+    # resolved from the same activity_results the live pipeline already
+    # computes person identity in (see camera_service.py's activity
+    # cycle); nullable because a track isn't always face-matched.
+    person_id        = Column(Integer, nullable=True, index=True)
+    person_name      = Column(String, nullable=True)
     hand_id          = Column(String, nullable=False)
     object_id        = Column(String, nullable=True)
     event_type       = Column(String, nullable=False, index=True)  # CONTACT_ENDED | OBJECT_INTERACTION
@@ -358,6 +364,9 @@ class FactoryStateIntervalRecord(Base):
     id               = Column(Integer, primary_key=True, index=True)
     worker_track_id  = Column(Integer, nullable=False, index=True)
     camera_id        = Column(Integer, nullable=True, index=True)
+    # Loose ref, nullable — see ContactEventRecord.person_id's own comment.
+    person_id        = Column(Integer, nullable=True, index=True)
+    person_name      = Column(String, nullable=True)
     state            = Column(String, nullable=False, index=True)
     station_id       = Column(Integer, nullable=True, index=True)
     start_ts         = Column(Float, nullable=False, index=True)

@@ -55,6 +55,8 @@ class ContactEventRead(BaseModel):
     event_id: str
     camera_id: Optional[int]
     worker_track_id: int
+    person_id: Optional[int] = None
+    person_name: Optional[str] = None
     hand_id: str
     object_id: Optional[str]
     event_type: str
@@ -79,6 +81,8 @@ class ContactEventListResponse(BaseModel):
 class ActivityIntervalRead(BaseModel):
     worker_track_id: int
     camera_id: Optional[int]
+    person_id: Optional[int] = None
+    person_name: Optional[str] = None
     state: str
     station_id: Optional[int]
     start_ts: float
@@ -99,6 +103,8 @@ class ActivityIntervalListResponse(BaseModel):
 class CurrentStateRead(BaseModel):
     worker_track_id: int
     camera_id: Optional[int]
+    person_id: Optional[int] = None
+    person_name: Optional[str] = None
     state: str
     station_id: Optional[int]
     start_ts: float

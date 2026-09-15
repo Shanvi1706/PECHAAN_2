@@ -48,6 +48,11 @@ class ContactEvent:
     confidence: float
     contact_state: str
     source: str
+    # Captured at interval-open time (mirrors object_id's own "assigned
+    # once, kept for the whole interval" shape) — nullable, an unmatched
+    # track is a normal, expected case.
+    person_id: Optional[int] = None
+    person_name: Optional[str] = None
 
     def to_dict(self) -> dict:
         return {
@@ -63,6 +68,8 @@ class ContactEvent:
             "confidence": round(float(self.confidence), 2),
             "contact_state": self.contact_state,
             "source": self.source,
+            "person_id": self.person_id,
+            "person_name": self.person_name,
         }
 
 
@@ -89,6 +96,8 @@ class _OpenInterval:
     worker_track_id: int
     object_id: Optional[str]
     confidences: List[float] = field(default_factory=list)
+    person_id: Optional[int] = None
+    person_name: Optional[str] = None
 
 
 class ContactEventTracker:
@@ -163,6 +172,8 @@ class ContactEventTracker:
             confidence=confidence,
             contact_state=open_iv.contact_state,
             source=self.source,
+            person_id=open_iv.person_id,
+            person_name=open_iv.person_name,
         )
         history.append(new_event)
         self._undrained.append(new_event)
@@ -212,6 +223,8 @@ class ContactEventTracker:
                 worker_track_id=rec.worker_track_id,
                 object_id=object_id,
                 confidences=[rec.confidence],
+                person_id=rec.person_id,
+                person_name=rec.person_name,
             )
             notifications.append(self._notif("CONTACT_STARTED", rec, new_state, object_id))
             if new_state in _OBJECT_CONTACT_STATES:
@@ -219,6 +232,12 @@ class ContactEventTracker:
         else:
             open_iv.last_ts = rec.timestamp
             open_iv.confidences.append(rec.confidence)
+            # A face match can arrive a tick or two after the interval
+            # opened (or be lost then regained) — keep the identity fresh
+            # rather than freezing whatever was known at open time.
+            if rec.person_id is not None:
+                open_iv.person_id = rec.person_id
+                open_iv.person_name = rec.person_name
             notifications.append(self._notif("CONTACT_CONTINUED", rec, new_state, open_iv.object_id))
 
         return notifications
@@ -254,6 +273,8 @@ class ContactEventTracker:
                         "contact_state": iv.contact_state,
                         "source": self.source,
                         "ongoing": True,
+                        "person_id": iv.person_id,
+                        "person_name": iv.person_name,
                     }
                 )
         return out

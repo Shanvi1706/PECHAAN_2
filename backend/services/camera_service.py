@@ -1069,6 +1069,11 @@ class CameraSource:
         # gating, same reasoning as the station-context cycle.
         self._hand_motion_tracker = HandMotionTracker()
         self._latest_identity_sim_by_pid: dict = {}
+        # Real-identity fix (Activity Dashboard): worker_track_id -> (person_id,
+        # person_name), refreshed every tick from activity_results — lets the
+        # Level 9-15 pipeline (keyed only by ephemeral worker_track_id) attach
+        # a real name to closed FactoryStateIntervalRecord rows.
+        self._latest_person_by_track: dict = {}
         self.live_feature_vectors: list = []
         self._live_feature_vector_objs: list = []
         # LEVEL 9: factory activity state — classifies each worker's Level 8
@@ -1189,13 +1194,19 @@ class CameraSource:
         self._hand_object_worker_cursor += 1
         return act
 
-    def _run_hand_object_cycle(self, frame, activity_results, now_t) -> None:
+    def _run_hand_object_cycle(self, frame, activity_results, now_t, face_names=None) -> None:
         """LEVEL 4/5: at most one 100DOH call per HAND_OBJECT_INTERVAL, on
         one worker's body crop — not one call per worker per tick, so cost
         stays bounded regardless of how many workers are in frame. Requires
         pose enabled (the body bbox is the only worker-crop source in the
         live pipeline) and the vendored 100DOH checkout present. Never lets
         a 100DOH failure take down the camera's main loop.
+
+        `face_names` (pid -> name, from the same tick's face tracker) lets
+        the resulting HandObjectRecord/ContactEvent carry a real identity
+        instead of only an ephemeral worker_track_id — see
+        activity_classifier.ActivityManager.update(), which already
+        resolves person_id per track; this just threads that through.
         """
         if not get_hand_object_enabled() or not activity_results:
             return
@@ -1221,12 +1232,15 @@ class CameraSource:
             _t0 = time.time()
             detections = HandObjectDetectorAdapter.get().detect(crop)
             telemetry.record_latency('hand_object', time.time() - _t0)
+            pid = act.get('person_id')
             records = normalize_hand_object(
                 detections,
                 worker_track_id=act.get('track_id'),
                 crop_origin=(cx1, cy1),
                 camera_id=self.source_id,
                 timestamp=now_t,
+                person_id=pid,
+                person_name=(face_names or {}).get(pid),
             )
             self.live_hand_object = [r.to_dict() for r in records]
             for rec in records:
@@ -1513,10 +1527,13 @@ class CameraSource:
                 if closed is None:
                     continue
                 station = station_by_worker.get(entry['worker_track_id'])
+                person_id, person_name = self._latest_person_by_track.get(entry['worker_track_id'], (None, None))
                 closed = {
                     **closed,
                     'camera_id': self.source_id,
                     'station_id': station.get('station_id') if station else None,
+                    'person_id': person_id,
+                    'person_name': person_name,
                 }
                 self._factory_state_interval_history.append(closed)
                 new_intervals.append(closed)
@@ -1556,6 +1573,8 @@ class CameraSource:
                 db.add(FactoryStateIntervalRecord(
                     worker_track_id=iv['worker_track_id'],
                     camera_id=iv.get('camera_id'),
+                    person_id=iv.get('person_id'),
+                    person_name=iv.get('person_name'),
                     state=iv['state'],
                     station_id=iv.get('station_id'),
                     start_ts=iv['start_ts'],
@@ -1567,6 +1586,8 @@ class CameraSource:
                     event_id=ev.event_id,
                     camera_id=ev.camera_id,
                     worker_track_id=ev.worker_track_id,
+                    person_id=ev.person_id,
+                    person_name=ev.person_name,
                     hand_id=ev.hand_id,
                     object_id=ev.object_id,
                     event_type=ev.event_type,
@@ -1884,6 +1905,7 @@ class CameraSource:
 
                     # PECHAAN 2.0: Pose estimation + activity recognition (per camera)
                     activity_results = []
+                    face_names = {}  # pid -> name, refreshed below when skeletons are available
                     pose_enabled = get_pose_enabled(self.source_id)
                     # Rebuild this camera's worker if the user switched the live pose model.
                     if pose_enabled and self._pose_initialized:
@@ -1915,12 +1937,31 @@ class CameraSource:
                                 # tracker.active() + pid are already both in scope together.
                                 self._latest_identity_sim_by_pid = {tr.pid: tr.sim for tr in tracker.active() if tr.pid}
 
+                                # Evidence for the "phone (est.)" flag: LEVEL 6's object
+                                # detector (self.live_object_detections) already associates a
+                                # 'phone'-class detection with a worker_track_id — one tick
+                                # stale here (its own interval is independent, same documented
+                                # tolerance _run_object_detector_cycle already accepts for
+                                # hand/object association). activity_classifier.py — not this
+                                # orchestration code — decides what a sustained signal means.
+                                phone_nearby_by_track = {
+                                    o['worker_track_id']: True
+                                    for o in self.live_object_detections
+                                    if o.get('class_label') == 'phone' and o.get('worker_track_id') is not None
+                                }
+
                                 # Run activity classification
                                 activity_results = self._activity_manager.update(
-                                    skeletons, face_boxes, face_person_ids
+                                    skeletons, face_boxes, face_person_ids,
+                                    phone_nearby_by_track=phone_nearby_by_track,
                                 )
+                                self._latest_person_by_track = {
+                                    act['track_id']: (act.get('person_id'), face_names.get(act.get('person_id')))
+                                    for act in activity_results
+                                    if act.get('track_id') is not None
+                                }
 
-                                self._run_hand_object_cycle(frame, activity_results, now_t)
+                                self._run_hand_object_cycle(frame, activity_results, now_t, face_names)
                                 try:
                                     for h in self.live_hand_object:
                                         label = f"{h.get('side', '?')} hand · {h.get('contact_state', '?')}"
@@ -1938,6 +1979,7 @@ class CameraSource:
                                     long_idle = act.get('long_idle', False)
                                     working = act.get('working', state == 'working')
                                     smoking = (state == 'smoking')
+                                    on_phone = (state == 'phone')
                                     move_pct = int(round(float(act.get('move_score', 0)) * 100))
                                     still_s = int(act.get('still_seconds', 0))
                                     pid = act.get('person_id')
@@ -1948,6 +1990,8 @@ class CameraSource:
                                     try:
                                         if smoking:
                                             col = (0, 200, 255)
+                                        elif on_phone:
+                                            col = (200, 80, 220)    # purple/magenta — phone (est.)
                                         elif posture == 'LYING' or not working:
                                             col = (60, 60, 235)      # red — not working
                                         else:
@@ -1958,6 +2002,8 @@ class CameraSource:
                                         cv2.rectangle(annotated, (bx1, by1), (bx2, by2), col, 2)
                                         if smoking:
                                             l2 = 'SMOKING? (est.)'
+                                        elif on_phone:
+                                            l2 = 'PHONE? (est.)'
                                         elif posture == 'LYING':
                                             l2 = 'LYING - NOT WORKING'
                                         elif working:
@@ -1978,7 +2024,7 @@ class CameraSource:
                                         'still_seconds': still_s,
                                         'confidence': round(float(act.get('confidence', 0)), 2),
                                         'long_idle': bool(long_idle), 'role': role,
-                                        'identified': bool(pid),
+                                        'identified': bool(pid), 'person_id': pid,
                                     })
 
                                     # Persist transitions for known people (posture stored lower-case)

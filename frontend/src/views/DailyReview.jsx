@@ -12,31 +12,49 @@ function fmt(sec) {
   return h ? `${h}h ${m}m` : m ? `${m}m ${s}s` : `${s}s`
 }
 const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-const segColor = (v) => v === 'working' ? 'var(--success)' : v === 'smoking' ? 'var(--warning)' : 'var(--danger)'
+const segColor = (v) => v === 'working' ? 'var(--success)' : v === 'smoking' ? 'var(--warning)' : v === 'phone' ? '#c850dc' : 'var(--danger)'
 
 /* one full-width day track; drag to select a span, returns [startFrac,endFrac] */
 function Timeline({ dayStart, dayEnd, segments, overrides, onSelect }) {
   const ref = useRef(null)
-  const [drag, setDrag] = useState(null)   // {a, b} in 0..1
+  const [drag, setDrag] = useState(null)   // {a, b} in 0..1 — visual only, while a drag is live
   const span = Math.max(1, new Date(dayEnd) - new Date(dayStart))
   const frac = (iso) => Math.min(1, Math.max(0, (new Date(iso) - new Date(dayStart)) / span))
+  const timeAt = (f) => new Date(new Date(dayStart).getTime() + f * span)
 
-  const pos = (e) => {
+  const posFromClientX = (clientX) => {
     const r = ref.current.getBoundingClientRect()
-    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))
+    return Math.min(1, Math.max(0, (clientX - r.left) / r.width))
   }
-  const down = (e) => { const p = pos(e); setDrag({ a: p, b: p }) }
-  const move = (e) => { if (drag) setDrag(d => ({ ...d, b: pos(e) })) }
-  const up = () => {
-    if (drag) {
-      const a = Math.min(drag.a, drag.b), b = Math.max(drag.a, drag.b)
-      if (b - a > 0.002) {
-        const s = new Date(new Date(dayStart).getTime() + a * span)
-        const en = new Date(new Date(dayStart).getTime() + b * span)
-        onSelect(s.toISOString(), en.toISOString())
-      }
-      setDrag(null)
+
+  // Tracked on `window`, not just the (thin, 40px-tall) timeline div — a
+  // real mouse/trackpad drag routinely wanders a few px outside a strip
+  // that thin, and the previous onMouseLeave-ends-the-drag approach
+  // silently aborted the instant that happened, often before the drag
+  // had moved far enough to show any visual feedback at all. Listening on
+  // `window` for the duration of the drag keeps tracking regardless of
+  // where the cursor strays while the button is held.
+  const down = (e) => {
+    if (e.button !== 0) return
+    const start = posFromClientX(e.clientX)
+    let current = { a: start, b: start }
+    setDrag(current)
+
+    const onMove = (ev) => {
+      current = { a: current.a, b: posFromClientX(ev.clientX) }
+      setDrag(current)
     }
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      const a = Math.min(current.a, current.b), b = Math.max(current.a, current.b)
+      setDrag(null)
+      if (b - a > 0.002) {
+        onSelect(timeAt(a).toISOString(), timeAt(b).toISOString())
+      }
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
   }
 
   const hours = []
@@ -44,9 +62,15 @@ function Timeline({ dayStart, dayEnd, segments, overrides, onSelect }) {
 
   return (
     <div style={{ userSelect: 'none' }}>
+      {/* Live "from this time to this time" readout while dragging —
+          the decision panel below only appears after mouse-up, this
+          gives immediate feedback the instant a drag starts. */}
+      <div style={{ minHeight: 18, marginBottom: 4, fontSize: '0.74rem', fontWeight: 700, color: 'var(--accent)', fontFamily: "'JetBrains Mono', monospace" }}>
+        {drag && `${clock(timeAt(Math.min(drag.a, drag.b)).toISOString())} – ${clock(timeAt(Math.max(drag.a, drag.b)).toISOString())}`}
+      </div>
       <div
         ref={ref}
-        onMouseDown={down} onMouseMove={move} onMouseUp={up} onMouseLeave={up}
+        onMouseDown={down}
         style={{ position: 'relative', height: 40, borderRadius: 8, background: 'var(--surface-3)', overflow: 'hidden', cursor: 'crosshair', border: '1px solid var(--glass-border)' }}
         title="Drag across a span to mark it working / not working"
       >
@@ -68,9 +92,9 @@ function Timeline({ dayStart, dayEnd, segments, overrides, onSelect }) {
   )
 }
 
-export default function DailyReview({ role = 'public' }) {
+export default function DailyReview({ role = 'public', initialPersonId = null }) {
   const [persons, setPersons] = useState([])
-  const [personId, setPersonId] = useState('')
+  const [personId, setPersonId] = useState(initialPersonId ? String(initialPersonId) : '')
   const [date, setDate] = useState(today())
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -103,6 +127,36 @@ export default function DailyReview({ role = 'public' }) {
     }).catch(() => {})
   }, [])
 
+  // "the flagged person should also come here" — who has any smoking/phone
+  // time today, fetched independently of whichever person is currently
+  // selected, so a flagged person is visible/reachable without going back
+  // to the Overview tab. Refreshed alongside the same 10s "live" tick.
+  const [flaggedToday, setFlaggedToday] = useState([])
+  const loadFlagged = useCallback(async () => {
+    try {
+      const r = await fetch(`${API}/api/activity/summary?start=${today()}&end=${today()}`)
+      if (r.ok) {
+        const j = await r.json()
+        setFlaggedToday(j.filter(s => (s.smoking_seconds || 0) > 0 || (s.phone_seconds || 0) > 0))
+      }
+    } catch {}
+  }, [])
+  useEffect(() => { loadFlagged() }, [loadFlagged])
+  useEffect(() => {
+    const t = setInterval(loadFlagged, 10000)
+    return () => clearInterval(t)
+  }, [loadFlagged])
+
+  // A parent (e.g. the Activity Dashboard's "Live Overview" tab) can jump
+  // straight to a specific person's today review by changing this prop.
+  useEffect(() => {
+    if (initialPersonId != null) {
+      setPersonId(String(initialPersonId))
+      setDate(today())
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPersonId])
+
   const load = useCallback(async () => {
     if (!personId) return
     setLoading(true); setErr(''); setPending(null); setSpanSnaps([])
@@ -119,6 +173,16 @@ export default function DailyReview({ role = 'public' }) {
   }, [personId, date])
 
   useEffect(() => { load() }, [load])
+
+  // "Live" — while looking at today and not mid-decision on a dragged span,
+  // poll for updates every 10s (tightened-polling convention already used
+  // throughout this app, e.g. ActivityDashboard's own 3s tick) so a shift
+  // in progress visibly updates without a manual refresh.
+  useEffect(() => {
+    if (date !== today() || pending) return
+    const t = setInterval(load, 10000)
+    return () => clearInterval(t)
+  }, [date, pending, load])
 
   // fetch snapshots inside the span the reviewer just dragged
   useEffect(() => {
@@ -179,6 +243,25 @@ export default function DailyReview({ role = 'public' }) {
           <Button3D onClick={() => dl('csv')} disabled={!data}><Download size={13} /><BtnTxt>CSV</BtnTxt></Button3D>
           <Button3D onClick={() => dl('pdf')} disabled={!data}><Download size={13} /><BtnTxt>PDF report</BtnTxt></Button3D>
         </div>
+        {flaggedToday.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', paddingTop: '4px', borderTop: '1px solid var(--glass-border-soft)' }}>
+            <span style={{ fontSize: '0.66rem', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-subtle)' }}>
+              Flagged today:
+            </span>
+            {flaggedToday.map(s => (
+              <button key={s.person_id} onClick={() => { setPersonId(String(s.person_id)); setDate(today()) }}
+                className="badge-pill" style={{
+                  cursor: 'pointer', border: '1px solid var(--warning)',
+                  background: String(s.person_id) === personId && date === today() ? 'var(--warning-soft)' : 'var(--surface-solid)',
+                  color: 'var(--warning)',
+                }}>
+                {s.person_name}
+                {(s.smoking_seconds || 0) > 0 && ` · smoking ${fmt(s.smoking_seconds)}`}
+                {(s.phone_seconds || 0) > 0 && ` · phone ${fmt(s.phone_seconds)}`}
+              </button>
+            ))}
+          </div>
+        )}
       </CardRaised>
 
       {loading && <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 30 }}>Loading…</div>}
@@ -190,6 +273,7 @@ export default function DailyReview({ role = 'public' }) {
             <Stat label="Working" value={fmt(t.working_seconds)} accent="var(--success)" sub={`${t.working_pct}%`} />
             <Stat label="Not working" value={fmt(t.not_working_seconds)} accent="var(--danger)" />
             <Stat label="Smoking (est.)" value={fmt(t.smoking_seconds)} accent="var(--warning)" />
+            <Stat label="Phone (est.)" value={fmt(t.phone_seconds)} accent="#c850dc" />
             <Stat label="Manually reviewed" value={fmt(t.manual_override_seconds)} accent="var(--accent)" />
           </div>
 
@@ -200,15 +284,21 @@ export default function DailyReview({ role = 'public' }) {
               segments={data.effective} overrides={data.overrides}
               onSelect={(s, e) => { setPending({ start: s, end: e }); setNote('') }}
             />
-            {/* whole-day filmstrip so the reviewer can scan without picking a span */}
-            {daySnaps.length > 0 && (
-              <div style={{ marginTop: 12 }}>
-                <div style={{ fontSize: '0.66rem', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-subtle)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Images size={13} /> Snapshots ({daySnaps.length})
-                </div>
-                <Filmstrip snaps={daySnaps} onOpen={setLightbox} />
+            {/* whole-day filmstrip so the reviewer can scan without picking a span —
+                always shown (even empty) so the feature's presence is clear rather
+                than silently disappearing when there's simply no data yet. */}
+            <div style={{ marginTop: 12 }}>
+              <div style={{ fontSize: '0.66rem', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-subtle)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Images size={13} /> Snapshots ({daySnaps.length})
               </div>
-            )}
+              {daySnaps.length > 0 ? (
+                <Filmstrip snaps={daySnaps} onOpen={setLightbox} />
+              ) : (
+                <div className="glass-inset" style={{ padding: '12px 14px', fontSize: '0.76rem', color: 'var(--text-subtle)' }}>
+                  No snapshots captured for this day yet — they're taken periodically while a registered person is recognized on camera.
+                </div>
+              )}
+            </div>
 
             {pending && (
               <div className="glass-inset" style={{ marginTop: 12, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>

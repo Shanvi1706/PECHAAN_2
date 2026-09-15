@@ -56,6 +56,12 @@ class HandObjectRecord:
     worker_track_id: int
     camera_id: Optional[int]
     timestamp: float
+    # Real identity, when the live pipeline's face recognition has already
+    # matched this worker_track_id this tick (see ActivityManager.update()
+    # in activity_classifier.py, which computes both together) — nullable,
+    # since an unmatched track is a normal, expected case.
+    person_id: Optional[int] = None
+    person_name: Optional[str] = None
 
     def to_dict(self) -> dict:
         return {
@@ -73,6 +79,8 @@ class HandObjectRecord:
             "worker_track_id": self.worker_track_id,
             "camera_id": self.camera_id,
             "timestamp": round(float(self.timestamp), 2),
+            "person_id": self.person_id,
+            "person_name": self.person_name,
         }
 
 
@@ -94,6 +102,8 @@ def normalize(
     crop_origin: tuple,
     camera_id: Optional[int],
     timestamp: float,
+    person_id: Optional[int] = None,
+    person_name: Optional[str] = None,
 ) -> list:
     """Turn one HandObjectDetectorAdapter.detect() result into normalized,
     frame-coordinate HandObjectRecords. Returns [] when no hands were found
@@ -136,6 +146,8 @@ def normalize(
                 worker_track_id=worker_track_id,
                 camera_id=camera_id,
                 timestamp=timestamp,
+                person_id=person_id,
+                person_name=person_name,
             )
         )
     return records

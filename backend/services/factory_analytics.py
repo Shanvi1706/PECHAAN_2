@@ -57,11 +57,23 @@ def compute_activity_time_breakdown(factory_state_intervals: List[dict]) -> Dict
 
 def compute_worker_activity_distribution(factory_state_intervals: List[dict]) -> Dict[Any, Dict[str, float]]:
     """{worker_track_id: activity_time_breakdown} for every worker with
-    at least one closed interval."""
+    at least one closed interval. Still keyed by worker_track_id (the only
+    identity guaranteed present on every interval), but each entry also
+    carries person_id/person_name when the interval resolved to a real
+    person — never fabricated, omitted (None) for a genuinely unidentified
+    track rather than guessed."""
     by_worker: Dict[Any, List[dict]] = {}
     for iv in factory_state_intervals:
         by_worker.setdefault(iv.get("worker_track_id"), []).append(iv)
-    return {wid: compute_activity_time_breakdown(ivs) for wid, ivs in by_worker.items()}
+    result = {}
+    for wid, ivs in by_worker.items():
+        breakdown = compute_activity_time_breakdown(ivs)
+        # Most recent interval's identity wins if it ever changed mid-history.
+        last = ivs[-1]
+        breakdown["person_id"] = last.get("person_id")
+        breakdown["person_name"] = last.get("person_name")
+        result[wid] = breakdown
+    return result
 
 
 def compute_station_utilization(station_visits: List[dict]) -> Dict[Any, float]:

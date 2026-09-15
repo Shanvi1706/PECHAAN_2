@@ -3,7 +3,7 @@ import {
   Radio, ScrollText, UserPlus, BookOpen, Users, Archive, CalendarCheck,
   Building2, Cctv, FileVideo, Activity as ActivityIcon, SlidersHorizontal,
   LogIn, LogOut, Sun, Moon, ChevronLeft, ChevronRight, ShieldCheck, Star, Menu,
-  ClipboardCheck, Cpu, Fingerprint,
+  Cpu, Fingerprint,
 } from 'lucide-react'
 import logo from './assets/logo.png'
 import LiveFeed       from './views/LiveFeed.jsx'
@@ -13,7 +13,6 @@ import Login          from './views/Login.jsx'
 import AdminDashboard from './views/AdminDashboard.jsx'
 import UserGuide      from './views/UserGuide.jsx'
 import ActivityDashboard from './views/ActivityDashboard.jsx'
-import DailyReview    from './views/DailyReview.jsx'
 import CheckInOut     from './views/CheckInOut.jsx'
 import { useTheme }   from './theme.jsx'
 import { PulseDot }   from './components/Neumorph.jsx'
@@ -33,7 +32,6 @@ const ADMIN_ITEMS = [
   { id: 'cameras',  label: 'Cameras',       icon: 'cameras'  },
   { id: 'analyze',  label: 'Analyse Video', icon: 'analyze'  },
   { id: 'activity', label: 'Activity',      icon: 'activity' },
-  { id: 'dailyreview', label: 'Daily Review', icon: 'dailyreview' },
 ]
 const SUPERADMIN_ITEMS = [
   { id: 'system', label: 'Settings', icon: 'system' },
@@ -47,8 +45,10 @@ const ADMIN_ITEM_IDS = new Set(ADMIN_ITEMS.map(i => i.id))
 // of AdminDashboard's own `section` cases) — rendering AdminDashboard for
 // these too left its empty section shell stacked below the real page,
 // inflating the scrollable area with a blank block the height of the
-// viewport (the "page keeps scrolling into blank space" bug).
-const STANDALONE_ADMIN_VIEWS = new Set(['activity', 'dailyreview'])
+// viewport (the "page keeps scrolling into blank space" bug). Daily
+// Review used to be its own entry here too — it's now a tab inside
+// ActivityDashboard itself, not a separate view.
+const STANDALONE_ADMIN_VIEWS = new Set(['activity'])
 
 function adminPageAllowed(id, role, features) {
   if (role === 'superadmin') return true
@@ -77,7 +77,6 @@ const ICONS = {
   cameras: Cctv,
   analyze: FileVideo,
   activity: ActivityIcon,
-  dailyreview: ClipboardCheck,
   checkinout: Fingerprint,
   system: SlidersHorizontal,
   sysinfo: Cpu,
@@ -401,13 +400,12 @@ export default function App() {
             </span>
           </div>
         )}
-        <div style={{ flex: 1, overflowY: ['register','datalog','guide','activity','dailyreview','analyze','checkinout'].includes(view) ? 'auto' : 'hidden', overflowX: 'hidden' }}>
+        <div style={{ flex: 1, overflowY: ['register','datalog','guide','activity','analyze','checkinout'].includes(view) ? 'auto' : 'hidden', overflowX: 'hidden' }}>
           {view === 'live'     && <LiveFeed role={role} />}
           {view === 'datalog'  && <DataLog role={role} />}
           {view === 'register' && <Register onPersonCreated={() => { window.location.hash = 'persons' }} />}
           {view === 'guide'    && <UserGuide />}
           {view === 'activity' && <ActivityDashboard role={role} />}
-          {view === 'dailyreview' && <DailyReview role={role} />}
           {view === 'checkinout' && <CheckInOut role={role} />}
           {showLogin && <Login onLogin={nr => { setRole(nr); localStorage.setItem('pehchan_role', nr); window.location.hash = 'persons' }} />}
           {needsAuth && role !== 'public' && sectionAllowed && !STANDALONE_ADMIN_VIEWS.has(view) && <AdminDashboard role={role} section={adminSection} />}

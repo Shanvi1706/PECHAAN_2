@@ -84,6 +84,8 @@ class ProductivitySummary(BaseModel):
     long_idle_count: Optional[int] = 0
     smoking_seconds: Optional[int] = 0        # estimated hand-to-mouth gesture time
     smoking_episodes: Optional[int] = 0
+    phone_seconds: Optional[int] = 0          # estimated phone-nearby time
+    phone_episodes: Optional[int] = 0
     manual_override_seconds: Optional[int] = 0  # time reclassified by a human reviewer
 
 
@@ -232,7 +234,8 @@ def summary(
         "working": 0.0, "idle": 0.0,
         "standing_idle": 0.0, "sitting_idle": 0.0, "lying": 0.0,
         "long_idle_count": 0,
-        "smoking": 0.0, "smoking_ep": 0, "manual": 0.0,
+        "smoking": 0.0, "smoking_ep": 0,
+        "phone": 0.0, "phone_ep": 0, "manual": 0.0,
         "name": "", "role": ""
     })
 
@@ -259,6 +262,11 @@ def summary(
             # Estimated gesture — counted as neither productive nor idle time
             agg[key]["smoking"] += duration
             agg[key]["smoking_ep"] += 1
+        elif log.activity == "phone" or log.state == "phone":
+            # Estimated phone-nearby time — same "neither productive nor
+            # idle" bucket as smoking, same disclosed caveat.
+            agg[key]["phone"] += duration
+            agg[key]["phone_ep"] += 1
         else:
             agg[key]["idle"] += duration
             if log.posture == "standing":
@@ -304,6 +312,8 @@ def summary(
             long_idle_count=int(data["long_idle_count"]),
             smoking_seconds=int(data["smoking"]),
             smoking_episodes=int(data["smoking_ep"]),
+            phone_seconds=int(data["phone"]),
+            phone_episodes=int(data["phone_ep"]),
             manual_override_seconds=int(data["manual"]),
         ))
     
@@ -410,6 +420,7 @@ def export(
             "state": log.state or "",
             "posture": log.posture or "unclear",
             "smoking_estimate": "YES" if (log.activity == "smoking" or log.state == "smoking") else "NO",
+            "phone_estimate": "YES" if (log.activity == "phone" or log.state == "phone") else "NO",
             "long_idle": "YES (>5m)" if log.long_idle else "NO",
             "confidence": round(log.confidence or 0, 3),
             "camera_source": log.camera_source or "",
@@ -454,6 +465,8 @@ def _verdict_of(state: str, activity: str) -> str:
         return "working"
     if s == "smoking":
         return "smoking"
+    if s == "phone":
+        return "phone"
     return "not_working"
 
 
@@ -531,6 +544,7 @@ def _totals(effective):
         return max(0.0, (b - a).total_seconds())
     working = sum(_dur(s) for s in effective if s["verdict"] == "working")
     smoking = sum(_dur(s) for s in effective if s["verdict"] == "smoking")
+    phone = sum(_dur(s) for s in effective if s["verdict"] == "phone")
     notw = sum(_dur(s) for s in effective if s["verdict"] == "not_working")
     manual = sum(_dur(s) for s in effective if s.get("source") == "manual")
     denom = working + notw
@@ -538,6 +552,7 @@ def _totals(effective):
         "working_seconds": int(working),
         "not_working_seconds": int(notw),
         "smoking_seconds": int(smoking),
+        "phone_seconds": int(phone),
         "manual_override_seconds": int(manual),
         "working_pct": round(working / denom * 100, 1) if denom > 0 else 0.0,
     }
@@ -673,6 +688,7 @@ def daily_report(person_id: int, date: str = Query(...), fmt: str = Query("csv")
             f"Working: {hms(totals['working_seconds'])}   ({totals['working_pct']}%)",
             f"Not working: {hms(totals['not_working_seconds'])}",
             f"Smoking (est.): {hms(totals['smoking_seconds'])}",
+            f"Phone (est.): {hms(totals['phone_seconds'])}",
             f"Manually reviewed span: {hms(totals['manual_override_seconds'])}",
         ]:
             c.drawString(20 * mm, y, line); y -= 7 * mm
@@ -701,6 +717,7 @@ def daily_report(person_id: int, date: str = Query(...), fmt: str = Query("csv")
     w.writerow(["Working seconds", totals["working_seconds"], "Working %", totals["working_pct"]])
     w.writerow(["Not-working seconds", totals["not_working_seconds"]])
     w.writerow(["Smoking (est.) seconds", totals["smoking_seconds"]])
+    w.writerow(["Phone (est.) seconds", totals["phone_seconds"]])
     w.writerow(["Manually reviewed seconds", totals["manual_override_seconds"]])
     w.writerow([])
     w.writerow(["start", "end", "verdict", "source", "posture", "camera", "note"])
