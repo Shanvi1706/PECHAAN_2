@@ -12,7 +12,7 @@ import {
 import { CardRaised, Button3D, BtnTxt, Text3D, NeuInput, NeuSelect, ErrorState } from '../components/Neumorph.jsx'
 import {
   Camera, Edit3, List, Move, Archive, Check, X,
-  Upload, Download, RefreshCw,
+  Upload, Download, RefreshCw, Fingerprint,
 } from 'lucide-react'
 
 const LOG_PAGE = 15
@@ -226,7 +226,7 @@ function ModalOverlay({ children, onClose, wide }) {
 
 /* ── PersonCard ────────────────────────────────────────────────────────────── */
 
-function PersonCard({ person, onAddPhotos, onArchive, onViewLog, onTransfer, onEdit, onComplete, onAssignRole, currentRole }) {
+function PersonCard({ person, onAddPhotos, onArchive, onViewLog, onTransfer, onEdit, onComplete, onAssignRole, onEnrollFingerprint, currentRole }) {
   const [hov, setHov] = useState(false)
 
   const color = nameColor(person.name)
@@ -315,6 +315,7 @@ function PersonCard({ person, onAddPhotos, onArchive, onViewLog, onTransfer, onE
           <ActionBtn variant="slate" onClick={() => onTransfer(person)}><Move size={14} strokeWidth={1.5} /> Transfer</ActionBtn>
         )}
         <ActionBtn variant="amber" onClick={() => onArchive(person)}><Archive size={14} strokeWidth={1.5} /> Archive</ActionBtn>
+        <ActionBtn variant="slate" onClick={() => onEnrollFingerprint(person)}><Fingerprint size={14} strokeWidth={1.5} /> Enroll Fingerprint</ActionBtn>
       </div>
 
       {/* Activity Role Assignment (PECHAAN 2.0) */}
@@ -1565,6 +1566,7 @@ export default function PersonsList() {
   const [logFor,   setLogFor]   = useState(null)
   const [transferFor, setTransferFor] = useState(null)
   const [editFor,  setEditFor]  = useState(null)
+  const [enrollFor, setEnrollFor] = useState(null)
   const [showReport, setShowReport] = useState(false)
   const [showImport, setShowImport] = useState(false)
   const [page,     setPage]     = useState(1)
@@ -1784,6 +1786,7 @@ export default function PersonsList() {
                   <PersonCard person={p}
                     onAddPhotos={setAddFor} onArchive={setArchiveFor} onViewLog={setLogFor}
                     onTransfer={setTransferFor} onEdit={setEditFor} onComplete={setEditFor}
+                    onEnrollFingerprint={setEnrollFor}
                     onAssignRole={(personId, role) => {
                       fetch(`/api/activity/roles`, {
                         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1807,6 +1810,7 @@ export default function PersonsList() {
       {logFor && <LogModal person={logFor} onClose={() => setLogFor(null)} />}
       {transferFor && <TransferModal person={transferFor} onClose={() => setTransferFor(null)} onDone={() => { setTransferFor(null); load() }} />}
       {editFor && <EditModal person={editFor} onClose={() => setEditFor(null)} onDone={() => { setEditFor(null); load() }} />}
+      {enrollFor && <EnrollFingerprintModal person={enrollFor} onClose={() => setEnrollFor(null)} />}
       {showReport && <ReportModal filters={reportFilters} onClose={() => setShowReport(false)} />}
       {showImport && <ImportModal onClose={() => setShowImport(false)} onDone={() => { setShowImport(false); load() }} />}
     </div>
@@ -1860,6 +1864,69 @@ function ArchiveModal({ person, busy, onClose, onConfirm }) {
             background: '#d97706', color: '#fff', fontSize: '0.82rem', fontWeight: 700, border: 'none', opacity: busy ? 0.6 : 1 }}>
             {busy ? 'Archiving…' : 'Archive'}
           </button>
+        </div>
+      </div>
+    </ModalOverlay>
+  )
+}
+
+/* ── Enroll Fingerprint modal (Check In/Check Out feature) ────────────────── */
+/* Captures via the active biometric adapter (mock in dev — the MFS110's
+   real driver only runs on Windows/Linux) and saves the resulting
+   template. Never displays raw template bytes — only success/failure. */
+
+function EnrollFingerprintModal({ person, onClose }) {
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState(null) // {ok: bool, message: string}
+
+  const enroll = async () => {
+    setBusy(true); setResult(null)
+    try {
+      const r = await fetch(`/api/attendance/fingerprint/enroll/${person.id}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ simulate_person_id: person.id }),
+      })
+      const data = await r.json().catch(() => ({}))
+      if (r.ok) setResult({ ok: true, message: 'Fingerprint enrolled successfully.' })
+      else setResult({ ok: false, message: data.detail || 'Enrollment failed.' })
+    } catch {
+      setResult({ ok: false, message: 'Network error — could not reach the scanner service.' })
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <ModalOverlay onClose={busy ? undefined : onClose}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', alignItems: 'center', textAlign: 'center' }}>
+        <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'var(--surface-2)', border: '1px solid var(--border)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)' }}>
+          <Fingerprint size={22} strokeWidth={1.5} />
+        </div>
+        <div>
+          <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text)', marginBottom: '8px' }}>Enroll Fingerprint</div>
+          <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+            Enroll <span style={{ color: 'var(--text)', fontWeight: 600 }}>{person.name}</span> for MFS110
+            fingerprint-based Check In / Check Out.
+          </div>
+        </div>
+
+        {result && (
+          <div style={{
+            width: '100%', padding: '10px 14px', borderRadius: '8px', fontSize: '0.82rem', fontWeight: 500,
+            background: result.ok ? '#e0f7ff' : '#fef2f2',
+            border: `1px solid ${result.ok ? 'var(--accent)' : '#fecaca'}`,
+            color: result.ok ? 'var(--accent-strong)' : '#ef4444',
+          }}>
+            {result.message}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <GhostBtn onClick={onClose} disabled={busy}>{result?.ok ? 'Done' : 'Cancel'}</GhostBtn>
+          {!result?.ok && (
+            <PrimaryBtn onClick={enroll} disabled={busy}>
+              {busy ? 'Scanning…' : 'Place Finger & Enroll'}
+            </PrimaryBtn>
+          )}
         </div>
       </div>
     </ModalOverlay>

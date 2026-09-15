@@ -392,3 +392,79 @@ class CameraReconnectEvent(Base):
     reason         = Column(String, nullable=True)   # 'network_stream_lost' | 'usb_read_failing'
     attempt_number = Column(Integer, nullable=False)
     occurred_at    = Column(DateTime, default=datetime.datetime.utcnow, index=True)
+
+
+class AuthSession(Base):
+    """A real, backend-verified login session (Check In/Check Out
+    feature) — PECHAAN 2's first backend auth primitive. Previously
+    'role' was a plain localStorage string never sent to or checked by
+    the backend at all; every 'superadmin-facing' endpoint accepted
+    changes from anyone. Scoped deliberately narrow: only the new
+    attendance-window config endpoint actually requires a valid session
+    here — every other existing page's login/role UX is unchanged."""
+    __tablename__ = 'auth_sessions'
+    id          = Column(Integer, primary_key=True, index=True)
+    token       = Column(String, nullable=False, unique=True, index=True)
+    username    = Column(String, nullable=False)
+    role        = Column(String, nullable=False)   # 'admin' | 'superadmin'
+    created_at  = Column(DateTime, default=datetime.datetime.utcnow)
+    expires_at  = Column(DateTime, nullable=False)
+    revoked_at  = Column(DateTime, nullable=True)
+
+
+class FingerprintEnrollment(Base):
+    """One enrolled fingerprint template for a Person — mirrors
+    FaceEmbedding's exact one-to-many shape. The template blob is opaque
+    to this app (produced/consumed only by the biometric adapter/vendor
+    SDK) and is never returned by any API response, mirroring this
+    codebase's own existing 'never expose raw biometric data' convention
+    already applied to face embeddings."""
+    __tablename__ = 'fingerprint_enrollments'
+    id         = Column(Integer, primary_key=True, index=True)
+    person_id  = Column(Integer, ForeignKey('persons.id'), nullable=False, index=True)
+    template   = Column(LargeBinary, nullable=False)
+    device_id  = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    person = relationship('Person')
+
+
+class FingerprintAttendance(Base):
+    """One check-in/check-out record per person per day, captured via
+    the MFS110 fingerprint kiosk. Deliberately separate from
+    DetectionLog/reports.py's camera-based attendance engine (which
+    derives presence by clustering raw per-camera sightings — a
+    fundamentally different shape from one deliberate check-in/check-out
+    action); a future task could union both sources into one report."""
+    __tablename__ = 'fingerprint_attendance'
+    id              = Column(Integer, primary_key=True, index=True)
+    person_id       = Column(Integer, ForeignKey('persons.id'), nullable=False, index=True)
+    person_name     = Column(String, nullable=False, default='UNKNOWN')   # denormalized snapshot
+    date            = Column(String, nullable=False, index=True)          # local date, 'YYYY-MM-DD'
+    check_in_time   = Column(DateTime, nullable=True)
+    check_out_time  = Column(DateTime, nullable=True)
+    auth_method     = Column(String, nullable=False, default='fingerprint_mfs110')
+    device_id       = Column(String, nullable=True)
+    created_at      = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at      = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+    person = relationship('Person')
+
+
+class AttendanceWindowAuditLog(Base):
+    """Append-only audit log of check-in/check-out window changes —
+    mirrors RuntimeTelemetryEvent's own already-established
+    append-only-audit-log pattern. changed_by is the real authenticated
+    username from AuthSession, not free text."""
+    __tablename__ = 'attendance_window_audit_log'
+    id                      = Column(Integer, primary_key=True, index=True)
+    changed_by              = Column(String, nullable=False)
+    previous_checkin_start  = Column(String, nullable=True)
+    previous_checkin_end    = Column(String, nullable=True)
+    previous_checkout_start = Column(String, nullable=True)
+    previous_checkout_end   = Column(String, nullable=True)
+    new_checkin_start       = Column(String, nullable=False)
+    new_checkin_end         = Column(String, nullable=False)
+    new_checkout_start      = Column(String, nullable=False)
+    new_checkout_end        = Column(String, nullable=False)
+    changed_at              = Column(DateTime, default=datetime.datetime.utcnow, index=True)

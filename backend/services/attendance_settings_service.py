@@ -61,6 +61,16 @@ _DEFAULTS = {
         # (incl. logged-out public); when false, only admin/superadmin see it.
         'late_fee_calc_public': True,
     },
+    # Check In / Check Out fingerprint kiosk — the only two windows in
+    # which the MFS110 kiosk accepts a check-in or check-out action.
+    # SuperAdmin-editable only; enforced server-side by
+    # fingerprint_attendance_service.py, never trusted from the frontend.
+    'fingerprint_attendance': {
+        'checkin_start': '09:00',
+        'checkin_end': '10:00',
+        'checkout_start': '16:30',
+        'checkout_end': '17:30',
+    },
 }
 
 

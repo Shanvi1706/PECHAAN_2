@@ -43,15 +43,30 @@ export default function Login({ onLogin }) {
     errText: '#b91c1c',
   }
 
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault()
-    if (username === 'cyberjoar' && password === 'cyberjoar') {
-      onLogin('superadmin')
-    } else if (username === 'admin' && password === 'admin') {
-      onLogin('admin')
-    } else {
+    let role = null
+    if (username === 'cyberjoar' && password === 'cyberjoar') role = 'superadmin'
+    else if (username === 'admin' && password === 'admin') role = 'admin'
+
+    if (!role) {
       setError('SECURITY VIOLATION: INVALID OPERATOR CREDENTIALS')
+      return
     }
+
+    try {
+      const r = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      })
+      if (r.ok) {
+        const { token } = await r.json()
+        localStorage.setItem('pehchan_token', token)
+      }
+    } catch { /* backend token is only needed for the SuperAdmin config action */ }
+
+    onLogin(role)
   }
 
   return (

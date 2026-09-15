@@ -3,7 +3,7 @@ import {
   Radio, ScrollText, UserPlus, BookOpen, Users, Archive, CalendarCheck,
   Building2, Cctv, FileVideo, Activity as ActivityIcon, SlidersHorizontal,
   LogIn, LogOut, Sun, Moon, ChevronLeft, ChevronRight, ShieldCheck, Star, Menu,
-  ClipboardCheck, Cpu,
+  ClipboardCheck, Cpu, Fingerprint,
 } from 'lucide-react'
 import logo from './assets/logo.png'
 import LiveFeed       from './views/LiveFeed.jsx'
@@ -14,6 +14,7 @@ import AdminDashboard from './views/AdminDashboard.jsx'
 import UserGuide      from './views/UserGuide.jsx'
 import ActivityDashboard from './views/ActivityDashboard.jsx'
 import DailyReview    from './views/DailyReview.jsx'
+import CheckInOut     from './views/CheckInOut.jsx'
 import { useTheme }   from './theme.jsx'
 import { PulseDot }   from './components/Neumorph.jsx'
 
@@ -22,6 +23,7 @@ const PUBLIC_ITEMS = [
   { id: 'live',     label: 'Live Monitoring', icon: 'live'     },
   { id: 'datalog',  label: 'Data Log',        icon: 'datalog'  },
   { id: 'register', label: 'Register',        icon: 'register' },
+  { id: 'checkinout', label: 'Check In / Out', icon: 'checkinout' },
 ]
 const ADMIN_ITEMS = [
   { id: 'persons',  label: 'Workers',       icon: 'persons'  },
@@ -70,6 +72,7 @@ const ICONS = {
   analyze: FileVideo,
   activity: ActivityIcon,
   dailyreview: ClipboardCheck,
+  checkinout: Fingerprint,
   system: SlidersHorizontal,
   sysinfo: Cpu,
   login: LogIn,
@@ -185,13 +188,17 @@ export default function App() {
   }, [role, view, adminFeatures])
 
   const navigate = useCallback((id) => { window.location.hash = id }, [])
-  const goLogout = useCallback(() => { setRole('public'); localStorage.removeItem('pehchan_role'); window.location.hash = 'live' }, [])
+  const goLogout = useCallback(() => {
+    const token = localStorage.getItem('pehchan_token')
+    if (token) fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) }).catch(() => {})
+    setRole('public'); localStorage.removeItem('pehchan_role'); localStorage.removeItem('pehchan_token'); window.location.hash = 'live'
+  }, [])
 
   const needsAuth      = ADMIN_VIEWS.has(view)
   const showLogin      = view === 'login' || (needsAuth && role === 'public')
   const adminSection   = ['system', 'sysinfo'].includes(view) && role !== 'superadmin' ? 'persons' : view
   const sectionAllowed = adminPageAllowed(adminSection, role, adminFeatures)
-  const opsItems       = navItems.filter(i => ['live','datalog','register','login'].includes(i.id))
+  const opsItems       = navItems.filter(i => ['live','datalog','register','checkinout','login'].includes(i.id))
   const adminItemsList = navItems.filter(i => ADMIN_ITEM_IDS.has(i.id))
   const sysItems       = navItems.filter(i => i.id === 'system')
 
@@ -388,13 +395,14 @@ export default function App() {
             </span>
           </div>
         )}
-        <div style={{ flex: 1, overflowY: ['register','datalog','guide','activity','dailyreview','analyze'].includes(view) ? 'auto' : 'hidden', overflowX: 'hidden' }}>
+        <div style={{ flex: 1, overflowY: ['register','datalog','guide','activity','dailyreview','analyze','checkinout'].includes(view) ? 'auto' : 'hidden', overflowX: 'hidden' }}>
           {view === 'live'     && <LiveFeed role={role} />}
           {view === 'datalog'  && <DataLog role={role} />}
           {view === 'register' && <Register onPersonCreated={() => { window.location.hash = 'persons' }} />}
           {view === 'guide'    && <UserGuide />}
           {view === 'activity' && <ActivityDashboard role={role} />}
           {view === 'dailyreview' && <DailyReview role={role} />}
+          {view === 'checkinout' && <CheckInOut role={role} />}
           {showLogin && <Login onLogin={nr => { setRole(nr); localStorage.setItem('pehchan_role', nr); window.location.hash = 'persons' }} />}
           {needsAuth && role !== 'public' && sectionAllowed && <AdminDashboard role={role} section={adminSection} />}
         </div>
