@@ -3,6 +3,7 @@ from typing import List, Tuple, Dict, Any, Optional
 import cv2
 import numpy as np
 
+from .box_draw import BOX_COLORS, draw_box
 from .features import (
     NOSE, L_EYE, R_EYE, L_EAR, R_EAR,
     L_SH, R_SH, L_EL, R_EL, L_WR, R_WR,
@@ -42,6 +43,26 @@ class VideoOverlayRenderer:
 
     def __init__(self, keypoint_conf: float = 0.35):
         self.keypoint_conf = keypoint_conf
+
+    def render_object_frame(self, frame: np.ndarray, object_records: List[Dict[str, Any]]) -> np.ndarray:
+        """The second, object-detection-only output video — draws just
+        bounding boxes + names for detected objects (phone, bottle, laptop,
+        a named/re-identified object, etc.), no pose/skeleton overlay, so it
+        cleanly complements the existing body/pose video instead of
+        duplicating it. Same box style `analyze_image()`'s single-image
+        tester already uses (box_draw.py), applied per-frame here instead
+        of once. Never raises — a drawing failure must not abort the job."""
+        annotated = frame.copy()
+        try:
+            for rec in object_records:
+                label = rec.get('matched_name') or rec.get('class_label', 'object')
+                color = BOX_COLORS['named'] if rec.get('matched_name') else BOX_COLORS['object']
+                conf = rec.get('confidence')
+                text = f"{label} {conf:.2f}" if isinstance(conf, (int, float)) else label
+                draw_box(annotated, rec['bbox'], color, text)
+        except Exception:
+            pass
+        return annotated
 
     def render_frame(
         self,

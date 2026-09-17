@@ -12,18 +12,11 @@ import { Cpu, RefreshCw, CheckCircle2, XCircle, ArrowDown } from 'lucide-react'
 
 function Section({ title, children }) {
   return (
-    <div style={{
-      background: 'var(--surface)',
-      border: '2px solid var(--border)',
-      borderRadius: '12px',
-      overflow: 'hidden',
-      boxShadow: '0 4px 12px rgba(0,0,0,0.05)',
-      marginBottom: '20px',
-    }}>
+    <CardRaised style={{ padding: 0, overflow: 'hidden', marginBottom: '20px' }}>
       <div style={{
         padding: '14px 20px',
-        borderBottom: '1px solid var(--surface-3)',
-        background: 'linear-gradient(135deg, var(--surface-2), var(--surface-3))',
+        borderBottom: '1px solid var(--glass-border)',
+        background: 'linear-gradient(135deg, var(--accent-soft), transparent)',
       }}>
         <span style={{
           fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.1em',
@@ -33,18 +26,13 @@ function Section({ title, children }) {
         </span>
       </div>
       <div style={{ padding: '16px 20px' }}>{children}</div>
-    </div>
+    </CardRaised>
   )
 }
 
 function InfoCard({ label, value, accent }) {
   return (
-    <div style={{
-      background: 'linear-gradient(135deg, var(--surface-2), var(--surface-3))',
-      border: '2px solid var(--border)',
-      borderRadius: '10px',
-      padding: '14px 16px',
-    }}>
+    <div className="glass-inset" style={{ padding: '14px 16px' }}>
       <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.04em' }}>
         {label}
       </div>
@@ -85,7 +73,7 @@ function Table({ columns, rows, rowKey }) {
 
 function EnabledBadge({ enabled }) {
   return enabled ? (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#22c55e', fontWeight: 700, fontSize: '0.76rem' }}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: 'var(--success)', fontWeight: 700, fontSize: '0.76rem' }}>
       <CheckCircle2 size={13} /> on
     </span>
   ) : (
@@ -142,7 +130,7 @@ export default function SystemInfo() {
             <span style={{
               display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.76rem', fontWeight: 700,
               padding: '4px 10px', borderRadius: '999px',
-              color: health.status === 'healthy' ? '#22c55e' : '#f59e0b',
+              color: health.status === 'healthy' ? 'var(--success)' : 'var(--warning)',
               background: health.status === 'healthy' ? 'rgba(34,197,94,0.12)' : 'rgba(245,158,11,0.12)',
             }}>
               {health.status === 'healthy' ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
@@ -176,10 +164,10 @@ export default function SystemInfo() {
               <InfoCard label="CPU" value={`${hwInfo.cpu_cores} cores`} />
               <InfoCard label="Architecture" value={hwInfo.architecture} />
               <InfoCard label="RAM" value={hwInfo.ram_used ? `${hwInfo.ram_used} / ${hwInfo.ram_total} (${hwInfo.ram_pct}%)` : hwInfo.ram_total}
-                accent={hwInfo.ram_pct > 85 ? '#ef4444' : hwInfo.ram_pct > 70 ? '#f59e0b' : undefined} />
+                accent={hwInfo.ram_pct > 85 ? 'var(--danger)' : hwInfo.ram_pct > 70 ? 'var(--warning)' : undefined} />
               <InfoCard label="OS" value={hwInfo.os} />
               <InfoCard label="Python" value={hwInfo.python} />
-              <InfoCard label="GPU" value={hwInfo.gpu?.name || 'Not detected'} accent={hwInfo.has_gpu ? '#22c55e' : undefined} />
+              <InfoCard label="GPU" value={hwInfo.gpu?.name || 'Not detected'} accent={hwInfo.has_gpu ? 'var(--success)' : undefined} />
               {hwInfo.gpu?.mem_total_mb != null && (
                 <InfoCard label="VRAM / Unified Memory" value={`${hwInfo.gpu.mem_used_mb ?? '—'} / ${hwInfo.gpu.mem_total_mb} MB`} />
               )}
@@ -189,7 +177,7 @@ export default function SystemInfo() {
           <Section title="Runtime">
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', marginBottom: '16px' }}>
               <InfoCard label="Mode" value={hwInfo.mode} />
-              <InfoCard label="Active Backend" value={hwInfo.active_provider} accent={hwInfo.has_gpu ? '#22c55e' : undefined} />
+              <InfoCard label="Active Backend" value={hwInfo.active_provider} accent={hwInfo.has_gpu ? 'var(--success)' : undefined} />
               <InfoCard label="Precision" value={telemetry.runtime.precision} />
               <InfoCard label="ONNX Providers" value={(hwInfo.ort_providers || []).join(', ') || 'CPU only'} />
             </div>
@@ -279,13 +267,13 @@ export default function SystemInfo() {
               <InfoCard
                 label="Memory Trend"
                 value={telemetry.memory.trend}
-                accent={telemetry.memory.trend === 'growing' ? '#ef4444' : telemetry.memory.trend === 'stable' ? '#22c55e' : undefined}
+                accent={telemetry.memory.trend === 'growing' ? 'var(--danger)' : telemetry.memory.trend === 'stable' ? 'var(--success)' : undefined}
               />
               <InfoCard
                 label="Growth Rate"
                 value={telemetry.memory.growth_mb_per_hour != null ? `${telemetry.memory.growth_mb_per_hour} MB/hr` : '—'}
               />
-              <InfoCard label="Database" value={health?.checks?.database?.ok ? 'reachable' : 'unreachable'} accent={health?.checks?.database?.ok ? '#22c55e' : '#ef4444'} />
+              <InfoCard label="Database" value={health?.checks?.database?.ok ? 'reachable' : 'unreachable'} accent={health?.checks?.database?.ok ? 'var(--success)' : 'var(--danger)'} />
               <InfoCard label="Disk Free" value={health?.checks?.disk?.free_gb != null ? `${health.checks.disk.free_gb} GB` : '—'} />
             </div>
             <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '12px' }}>

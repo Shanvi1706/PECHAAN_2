@@ -16,6 +16,7 @@ import ActivityDashboard from './views/ActivityDashboard.jsx'
 import CheckInOut     from './views/CheckInOut.jsx'
 import { useTheme }   from './theme.jsx'
 import { PulseDot }   from './components/Neumorph.jsx'
+import InfoButton     from './components/InfoButton.jsx'
 
 /* ── Navigation structure ─────────────────────────────────────────────────── */
 const PUBLIC_ITEMS = [
@@ -362,7 +363,7 @@ export default function App() {
       </aside>
 
       {/* ═══ MAIN CONTENT ══════════════════════════════════════════ */}
-      <main style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+      <main style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minWidth: 0, position: 'relative' }}>
         {isMobile && (
           <div style={{
             display: 'flex', alignItems: 'center', gap: '12px',
@@ -400,7 +401,9 @@ export default function App() {
             </span>
           </div>
         )}
-        <div style={{ flex: 1, overflowY: ['register','datalog','guide','activity','analyze','checkinout'].includes(view) ? 'auto' : 'hidden', overflowX: 'hidden' }}>
+        {!showLogin && <InfoButton pageKey={needsAuth ? adminSection : view} top={isMobile ? 68 : 16}
+          side={['live', 'datalog'].includes(view) ? 'left' : 'right'} />}
+        <div style={{ flex: 1, overflowY: ['register','datalog','guide','activity','analyze','checkinout','login'].includes(view) ? 'auto' : 'hidden', overflowX: 'hidden' }}>
           {view === 'live'     && <LiveFeed role={role} />}
           {view === 'datalog'  && <DataLog role={role} />}
           {view === 'register' && <Register onPersonCreated={() => { window.location.hash = 'persons' }} />}

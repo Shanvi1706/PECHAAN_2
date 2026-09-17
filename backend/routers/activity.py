@@ -12,6 +12,7 @@ Endpoints:
 """
 import datetime
 import io
+import os
 from typing import Optional, List
 
 from fastapi import APIRouter, Query, Body, HTTPException, Depends
@@ -23,6 +24,20 @@ from sqlalchemy import func, and_, or_
 from ..config import LONG_IDLE_THRESHOLD_SECONDS, logger
 from ..database import get_session
 from ..models import Person, WorkerRole, ActivityLog, ActivityOverride, ActivitySnapshot
+
+
+def _tz_offset_minutes() -> int:
+    """Same env var + default (IST, +330) as reports.py's own
+    _tz_offset_minutes() — duplicated here, matching this codebase's own
+    "self-contained, default literal duplicated" convention (see
+    fingerprint_attendance_service.py's own copy)."""
+    env = os.getenv('ATTENDANCE_TZ_OFFSET_MIN')
+    if env is not None:
+        try:
+            return int(env)
+        except ValueError:
+            pass
+    return 330
 from ..services.export_service import persons_to_csv, persons_to_xlsx, persons_to_pdf
 
 
@@ -168,7 +183,7 @@ def live_activity(db: Session = Depends(get_db)):
                 posture=log.posture or "unclear",
                 idle_seconds=max(0, duration),
                 long_idle=is_long,
-                started_at=log.started_at.isoformat() if log.started_at else None
+                started_at=_out_iso(log.started_at) if log.started_at else None
             ))
     return result
 
@@ -196,8 +211,8 @@ def timeline(
             state=log.state,
             posture=log.posture or "unclear",
             long_idle=bool(log.long_idle),
-            started_at=log.started_at.isoformat(),
-            ended_at=log.ended_at.isoformat() if log.ended_at else None,
+            started_at=_out_iso(log.started_at),
+            ended_at=_out_iso(log.ended_at) if log.ended_at else None,
             confidence=log.confidence or 0.0,
             camera_source=log.camera_source or ""
         )
@@ -349,7 +364,7 @@ def assign_role(body: RoleAssign, db: Session = Depends(get_db)):
         person_id=existing.person_id,
         person_name=person.name,
         role=existing.role,
-        assigned_at=existing.assigned_at.isoformat() if existing.assigned_at else ""
+        assigned_at=_out_iso(existing.assigned_at) if existing.assigned_at else ""
     )
 
 
@@ -365,7 +380,7 @@ def list_roles(db: Session = Depends(get_db)):
                 person_id=r.person_id,
                 person_name=person.name,
                 role=r.role,
-                assigned_at=r.assigned_at.isoformat() if r.assigned_at else ""
+                assigned_at=_out_iso(r.assigned_at) if r.assigned_at else ""
             ))
     return result
 
@@ -471,9 +486,81 @@ def _verdict_of(state: str, activity: str) -> str:
 
 
 def _day_bounds(date_str: str):
+    """The requested `date` means the caller's LOCAL calendar day (that's
+    the only sensible reading of a bare date picker in the UI) — convert
+    that local midnight-to-midnight span into the equivalent naive-UTC
+    range, since every timestamp column queried against this range
+    (ActivityLog.started_at, ActivitySnapshot.taken_at) is stored in UTC.
+    Previously this treated the date string as if it were already a UTC
+    day, which happened to look "fine" for ActivityLog (both sides were
+    at least self-consistently UTC) but was a real, confirmed ~5.5h (IST)
+    bug for ActivitySnapshot — see camera_service.py's own
+    _save_activity_snapshot docstring for the write side of this fix."""
     d = _parse_date(date_str)
-    start = d.replace(hour=0, minute=0, second=0, microsecond=0)
-    return start, start + datetime.timedelta(days=1)
+    local_start = d.replace(hour=0, minute=0, second=0, microsecond=0)
+    offset = datetime.timedelta(minutes=_tz_offset_minutes())
+    utc_start = local_start - offset
+    return utc_start, utc_start + datetime.timedelta(days=1)
+
+
+def _out_iso(dt) -> str:
+    """Every timestamp this module deals with (ActivityLog/ActivitySnapshot/
+    ActivityOverride columns, and the local-day -> UTC range _day_bounds
+    computes) is a naive Python datetime that is UTC-*valued*.
+    `datetime.isoformat()` on a naive datetime omits any offset, and
+    JavaScript's `new Date("...")` treats an offset-less ISO string as
+    LOCAL browser time, not UTC — so every timestamp this router sent to
+    the frontend was silently misread as local when it was actually UTC,
+    shifting every displayed time by the browser's UTC offset (confirmed:
+    ~5.5h for IST). This appends the explicit 'Z' so the frontend parses
+    it correctly and its own Date-based local-time formatting works as
+    intended. Only call this at the JSON response boundary — internal
+    recomputation (_apply_overrides, _totals) re-parses the plain
+    (non-'Z') isoformat() strings _auto_segments emits, and must keep
+    doing so."""
+    if isinstance(dt, str):
+        return dt if (dt.endswith('Z') or '+' in dt[10:]) else dt + 'Z'
+    return dt.isoformat() + 'Z'
+
+
+def _add_missing_gaps(segs, day_start, day_end, min_gap_seconds=120):
+    """Any stretch of the day with **no** ActivityLog row at all — meaning
+    this person wasn't recognized on camera at all, not merely idle —
+    becomes its own 'missing' segment once the gap reaches
+    `min_gap_seconds` (the user's own "not detected for more than 2
+    minutes" threshold). Runs on the *auto* segments, before manual
+    overrides are applied, so a reviewer can still override a
+    wrongly-flagged missing span exactly like any other auto segment.
+    Never marks time after "now" as missing — that time simply hasn't
+    happened yet."""
+    now = datetime.datetime.utcnow()
+    cap = min(day_end, now)
+    if cap <= day_start:
+        return segs
+    ordered = sorted(segs, key=lambda s: s["start"])
+    out = []
+    cursor = day_start
+    for s in ordered:
+        s_start = datetime.datetime.fromisoformat(s["start"])
+        s_end = datetime.datetime.fromisoformat(s["end"])
+        if s_start > cursor:
+            gap_end = min(s_start, cap)
+            if (gap_end - cursor).total_seconds() >= min_gap_seconds:
+                out.append({
+                    "start": cursor.isoformat(), "end": gap_end.isoformat(),
+                    "verdict": "missing", "posture": "", "state": "missing",
+                    "camera": "", "source": "auto",
+                })
+        out.append(s)
+        if s_end > cursor:
+            cursor = s_end
+    if cap > cursor and (cap - cursor).total_seconds() >= min_gap_seconds:
+        out.append({
+            "start": cursor.isoformat(), "end": cap.isoformat(),
+            "verdict": "missing", "posture": "", "state": "missing",
+            "camera": "", "source": "auto",
+        })
+    return out
 
 
 def _auto_segments(db: Session, person_id: int, day_start, day_end):
@@ -546,6 +633,7 @@ def _totals(effective):
     smoking = sum(_dur(s) for s in effective if s["verdict"] == "smoking")
     phone = sum(_dur(s) for s in effective if s["verdict"] == "phone")
     notw = sum(_dur(s) for s in effective if s["verdict"] == "not_working")
+    missing = sum(_dur(s) for s in effective if s["verdict"] == "missing")
     manual = sum(_dur(s) for s in effective if s.get("source") == "manual")
     denom = working + notw
     return {
@@ -553,6 +641,7 @@ def _totals(effective):
         "not_working_seconds": int(notw),
         "smoking_seconds": int(smoking),
         "phone_seconds": int(phone),
+        "missing_seconds": int(missing),
         "manual_override_seconds": int(manual),
         "working_pct": round(working / denom * 100, 1) if denom > 0 else 0.0,
     }
@@ -567,31 +656,61 @@ class OverrideIn(BaseModel):
     reviewed_by: Optional[str] = ""
 
 
+def _build_daily_review(db: Session, person: Person, date: str) -> dict:
+    """Shared by the single-person `/daily/{person_id}` endpoint and the
+    batched `/daily-all` endpoint (Premises-style "all persons" Daily
+    Review view) — one person's full day assembled once, no duplication
+    between the two call sites."""
+    person_id = person.id
+    day_start, day_end = _day_bounds(date)
+    segs = _auto_segments(db, person_id, day_start, day_end)
+    segs = _add_missing_gaps(segs, day_start, day_end)
+    overrides = db.query(ActivityOverride).filter(
+        ActivityOverride.person_id == person_id, ActivityOverride.day == date,
+    ).order_by(ActivityOverride.start_ts).all()
+    effective = _apply_overrides(segs, overrides)
+    totals = _totals(effective)
+
+    def _seg_out(s):
+        return {**s, "start": _out_iso(s["start"]), "end": _out_iso(s["end"])}
+
+    return {
+        "person": {"id": person.id, "name": person.name, "pehchaan_id": getattr(person, "pehchaan_id", "")},
+        "date": date,
+        "day_start": _out_iso(day_start), "day_end": _out_iso(day_end),
+        "auto_segments": [_seg_out(s) for s in segs],
+        "overrides": [{
+            "id": o.id, "start": _out_iso(o.start_ts), "end": _out_iso(o.end_ts),
+            "verdict": o.verdict, "note": o.note or "", "reviewed_by": o.reviewed_by or "",
+            "created_at": _out_iso(o.created_at) if o.created_at else "",
+        } for o in overrides],
+        "effective": [_seg_out(s) for s in effective],
+        "totals": totals,
+    }
+
+
 @router.get("/daily/{person_id}")
 def daily_review(person_id: int, date: str = Query(..., description="YYYY-MM-DD"),
                  db: Session = Depends(get_db)):
     person = db.query(Person).filter(Person.id == person_id).first()
     if not person:
         raise HTTPException(404, "Person not found")
-    day_start, day_end = _day_bounds(date)
-    segs = _auto_segments(db, person_id, day_start, day_end)
-    overrides = db.query(ActivityOverride).filter(
-        ActivityOverride.person_id == person_id, ActivityOverride.day == date,
-    ).order_by(ActivityOverride.start_ts).all()
-    effective = _apply_overrides(segs, overrides)
-    return {
-        "person": {"id": person.id, "name": person.name, "pehchaan_id": getattr(person, "pehchaan_id", "")},
-        "date": date,
-        "day_start": day_start.isoformat(), "day_end": day_end.isoformat(),
-        "auto_segments": segs,
-        "overrides": [{
-            "id": o.id, "start": o.start_ts.isoformat(), "end": o.end_ts.isoformat(),
-            "verdict": o.verdict, "note": o.note or "", "reviewed_by": o.reviewed_by or "",
-            "created_at": o.created_at.isoformat() if o.created_at else "",
-        } for o in overrides],
-        "effective": effective,
-        "totals": _totals(effective),
-    }
+    return _build_daily_review(db, person, date)
+
+
+@router.get("/daily-all")
+def daily_review_all(date: str = Query(..., description="YYYY-MM-DD"),
+                     include_archived: bool = Query(False),
+                     db: Session = Depends(get_db)):
+    """Every non-archived person's full daily_review() for one date, in a
+    single call — the Premises-style "all persons" Daily Review view needs
+    one card per person and would otherwise cost N round trips (Premises'
+    own /api/reports/premises is exactly this same batched shape)."""
+    q = db.query(Person)
+    if not include_archived:
+        q = q.filter(Person.is_archived == 0)
+    persons = q.order_by(Person.name).all()
+    return [_build_daily_review(db, p, date) for p in persons]
 
 
 @router.post("/daily/{person_id}/override")
@@ -641,7 +760,7 @@ def daily_snapshots(person_id: int, date: str = Query(...),
         step = len(rows) / float(limit)
         rows = [rows[int(i * step)] for i in range(limit)]
     return [{
-        "id": r.id, "ts": r.taken_at.isoformat(),
+        "id": r.id, "ts": _out_iso(r.taken_at),
         "url": f"/storage/{r.path}", "verdict": r.verdict or "",
         "posture": r.posture or "", "camera": r.camera_source or "",
     } for r in rows]

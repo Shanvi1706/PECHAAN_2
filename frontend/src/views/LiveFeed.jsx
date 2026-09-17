@@ -23,8 +23,8 @@ function relativeTime(iso) {
 
 function statusColor(s) {
   if (s === 'known')     return 'var(--accent)'
-  if (s === 'uncertain') return '#f59e0b'
-  return '#ef4444'
+  if (s === 'uncertain') return 'var(--warning)'
+  return 'var(--danger)'
 }
 
 /* ── Snapshot modal (dark analysis overlay) ──────────────────────────────── */
@@ -42,7 +42,7 @@ function SnapshotModal({ data, onClose }) {
       ctx.drawImage(img, 0, 0)
       data.faces.forEach(face => {
         const [x1, y1, x2, y2] = face.bbox
-        const color = face.unknown ? '#ef4444' : 'var(--accent)'
+        const color = face.unknown ? 'var(--danger)' : 'var(--accent)'
         ctx.strokeStyle = color; ctx.lineWidth = 2
         ctx.strokeRect(x1, y1, x2 - x1, y2 - y1)
         const label = face.unknown ? (face.unknown_seq ? `Unknown #${face.unknown_seq}` : 'UNKNOWN') : `${face.name} (${Math.round((face.similarity || 0) * 100)}%)`
@@ -199,11 +199,11 @@ function SnapshotModal({ data, onClose }) {
                     justifyContent: 'space-between',
                     alignItems: 'center',
                     background: face.unknown
-                      ? 'linear-gradient(135deg, #fee2e2 0%, #fecaca 100%)'
+                      ? 'linear-gradient(135deg, var(--danger-soft) 0%, var(--danger) 100%)'
                       : 'linear-gradient(135deg, var(--accent-soft) 0%, var(--surface-2) 100%)',
                     borderRadius: '10px',
                     padding: '12px 16px',
-                    border: `1.5px solid ${face.unknown ? '#fca5a5' : 'var(--accent)'}`,
+                    border: `1.5px solid ${face.unknown ? 'var(--danger)' : 'var(--accent)'}`,
                     animation: `face-item-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) ${0.25 + i * 0.08}s both`,
                     willChange: 'opacity, transform',
                     transition: 'all 0.3s ease',
@@ -212,7 +212,7 @@ function SnapshotModal({ data, onClose }) {
                   onMouseOver={e => {
                     e.currentTarget.style.boxShadow = face.unknown
                       ? '0 4px 16px rgba(239, 68, 68, 0.15)'
-                      : '0 4px 16px rgba(61, 122, 46, 0.15)'
+                      : '0 4px 16px var(--accent-soft)'
                     e.currentTarget.style.transform = 'translateY(-2px)'
                   }}
                   onMouseOut={e => {
@@ -222,7 +222,7 @@ function SnapshotModal({ data, onClose }) {
                   >
                     <div style={{ flex: 1 }}>
                       <div style={{
-                        color: face.unknown ? '#dc2626' : 'var(--accent-strong)',
+                        color: face.unknown ? 'var(--danger)' : 'var(--accent-strong)',
                         fontWeight: 800,
                         fontSize: '0.9rem',
                         letterSpacing: '0.3px',
@@ -232,7 +232,7 @@ function SnapshotModal({ data, onClose }) {
                       </div>
                       {!face.unknown && (
                         <div style={{
-                          color: face.unknown ? '#92400e' : 'var(--text-muted)',
+                          color: face.unknown ? 'var(--warning)' : 'var(--text-muted)',
                           fontSize: '0.8rem',
                           fontWeight: 600
                         }}>
@@ -243,14 +243,14 @@ function SnapshotModal({ data, onClose }) {
                     {!face.unknown && (
                       <div style={{
                         background: 'var(--surface)',
-                        border: face.unknown ? '1px solid #fca5a5' : '1px solid var(--accent)',
+                        border: face.unknown ? '1px solid var(--danger)' : '1px solid var(--accent)',
                         padding: '6px 12px',
                         borderRadius: '8px',
                         fontSize: '0.85rem',
                         fontWeight: 800,
-                        color: face.unknown ? '#dc2626' : 'var(--accent-strong)',
+                        color: face.unknown ? 'var(--danger)' : 'var(--accent-strong)',
                         whiteSpace: 'nowrap',
-                        boxShadow: `0 2px 8px ${face.unknown ? 'rgba(239, 68, 68, 0.1)' : 'rgba(61, 122, 46, 0.1)'}`
+                        boxShadow: `0 2px 8px ${face.unknown ? 'rgba(239, 68, 68, 0.1)' : 'var(--accent-soft)'}`
                       }}>
                         {Math.round((face.similarity || 0) * 100)}%
                       </div>
@@ -328,10 +328,10 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
     fontFamily: 'inherit', outline: 'none', transition: 'border-color 0.2s ease',
   }
   const TYPE_OPTS = [
-    { id: 'military', label: 'Employee',   color: '#0ea5e9' },
-    { id: 'civilian', label: 'Worker',     color: '#22c55e' },
-    { id: 'vip',      label: 'Visitor',    color: '#a855f7' },
-    { id: 'suspect',  label: 'Restricted', color: '#ef4444' },
+    { id: 'military', label: 'Employee',   color: 'var(--accent)' },
+    { id: 'civilian', label: 'Worker',     color: 'var(--success)' },
+    { id: 'vip',      label: 'Visitor',    color: 'var(--secondary)' },
+    { id: 'suspect',  label: 'Restricted', color: 'var(--danger)' },
   ]
   const numberLabel = {
     military: 'Employee ID No.', civilian: 'Worker ID No.',
@@ -381,11 +381,11 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
             }}>
               <div style={{
                 width: '52px', height: '52px', borderRadius: '50%',
-                background: 'linear-gradient(135deg, #22c55e, #16a34a)',
+                background: 'linear-gradient(135deg, var(--success), var(--success))',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 fontSize: '1.5rem', boxShadow: '0 4px 16px rgba(34,197,94,0.35)',
               }}>✓</div>
-              <div style={{ fontWeight: 800, color: '#22c55e', fontSize: '1rem' }}>
+              <div style={{ fontWeight: 800, color: 'var(--success)', fontSize: '1rem' }}>
                 {done.registration_status === 'pending_details' ? 'Face Captured' : 'Linked & Registered'}
               </div>
               <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem', fontWeight: 600 }}>
@@ -397,7 +397,7 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
                 </div>
               )}
               {done.registration_status === 'pending_details' && (
-                <div style={{ fontSize: '0.74rem', color: '#d97706', fontWeight: 600 }}>
+                <div style={{ fontSize: '0.74rem', color: 'var(--warning)', fontWeight: 600 }}>
                   Add this person's details in the Personnel directory (Complete).
                 </div>
               )}
@@ -485,8 +485,8 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
 
               {error && (
                 <div style={{
-                  background: '#fee2e2', border: '1.5px solid #fca5a5', borderRadius: '8px',
-                  padding: '10px 14px', color: '#dc2626', fontSize: '0.82rem', fontWeight: 600,
+                  background: 'var(--danger-soft)', border: '1.5px solid var(--danger)', borderRadius: '8px',
+                  padding: '10px 14px', color: 'var(--danger)', fontSize: '0.82rem', fontWeight: 600,
                 }}>
                   {error}
                 </div>
@@ -504,7 +504,7 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
                     : 'linear-gradient(135deg, var(--accent-strong) 0%, var(--accent-strong) 100%)',
                   color: busy ? 'var(--text-subtle)' : '#fff',
                   border: 'none',
-                  boxShadow: busy ? 'none' : '0 4px 12px rgba(61,122,46,0.3)',
+                  boxShadow: busy ? 'none' : '0 4px 12px var(--accent-ring)',
                   transition: 'all 0.2s ease',
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
                 }}
@@ -567,7 +567,7 @@ function GridTile({ cam, onFullscreen }) {
         fontSize: '0.7rem', fontWeight: 700, backdropFilter: 'blur(6px)', maxWidth: 'calc(100% - 60px)',
       }}>
         <span style={{ width: '7px', height: '7px', borderRadius: '50%', flexShrink: 0,
-          background: stopped ? '#ef4444' : '#22c55e' }} />
+          background: stopped ? 'var(--danger)' : 'var(--success)' }} />
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cam.label || `Camera ${cam.id}`}</span>
       </div>
 
@@ -1171,7 +1171,7 @@ export default function LiveFeed({ role = 'public' }) {
 
         .cam-pill:hover {
           transform: translateY(-2px);
-          box-shadow: 0 4px 12px rgba(61, 122, 46, 0.2);
+          box-shadow: 0 4px 12px var(--accent-soft);
         }
 
         .cam-pill:active {
@@ -1184,7 +1184,7 @@ export default function LiveFeed({ role = 'public' }) {
         }
 
         .det-item:hover {
-          background: linear-gradient(90deg, rgba(61, 122, 46, 0.08) 0%, transparent 100%) !important;
+          background: linear-gradient(90deg, var(--accent-soft) 0%, transparent 100%) !important;
           transform: translateX(2px);
         }
 
@@ -1197,7 +1197,7 @@ export default function LiveFeed({ role = 'public' }) {
           background: linear-gradient(135deg, var(--accent-strong) 0%, var(--accent-strong) 100%) !important;
           color: #fff !important;
           border-color: var(--accent-strong) !important;
-          box-shadow: 0 4px 12px rgba(61, 122, 46, 0.3) !important;
+          box-shadow: 0 4px 12px var(--accent-ring) !important;
           transform: translateY(-2px) !important;
         }
 
@@ -1236,8 +1236,8 @@ export default function LiveFeed({ role = 'public' }) {
               padding: '12px 16px',
               borderRadius: '10px',
               background: 'rgba(239,68,68,0.12)',
-              border: '1.5px solid #ef4444',
-              color: '#ef4444',
+              border: '1.5px solid var(--danger)',
+              color: 'var(--danger)',
               display: 'flex',
               alignItems: 'flex-start',
               gap: '12px',
@@ -1252,7 +1252,7 @@ export default function LiveFeed({ role = 'public' }) {
                   face snapshots will be archived to <strong>{purgeWarn.export_path}</strong> and permanently
                   deleted from the system. Registered persons&apos; face data is not affected.
                 </div>
-                <div style={{ marginTop: '6px', color: '#dc2626' }}>
+                <div style={{ marginTop: '6px', color: 'var(--danger)' }}>
                   <strong>{new Date(purgeWarn.next_purge).toLocaleDateString()}</strong> को आपके सभी डिटेक्शन लॉग और
                   चेहरे के स्नैपशॉट <strong>{purgeWarn.export_path}</strong> में सहेजे जाएँगे और सिस्टम से स्थायी रूप
                   से हटा दिए जाएँगे। पंजीकृत व्यक्तियों के फेस डेटा पर कोई असर नहीं पड़ेगा।
@@ -1262,7 +1262,7 @@ export default function LiveFeed({ role = 'public' }) {
                 onClick={dismissPurgeWarn}
                 style={{
                   flexShrink: 0,
-                  background: '#ef4444', color: '#fff', border: 'none',
+                  background: 'var(--danger)', color: '#fff', border: 'none',
                   borderRadius: '7px', padding: '6px 16px', cursor: 'pointer',
                   fontSize: '0.8rem', fontWeight: 700,
                 }}
@@ -1389,7 +1389,7 @@ export default function LiveFeed({ role = 'public' }) {
                       }}>
                       <span style={{
                         width: '6px', height: '6px', borderRadius: '50%', display: 'inline-block', flexShrink: 0,
-                        background: isLive ? (isSelected ? 'rgba(255,255,255,0.9)' : '#22c55e') : 'var(--border-strong)',
+                        background: isLive ? (isSelected ? 'rgba(255,255,255,0.9)' : 'var(--success)') : 'var(--border-strong)',
                         boxShadow: isLive && !isSelected ? '0 0 6px rgba(34,197,94,0.6)' : 'none',
                         animation: isLive ? 'live-pulse 1.4s ease-in-out infinite' : 'none',
                       }} />
@@ -1451,19 +1451,19 @@ export default function LiveFeed({ role = 'public' }) {
                   height: '56px',
                   borderRadius: '12px',
                   background: 'linear-gradient(135deg, var(--danger-soft) 0%, var(--surface-2) 100%)',
-                  border: '2px solid #fca5a5',
+                  border: '2px solid var(--danger)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   fontSize: '1.4rem',
-                  color: '#ef4444',
+                  color: 'var(--danger)',
                   boxShadow: '0 4px 12px rgba(239, 68, 68, 0.15)'
                 }}>
                   ■
                 </div>
                 <div style={{ textAlign: 'center' }}>
                   <p style={{
-                    color: '#ef4444',
+                    color: 'var(--danger)',
                     fontWeight: 800,
                     fontSize: '0.95rem',
                     margin: '0 0 6px',
@@ -1538,12 +1538,12 @@ export default function LiveFeed({ role = 'public' }) {
                   height: '56px',
                   borderRadius: '12px',
                   background: 'linear-gradient(135deg, var(--danger-soft) 0%, var(--surface-2) 100%)',
-                  border: '2px solid #fca5a5',
+                  border: '2px solid var(--danger)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   fontSize: '1.6rem',
-                  color: '#ef4444',
+                  color: 'var(--danger)',
                   boxShadow: '0 4px 12px rgba(239, 68, 68, 0.15)',
                   animation: 'alert-flash 2s ease-in-out infinite',
                   willChange: 'box-shadow'
@@ -1552,7 +1552,7 @@ export default function LiveFeed({ role = 'public' }) {
                 </div>
                 <div style={{ textAlign: 'center' }}>
                   <p style={{
-                    color: '#ef4444',
+                    color: 'var(--danger)',
                     fontWeight: 800,
                     fontSize: '0.95rem',
                     margin: '0 0 6px',
@@ -1631,7 +1631,7 @@ export default function LiveFeed({ role = 'public' }) {
                   width: '8px',
                   height: '8px',
                   borderRadius: '50%',
-                  background: '#ef4444',
+                  background: 'var(--danger)',
                   display: 'inline-block',
                   animation: 'live-pulse 1.4s ease-in-out infinite',
                   boxShadow: '0 0 8px rgba(239, 68, 68, 0.8)',
@@ -1663,7 +1663,7 @@ export default function LiveFeed({ role = 'public' }) {
                 position: 'absolute',
                 top: '12px',
                 right: '12px',
-                background: 'rgba(61, 122, 46, 0.9)',
+                background: 'var(--accent-strong)',
                 backdropFilter: 'blur(8px)',
                 padding: '6px 12px',
                 borderRadius: '999px',
@@ -1675,7 +1675,7 @@ export default function LiveFeed({ role = 'public' }) {
                 border: '1px solid rgba(255, 255, 255, 0.15)',
                 animation: 'detection-slide-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) both',
                 zIndex: 20,
-                boxShadow: '0 4px 12px rgba(61, 122, 46, 0.25)',
+                boxShadow: '0 4px 12px var(--accent-ring)',
                 willChange: 'opacity'
               }}>
                 {status.faces_detected} {status.faces_detected === 1 ? 'Face' : 'Faces'}
@@ -1877,9 +1877,9 @@ export default function LiveFeed({ role = 'public' }) {
                     fontSize: '0.78rem',
                     fontWeight: 800,
                     color: f.status === 'known'
-                      ? (f.person_type === 'suspect' ? '#f59e0b' : f.person_type === 'scammer' ? '#ef4444' : 'var(--accent)')
-                      : f.status === 'uncertain' ? '#f59e0b'
-                      : '#ef4444',
+                      ? (f.person_type === 'suspect' ? 'var(--warning)' : f.person_type === 'scammer' ? 'var(--danger)' : 'var(--accent)')
+                      : f.status === 'uncertain' ? 'var(--warning)'
+                      : 'var(--danger)',
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
@@ -1947,14 +1947,14 @@ export default function LiveFeed({ role = 'public' }) {
             <div style={{
               padding: '10px 14px', flexShrink: 0,
               background: 'linear-gradient(135deg, rgba(14,165,233,0.12) 0%, var(--surface-2) 100%)',
-              borderBottom: '1.5px solid #0ea5e9',
+              borderBottom: '1.5px solid var(--accent)',
             }}>
               <div style={{
-                fontSize: '0.6rem', fontWeight: 800, color: '#0ea5e9',
+                fontSize: '0.6rem', fontWeight: 800, color: 'var(--accent)',
                 letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '8px',
                 display: 'flex', alignItems: 'center', gap: '6px',
               }}>
-                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#0ea5e9', animation: 'live-pulse 1.4s ease-in-out infinite' }} />
+                <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent)', animation: 'live-pulse 1.4s ease-in-out infinite' }} />
                 Detected Objects
               </div>
               {(status?.live_objects?.length > 0) ? status.live_objects.map((o, i) => {
@@ -1967,7 +1967,7 @@ export default function LiveFeed({ role = 'public' }) {
                   }}>
                     <span style={{
                       fontSize: '0.78rem', fontWeight: 800,
-                      color: o.matched_name ? '#d946ef' : '#0ea5e9',
+                      color: o.matched_name ? 'var(--secondary)' : 'var(--accent)',
                       whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '120px',
                     }}>
                       {label}
@@ -1985,8 +1985,8 @@ export default function LiveFeed({ role = 'public' }) {
                         title="Name this object for future re-identification"
                         style={{
                           flexShrink: 0, padding: '3px 8px', borderRadius: '6px',
-                          border: '1.5px solid #0ea5e9', background: 'rgba(14,165,233,0.1)',
-                          color: '#0ea5e9', fontSize: '0.65rem', fontWeight: 800, cursor: 'pointer',
+                          border: '1.5px solid var(--accent)', background: 'rgba(14,165,233,0.1)',
+                          color: 'var(--accent)', fontSize: '0.65rem', fontWeight: 800, cursor: 'pointer',
                           fontFamily: 'inherit', letterSpacing: '0.3px', textTransform: 'uppercase',
                           whiteSpace: 'nowrap',
                         }}
@@ -2148,7 +2148,7 @@ export default function LiveFeed({ role = 'public' }) {
                 const isSuspect = d.person_type === 'suspect'
                 const isScammer = d.person_type === 'scammer'
                 const alertBg   = isScammer ? 'linear-gradient(135deg, var(--danger-soft) 0%, var(--surface-2) 100%)' : isSuspect ? 'linear-gradient(135deg, var(--warning-soft) 0%, var(--surface-2) 100%)' : 'linear-gradient(135deg, var(--accent-soft) 0%, var(--surface-2) 100%)'
-                const alertBorder = isScammer ? '#fca5a5' : isSuspect ? '#fcd34d' : 'var(--border)'
+                const alertBorder = isScammer ? 'var(--danger)' : isSuspect ? 'var(--warning)' : 'var(--border)'
                 return (
                   <div key={d.id ?? i} className="det-item" style={{
                     background: alertBg,
@@ -2168,7 +2168,7 @@ export default function LiveFeed({ role = 'public' }) {
                       ? '0 4px 12px rgba(239, 68, 68, 0.15)'
                       : isSuspect
                       ? '0 4px 12px rgba(245, 158, 11, 0.15)'
-                      : '0 4px 12px rgba(61, 122, 46, 0.15)'
+                      : '0 4px 12px var(--accent-soft)'
                     e.currentTarget.style.transform = 'translateX(2px)'
                   }}
                   onMouseOut={e => {
@@ -2203,8 +2203,8 @@ export default function LiveFeed({ role = 'public' }) {
                             flexShrink: 0,
                             padding: '2px 6px',
                             borderRadius: '4px',
-                            background: isScammer ? '#fecaca' : '#fef3c7',
-                            color: isScammer ? '#dc2626' : '#92400e',
+                            background: isScammer ? 'var(--danger)' : 'var(--warning-soft)',
+                            color: isScammer ? 'var(--danger)' : 'var(--warning)',
                             textTransform: 'uppercase',
                             letterSpacing: '0.3px'
                           }}>
@@ -2252,11 +2252,11 @@ export default function LiveFeed({ role = 'public' }) {
                       </button>
                     ) : d.similarity_score != null && (
                       <span style={{
-                        color: d.similarity_score >= 0.7 ? '#22c55e' : '#f59e0b',
+                        color: d.similarity_score >= 0.7 ? 'var(--success)' : 'var(--warning)',
                         fontSize: '0.7rem',
                         fontWeight: 800,
                         background: 'var(--surface)',
-                        border: `1.5px solid ${d.similarity_score >= 0.7 ? '#86efac' : '#fcd34d'}`,
+                        border: `1.5px solid ${d.similarity_score >= 0.7 ? 'var(--success)' : 'var(--warning)'}`,
                         padding: '3px 7px',
                         borderRadius: '5px',
                         flexShrink: 0,
@@ -2345,9 +2345,9 @@ function InfoRow({ label, value, ok }) {
         fontSize: '0.8rem',
         fontWeight: 800,
         color: ok === true
-          ? '#22c55e'
+          ? 'var(--success)'
           : ok === false
-          ? '#ef4444'
+          ? 'var(--danger)'
           : 'var(--text-muted)',
         letterSpacing: '0.3px',
         textTransform: 'uppercase'

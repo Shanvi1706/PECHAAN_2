@@ -28,6 +28,7 @@ import numpy as np
 
 from .config import load_config, VideoAnalysisConfig
 from .detector import MultiPersonPoseDetector
+from .box_draw import BOX_COLORS, draw_box
 from ..services.adapters.hand_object_detector import HandObjectDetectorAdapter, is_available as hand_object_available
 from ..services.hand_object_normalizer import normalize as normalize_hand_object
 from ..services.adapters.object_detector import ObjectDetectorAdapter, is_available as object_detector_available
@@ -54,23 +55,6 @@ def _get_pose_detector(config: VideoAnalysisConfig) -> MultiPersonPoseDetector:
             _pose_detector = MultiPersonPoseDetector(config)
             _pose_detector_config = config
         return _pose_detector
-
-
-_BOX_COLORS = {
-    "pose": (34, 197, 94),      # green
-    "hand": (59, 130, 246),     # blue
-    "object": (14, 165, 233),   # cyan
-    "named": (217, 70, 239),    # magenta — a matched named object
-}
-
-
-def _draw_box(frame: np.ndarray, bbox, color, label: str) -> None:
-    x1, y1, x2, y2 = [int(c) for c in bbox]
-    cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
-    if label:
-        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
-        cv2.rectangle(frame, (x1, max(0, y1 - th - 8)), (x1 + tw + 6, y1), color, -1)
-        cv2.putText(frame, label, (x1 + 3, max(12, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
 
 
 def analyze_image(frame_bgr: np.ndarray, enabled_stages: Dict[str, bool]) -> Dict[str, Any]:
@@ -100,7 +84,7 @@ def analyze_image(frame_bgr: np.ndarray, enabled_stages: Dict[str, bool]) -> Dic
                     "bbox": [round(float(c), 2) for c in p["bbox"]],
                     "confidence": round(float(p["conf"]), 3),
                 })
-                _draw_box(annotated, p["bbox"], _BOX_COLORS["pose"], f"person {p['conf']:.2f}")
+                draw_box(annotated, p["bbox"], BOX_COLORS["pose"], f"person {p['conf']:.2f}")
         except Exception as e:
             logger.warning("analyze_image pose stage error: %s", e)
 
@@ -114,9 +98,9 @@ def analyze_image(frame_bgr: np.ndarray, enabled_stages: Dict[str, bool]) -> Dic
                 for rec in records:
                     hand_object_detections.append(rec.to_dict())
                     label = f"{rec.side} hand · {rec.contact_state}"
-                    _draw_box(annotated, rec.bbox, _BOX_COLORS["hand"], label)
+                    draw_box(annotated, rec.bbox, BOX_COLORS["hand"], label)
                     if rec.object_bbox:
-                        _draw_box(annotated, rec.object_bbox, _BOX_COLORS["hand"], "held object")
+                        draw_box(annotated, rec.object_bbox, BOX_COLORS["hand"], "held object")
         except Exception as e:
             logger.warning("analyze_image hand_object stage error: %s", e)
 
@@ -130,8 +114,8 @@ def analyze_image(frame_bgr: np.ndarray, enabled_stages: Dict[str, bool]) -> Dic
                 for rec in records:
                     object_detections.append(rec.to_dict())
                     label = rec.matched_name or rec.class_label
-                    color = _BOX_COLORS["named"] if rec.matched_name else _BOX_COLORS["object"]
-                    _draw_box(annotated, rec.bbox, color, f"{label} {rec.confidence:.2f}")
+                    color = BOX_COLORS["named"] if rec.matched_name else BOX_COLORS["object"]
+                    draw_box(annotated, rec.bbox, color, f"{label} {rec.confidence:.2f}")
         except Exception as e:
             logger.warning("analyze_image object_detector stage error: %s", e)
 

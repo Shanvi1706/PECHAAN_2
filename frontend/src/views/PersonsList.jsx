@@ -152,10 +152,10 @@ function PageBtn({ onClick, disabled, children }) {
 function ActionBtn({ variant, onClick, flex, children }) {
   const [hov, setHov] = useState(false)
   const cfg = {
-    cyan:  { bg: '#e0f7ff', bgH: '#bae6fd', border: 'var(--accent)', color: 'var(--accent-strong)' },
-    slate: { bg: 'var(--surface-2)', bgH: 'var(--surface-3)', border: 'var(--border)', color: hov ? '#0f172a' : 'var(--text-muted)' },
-    amber: { bg: '#fffbeb', bgH: '#fef3c7', border: '#fcd34d', color: '#d97706' },
-    red:   { bg: '#fef2f2', bgH: '#fee2e2', border: '#fecaca', color: '#ef4444' },
+    cyan:  { bg: 'var(--info-soft)', bgH: 'var(--info-soft)', border: 'var(--accent)', color: 'var(--accent-strong)' },
+    slate: { bg: 'var(--surface-2)', bgH: 'var(--surface-3)', border: 'var(--border)', color: hov ? 'var(--text)' : 'var(--text-muted)' },
+    amber: { bg: 'var(--warning-soft)', bgH: 'var(--warning-soft)', border: 'var(--warning)', color: 'var(--warning)' },
+    red:   { bg: 'var(--danger-soft)', bgH: 'var(--danger-soft)', border: 'var(--danger)', color: 'var(--danger)' },
   }[variant]
   return (
     <button onClick={onClick}
@@ -180,9 +180,9 @@ function ActionBtn({ variant, onClick, flex, children }) {
 
 function StatusBadge({ status }) {
   const cfg = {
-    known:     { bg: '#e0f7ff', border: 'var(--accent)',  color: 'var(--accent-strong)' },
-    uncertain: { bg: '#fffbeb', border: '#fde68a',  color: '#d97706' },
-    unknown:   { bg: '#fef2f2', border: '#fecaca',  color: '#ef4444' },
+    known:     { bg: 'var(--info-soft)', border: 'var(--accent)',  color: 'var(--accent-strong)' },
+    uncertain: { bg: 'var(--warning-soft)', border: 'var(--warning)',  color: 'var(--warning)' },
+    unknown:   { bg: 'var(--danger-soft)', border: 'var(--danger)',  color: 'var(--danger)' },
   }[status] || { bg: 'var(--surface-2)', border: 'var(--border)', color: 'var(--text-muted)' }
   return (
     <span style={{
@@ -202,19 +202,18 @@ function ModalOverlay({ children, onClose, wide }) {
     <div
       style={{
         position: 'fixed', inset: 0, zIndex: 200,
-        background: 'rgba(0,0,0,0.45)',
+        background: 'var(--overlay)', backdropFilter: 'blur(12px) saturate(140%)', WebkitBackdropFilter: 'blur(12px) saturate(140%)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         padding: '24px',
         animation: 'modal-bg-in 0.18s ease both',
       }}
       onClick={e => e.target === e.currentTarget && onClose?.()}
     >
-      <div style={{
-        background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '14px',
+      <div className="glass-panel" style={{
         padding: '28px', width: '100%',
         maxWidth: wide ? '700px' : '490px',
         maxHeight: '88vh', overflowY: 'auto',
-        boxShadow: '0 20px 60px rgba(0,0,0,0.15)',
+        borderTop: '2px solid var(--accent)',
         animation: 'modal-in 0.18s ease both',
       }}>
         {children}
@@ -243,13 +242,12 @@ function PersonCard({ person, onAddPhotos, onArchive, onViewLog, onTransfer, onE
   ]
 
   return (
-    <div onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
+    <CardRaised onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
       style={{
-        background: 'var(--surface)', border: `1px solid ${hov ? 'var(--accent)' : 'var(--border)'}`,
-        borderRadius: '12px', padding: '18px',
+        border: `1px solid ${hov ? 'var(--accent)' : 'var(--glass-border)'}`,
+        padding: '18px',
         display: 'flex', flexDirection: 'column', gap: '12px',
         transform: hov ? 'translateY(-2px)' : 'translateY(0)',
-        boxShadow: hov ? '0 8px 24px rgba(61,122,46,0.1)' : '0 1px 3px rgba(0,0,0,0.04)',
         transition: 'border-color 200ms, transform 200ms, box-shadow 200ms',
       }}>
       {/* Avatar + identity */}
@@ -345,7 +343,7 @@ function PersonCard({ person, onAddPhotos, onArchive, onViewLog, onTransfer, onE
           </span>
         )}
       </div>
-    </div>
+    </CardRaised>
   )
 }
 
@@ -355,7 +353,7 @@ const chip = {
 }
 const chipWarn = {
   fontSize: '0.65rem', fontWeight: 600, padding: '2px 8px', borderRadius: '9999px',
-  background: '#fffbeb', color: '#d97706', border: '1px solid #fcd34d',
+  background: 'var(--warning-soft)', color: 'var(--warning)', border: '1px solid var(--warning)',
 }
 
 /* ── Add Photos modal ──────────────────────────────────────────────────────── */
@@ -428,9 +426,9 @@ function AddPhotosModal({ person, onClose, onDone }) {
         {result && (
           <div style={{
             padding: '10px 14px', borderRadius: '8px', fontSize: '0.82rem', fontWeight: 500,
-            background: result.accepted > 0 ? '#e0f7ff' : '#fef2f2',
-            border: `1px solid ${result.accepted > 0 ? 'var(--accent)' : '#fecaca'}`,
-            color: result.accepted > 0 ? 'var(--accent-strong)' : '#ef4444',
+            background: result.accepted > 0 ? 'var(--info-soft)' : 'var(--danger-soft)',
+            border: `1px solid ${result.accepted > 0 ? 'var(--accent)' : 'var(--danger)'}`,
+            color: result.accepted > 0 ? 'var(--accent-strong)' : 'var(--danger)',
           }}>
             {result.accepted > 0 && `${result.accepted} photo${result.accepted > 1 ? 's' : ''} added`}
             {result.rejected > 0 && ` · ${result.rejected} rejected`}
@@ -470,7 +468,7 @@ function AddPhotosModal({ person, onClose, onDone }) {
             style={{
               border: `2px dashed ${dragging ? 'var(--accent)' : 'var(--border)'}`,
               borderRadius: '10px', padding: '26px', textAlign: 'center', cursor: 'pointer',
-              background: dragging ? 'rgba(61,122,46,0.04)' : 'var(--surface-2)',
+              background: dragging ? 'var(--accent-soft)' : 'var(--surface-2)',
               transition: 'border-color 200ms, background 200ms',
             }}
           >
@@ -495,18 +493,18 @@ function AddPhotosModal({ person, onClose, onDone }) {
             {files.map((f, i) => (
               <div key={i} style={{
                 position: 'relative', aspectRatio: '1', borderRadius: '6px', overflow: 'hidden',
-                border: `1px solid ${f.status === 'ok' ? '#86efac' : f.status === 'err' ? '#fca5a5' : 'var(--border)'}`,
+                border: `1px solid ${f.status === 'ok' ? 'var(--success)' : f.status === 'err' ? 'var(--danger)' : 'var(--border)'}`,
               }}>
                 <img src={f.preview} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 {f.status === 'ok' && (
                   <div style={{ position: 'absolute', inset: 0, background: 'rgba(34,197,94,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <span style={{ fontSize: '1.1rem', color: '#22c55e', fontWeight: 700 }}>✓</span>
+                    <span style={{ fontSize: '1.1rem', color: 'var(--success)', fontWeight: 700 }}>✓</span>
                   </div>
                 )}
                 {f.status === 'err' && (
                   <div title={f.reason} style={{ position: 'absolute', inset: 0, background: 'rgba(239,68,68,0.2)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', cursor: 'help', gap: '2px' }}>
-                    <span style={{ fontSize: '1.1rem', color: '#ef4444', fontWeight: 700 }}>✗</span>
-                    <span style={{ fontSize: '0.55rem', color: '#ef4444', textAlign: 'center', padding: '0 3px', lineHeight: 1.2 }}>
+                    <span style={{ fontSize: '1.1rem', color: 'var(--danger)', fontWeight: 700 }}>✗</span>
+                    <span style={{ fontSize: '0.55rem', color: 'var(--danger)', textAlign: 'center', padding: '0 3px', lineHeight: 1.2 }}>
                       {f.reason}
                     </span>
                   </div>
@@ -625,10 +623,10 @@ function LogModal({ person, onClose }) {
           <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
             {[
               { label: 'Total Events', value: total,      color: 'var(--accent)' },
-              { label: 'Entries',      value: entryCount, color: '#22c55e' },
+              { label: 'Entries',      value: entryCount, color: 'var(--success)' },
               { label: 'Detections',   value: detectionCount, color: 'var(--text-muted)' },
               { label: 'Avg Confidence', value: `${(avgConf * 100).toFixed(0)}%`,
-                color: avgConf >= 0.7 ? '#22c55e' : '#f59e0b' },
+                color: avgConf >= 0.7 ? 'var(--success)' : 'var(--warning)' },
             ].map(({ label, value, color }, i, arr) => (
               <div key={label} style={{
                 flex: 1, textAlign: 'center', padding: '11px 4px',
@@ -694,7 +692,7 @@ function LogModal({ person, onClose }) {
                   {/* Timeline dot */}
                   <div style={{
                     width: '8px', height: '8px', borderRadius: '50%', flexShrink: 0,
-                    background: log.event_type === 'entry' ? '#22c55e' : 'var(--border-strong)',
+                    background: log.event_type === 'entry' ? 'var(--success)' : 'var(--border-strong)',
                     boxShadow: log.event_type === 'entry' ? '0 0 5px rgba(34,197,94,0.45)' : 'none',
                   }} />
 
@@ -718,12 +716,12 @@ function LogModal({ person, onClose }) {
                         <div style={{
                           height: '100%', borderRadius: '2px',
                           width: `${(log.similarity_score * 100).toFixed(0)}%`,
-                          background: log.similarity_score >= 0.7 ? '#22c55e' : '#f59e0b',
+                          background: log.similarity_score >= 0.7 ? 'var(--success)' : 'var(--warning)',
                         }} />
                       </div>
                       <span style={{
                         fontSize: '0.72rem', fontWeight: 700, flexShrink: 0,
-                        color: log.similarity_score >= 0.7 ? '#22c55e' : '#f59e0b',
+                        color: log.similarity_score >= 0.7 ? 'var(--success)' : 'var(--warning)',
                       }}>
                         {(log.similarity_score * 100).toFixed(1)}%
                       </span>
@@ -739,7 +737,7 @@ function LogModal({ person, onClose }) {
                       fontSize: '0.58rem', fontWeight: 700, letterSpacing: '0.06em',
                       textTransform: 'uppercase', padding: '2px 7px', borderRadius: '999px',
                       background: log.event_type === 'entry' ? 'rgba(34,197,94,0.1)' : 'var(--surface-3)',
-                      color: log.event_type === 'entry' ? '#22c55e' : 'var(--text-subtle)',
+                      color: log.event_type === 'entry' ? 'var(--success)' : 'var(--text-subtle)',
                       border: `1px solid ${log.event_type === 'entry' ? 'rgba(34,197,94,0.2)' : 'var(--border)'}`,
                     }}>
                       {log.event_type}
@@ -1060,7 +1058,7 @@ function EditModal({ person, onClose, onDone }) {
           </>
         )}
 
-        {err && <div style={{ color: '#dc2626', fontSize: '0.8rem', fontWeight: 600 }}>{err}</div>}
+        {err && <div style={{ color: 'var(--danger)', fontSize: '0.8rem', fontWeight: 600 }}>{err}</div>}
         <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
           <GhostBtn onClick={onClose} disabled={busy}>Cancel</GhostBtn>
           <PrimaryBtn onClick={submit} disabled={busy}>{busy ? 'Saving…' : 'Save'}</PrimaryBtn>
@@ -1229,9 +1227,9 @@ function ImportDataFlow({ onBack, onDone }) {
               <span style={{ color: 'var(--text-subtle)', fontWeight: 500 }}>({preview.sheet_used})</span>
             </div>
             <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '6px' }}>
-              {preview.total_rows} row(s) found · <strong style={{ color: '#16a34a' }}>{preview.will_create} to create</strong>
-              {' · '}<strong style={{ color: '#d97706' }}>{preview.will_update} to update</strong>
-              {preview.errors.length > 0 && <> · <strong style={{ color: '#ef4444' }}>{preview.errors.length} skipped</strong></>}
+              {preview.total_rows} row(s) found · <strong style={{ color: 'var(--success)' }}>{preview.will_create} to create</strong>
+              {' · '}<strong style={{ color: 'var(--warning)' }}>{preview.will_update} to update</strong>
+              {preview.errors.length > 0 && <> · <strong style={{ color: 'var(--danger)' }}>{preview.errors.length} skipped</strong></>}
             </div>
           </div>
           {preview.errors.length > 0 && (
@@ -1251,7 +1249,7 @@ function ImportDataFlow({ onBack, onDone }) {
 
       {stage === 'unrecognized' && preview && (
         <>
-          <div style={{ padding: '12px 14px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '0.8rem' }}>
+          <div style={{ padding: '12px 14px', borderRadius: '8px', background: 'var(--danger-soft)', border: '1px solid var(--danger)', color: 'var(--danger)', fontSize: '0.8rem' }}>
             Couldn't detect a known roster format (Apprentice Nominal Roll / Outsourcing Token List / IP RollReport).
           </div>
           {preview.headers_found?.length > 0 && (
@@ -1271,7 +1269,7 @@ function ImportDataFlow({ onBack, onDone }) {
 
       {stage === 'error' && (
         <>
-          <div style={{ color: '#dc2626', fontSize: '0.85rem' }}>{errMsg}</div>
+          <div style={{ color: 'var(--danger)', fontSize: '0.85rem' }}>{errMsg}</div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <GhostBtn onClick={onBack}>← Back</GhostBtn>
             <GhostBtn onClick={() => setStage('pick')}>Try again</GhostBtn>
@@ -1281,7 +1279,7 @@ function ImportDataFlow({ onBack, onDone }) {
 
       {stage === 'result' && result && (
         <>
-          <div style={{ padding: '12px 14px', borderRadius: '8px', background: '#e0f7ff', border: '1px solid var(--accent)', color: 'var(--accent-strong)', fontSize: '0.85rem', fontWeight: 600 }}>
+          <div style={{ padding: '12px 14px', borderRadius: '8px', background: 'var(--info-soft)', border: '1px solid var(--accent)', color: 'var(--accent-strong)', fontSize: '0.85rem', fontWeight: 600 }}>
             ✓ {result.created} created · {result.updated} updated
             {result.errors?.length > 0 && ` · ${result.errors.length} error(s)`}
           </div>
@@ -1443,7 +1441,7 @@ function ImportPhotosFlow({ onBack, onDone }) {
 
       {stage === 'error' && (
         <>
-          <div style={{ color: '#dc2626', fontSize: '0.85rem' }}>{errMsg}</div>
+          <div style={{ color: 'var(--danger)', fontSize: '0.85rem' }}>{errMsg}</div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <GhostBtn onClick={onBack}>← Back</GhostBtn>
             <GhostBtn onClick={() => setStage('pick')}>Try again</GhostBtn>
@@ -1453,7 +1451,7 @@ function ImportPhotosFlow({ onBack, onDone }) {
 
       {stage === 'result' && (
         <>
-          <div style={{ padding: '12px 14px', borderRadius: '8px', background: '#e0f7ff', border: '1px solid var(--accent)', color: 'var(--accent-strong)', fontSize: '0.85rem', fontWeight: 600 }}>
+          <div style={{ padding: '12px 14px', borderRadius: '8px', background: 'var(--info-soft)', border: '1px solid var(--accent)', color: 'var(--accent-strong)', fontSize: '0.85rem', fontWeight: 600 }}>
             ✓ {matched.length} matched ({totalAccepted} photo(s) added) · {skipped.length} already had photos
           </div>
 
@@ -1469,7 +1467,7 @@ function ImportPhotosFlow({ onBack, onDone }) {
           )}
 
           {ambiguous.length > 0 && (
-            <details style={{ fontSize: '0.75rem', color: '#92400e' }}>
+            <details style={{ fontSize: '0.75rem', color: 'var(--warning)' }}>
               <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{ambiguous.length} ambiguous — matched more than one person, skipped rather than guessing</summary>
               <div style={{ maxHeight: '120px', overflowY: 'auto', marginTop: '6px' }}>
                 {ambiguous.map((r, i) => <div key={i}>{r.group} — tried: {r.candidates_tried.join(', ')}</div>)}
@@ -1487,7 +1485,7 @@ function ImportPhotosFlow({ onBack, onDone }) {
           )}
 
           {unmatched.length > 0 && (
-            <details open style={{ fontSize: '0.75rem', color: '#991b1b' }}>
+            <details open style={{ fontSize: '0.75rem', color: 'var(--danger)' }}>
               <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{unmatched.length} unmatched — no person found</summary>
               <div style={{ maxHeight: '160px', overflowY: 'auto', marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                 {unmatched.map((r, i) => (
@@ -1697,17 +1695,17 @@ export default function PersonsList() {
         {!loading && persons.length > 0 && (
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
             <StatPill label="Total" value={persons.length} color="var(--text-muted)" onClick={() => setStatusF('')} active={!statusF} />
-            <StatPill label="Complete" value={statusCounts.complete} color="#16a34a" onClick={() => setStatusF(statusF === 'complete' ? '' : 'complete')} active={statusF === 'complete'} />
-            <StatPill label="Photo Pending" value={statusCounts.pending_face} color="#d97706" onClick={() => setStatusF(statusF === 'pending' ? '' : 'pending')} active={statusF === 'pending'} />
-            <StatPill label="Details Pending" value={statusCounts.pending_details} color="#ef4444" onClick={() => setStatusF(statusF === 'pending' ? '' : 'pending')} active={statusF === 'pending'} />
-            <StatPill label="Unique ID Missing" value={numMissingCount} color="#dc2626" onClick={() => setMissingF(v => v === 'number' ? '' : 'number')} active={missingF === 'number'} />
-            <StatPill label="Phone Missing" value={phoneMissingCount} color="#dc2626" onClick={() => setMissingF(v => v === 'phone' ? '' : 'phone')} active={missingF === 'phone'} />
+            <StatPill label="Complete" value={statusCounts.complete} color="var(--success)" onClick={() => setStatusF(statusF === 'complete' ? '' : 'complete')} active={statusF === 'complete'} />
+            <StatPill label="Photo Pending" value={statusCounts.pending_face} color="var(--warning)" onClick={() => setStatusF(statusF === 'pending' ? '' : 'pending')} active={statusF === 'pending'} />
+            <StatPill label="Details Pending" value={statusCounts.pending_details} color="var(--danger)" onClick={() => setStatusF(statusF === 'pending' ? '' : 'pending')} active={statusF === 'pending'} />
+            <StatPill label="Unique ID Missing" value={numMissingCount} color="var(--danger)" onClick={() => setMissingF(v => v === 'number' ? '' : 'number')} active={missingF === 'number'} />
+            <StatPill label="Phone Missing" value={phoneMissingCount} color="var(--danger)" onClick={() => setMissingF(v => v === 'phone' ? '' : 'phone')} active={missingF === 'phone'} />
           </div>
         )}
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
           <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search ID, name, number…"
             style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '8px',
-              padding: '9px 14px', color: 'var(--text)', fontSize: '0.83rem', outline: 'none', width: '230px' }}
+              padding: '9px 14px', color: 'var(--text)', fontSize: '0.83rem', outline: 'none', flex: '1 1 200px', maxWidth: '230px' }}
             onFocus={e => e.target.style.borderColor = 'var(--accent)'} onBlur={e => e.target.style.borderColor = 'var(--border)'} />
           <GhostBtn onClick={() => setShowImport(true)}><Upload size={14} strokeWidth={2} /> Import</GhostBtn>
           <PrimaryBtn onClick={() => setShowReport(true)}><Download size={14} strokeWidth={2} /> Export / Report</PrimaryBtn>
@@ -1849,19 +1847,19 @@ function ArchiveModal({ person, busy, onClose, onConfirm }) {
   return (
     <ModalOverlay onClose={busy ? undefined : onClose}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', alignItems: 'center', textAlign: 'center' }}>
-        <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: '#fffbeb', border: '1px solid #fcd34d',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.3rem', color: '#d97706' }}>⌬</div>
+        <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'var(--warning-soft)', border: '1px solid var(--warning)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.3rem', color: 'var(--warning)' }}>⌬</div>
         <div>
           <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text)', marginBottom: '8px' }}>Archive Workers</div>
           <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
             Move <span style={{ color: 'var(--text)', fontWeight: 600 }}>{person.name}</span> to the Archived list?
-            <br />Their face data is <b>kept</b> — if seen on camera they appear with an <span style={{ color: '#ea580c', fontWeight: 700 }}>orange box</span>.
+            <br />Their face data is <b>kept</b> — if seen on camera they appear with an <span style={{ color: 'var(--warning)', fontWeight: 700 }}>orange box</span>.
           </div>
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
           <GhostBtn onClick={onClose} disabled={busy}>Cancel</GhostBtn>
           <button onClick={onConfirm} disabled={busy} style={{ padding: '9px 20px', borderRadius: '7px', cursor: busy ? 'not-allowed' : 'pointer',
-            background: '#d97706', color: '#fff', fontSize: '0.82rem', fontWeight: 700, border: 'none', opacity: busy ? 0.6 : 1 }}>
+            background: 'var(--warning)', color: '#fff', fontSize: '0.82rem', fontWeight: 700, border: 'none', opacity: busy ? 0.6 : 1 }}>
             {busy ? 'Archiving…' : 'Archive'}
           </button>
         </div>
@@ -1912,9 +1910,9 @@ function EnrollFingerprintModal({ person, onClose }) {
         {result && (
           <div style={{
             width: '100%', padding: '10px 14px', borderRadius: '8px', fontSize: '0.82rem', fontWeight: 500,
-            background: result.ok ? '#e0f7ff' : '#fef2f2',
-            border: `1px solid ${result.ok ? 'var(--accent)' : '#fecaca'}`,
-            color: result.ok ? 'var(--accent-strong)' : '#ef4444',
+            background: result.ok ? 'var(--info-soft)' : 'var(--danger-soft)',
+            border: `1px solid ${result.ok ? 'var(--accent)' : 'var(--danger)'}`,
+            color: result.ok ? 'var(--accent-strong)' : 'var(--danger)',
           }}>
             {result.message}
           </div>

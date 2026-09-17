@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Button3D, BtnTxt, NeuInput } from '../components/Neumorph.jsx'
 import { Lock, User, LogIn, ScanFace, Cpu, ShieldAlert, Network, Terminal } from 'lucide-react'
 import { useTheme } from '../theme.jsx'
@@ -11,36 +11,51 @@ export default function Login({ onLogin }) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const { isDark } = useTheme()
+  // Same JS-driven responsive convention App.jsx already uses (this
+  // codebase has no CSS media queries) — the two-column tactical layout
+  // otherwise squeezes both sides unreadably narrow below ~768px.
+  const [stacked, setStacked] = useState(() => window.innerWidth < 768)
+  useEffect(() => {
+    const onResize = () => setStacked(window.innerWidth < 768)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   // Cyan/teal "AI console" glow — brighter neon in dark mode, a deeper
   // readable teal in light mode so the HUD accents don't wash out on ivory.
   const glowRgb = isDark ? '0,240,255' : '0,135,160'
   const glow2Rgb = isDark ? '0,255,170' : '13,148,136'
 
+  // Background gradient, card glass tuning, and HUD-tag borders stay
+  // bespoke here (deliberately distinct "tactical console" art direction
+  // from the rest of the app's chrome, already branching on `isDark`) —
+  // but text/muted-text/error colors already have theme tokens, so those
+  // reuse `var(--text)`/`var(--text-muted)`/`var(--danger)` instead of a
+  // second, independently-drifting copy of the same values.
   const palette = isDark ? {
     pageBg: 'radial-gradient(circle at 50% 40%, #0c1524 0%, #04080e 100%)',
     cardBg: 'rgba(10, 18, 30, 0.7)',
     cardShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.7), inset 0 1px 1px rgba(255,255,255,0.05)',
-    text: '#ffffff',
-    textMuted: '#94a3b8',
+    text: 'var(--text)',
+    textMuted: 'var(--text-muted)',
     hudTagBorder: 'rgba(255,255,255,0.1)',
     inputBg: 'rgba(4, 8, 14, 0.6)',
     inputText: '#fff',
-    errBorder: '#ef4444',
-    errBg: 'rgba(239, 68, 68, 0.1)',
-    errText: '#f87171',
+    errBorder: 'var(--danger)',
+    errBg: 'var(--danger-soft)',
+    errText: 'var(--danger)',
   } : {
     pageBg: 'radial-gradient(circle at 50% 40%, #ffffff 0%, #e4edf0 100%)',
     cardBg: 'rgba(255, 255, 255, 0.7)',
     cardShadow: '0 25px 50px -12px rgba(15, 40, 50, 0.18), inset 0 1px 1px rgba(255,255,255,0.6)',
-    text: '#0b1620',
-    textMuted: '#54697a',
+    text: 'var(--text)',
+    textMuted: 'var(--text-muted)',
     hudTagBorder: 'rgba(11,22,32,0.12)',
     inputBg: 'rgba(255,255,255,0.9)',
     inputText: '#0b1620',
-    errBorder: '#dc2626',
-    errBg: 'rgba(220, 38, 38, 0.08)',
-    errText: '#b91c1c',
+    errBorder: 'var(--danger)',
+    errBg: 'var(--danger-soft)',
+    errText: 'var(--danger)',
   }
 
   const handleLogin = async (e) => {
@@ -83,43 +98,47 @@ export default function Login({ onLogin }) {
       <NeuralNetworkBg colorRgb={glowRgb} style={{ position: 'fixed' }} />
       <div className="ai-matrix-grid" style={{ position: 'fixed' }} />
 
-      {/* Single-page content row — no divider, no per-side background */}
+      {/* Single-page content row — no divider, no per-side background.
+          Stacks vertically below ~768px so neither side gets squeezed. */}
       <div style={{
         display: 'flex',
-        flexDirection: 'row',
+        flexDirection: stacked ? 'column' : 'row',
         minHeight: '100vh',
         position: 'relative',
         zIndex: 1,
+        overflowY: stacked ? 'auto' : 'visible',
       }}>
 
       {/* LEFT: Tactical AI Analytics Interface */}
       <div style={{
-        flex: 1.3,
+        flex: stacked ? 'none' : 1.3,
         position: 'relative',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
         gap: '40px',
-        padding: '40px',
+        padding: stacked ? '64px 20px 32px' : '40px',
       }}>
-        {/* Floating abstract target nodes */}
-        <div className="login-enter terminal-mono" style={{
+        {/* Floating abstract target nodes — purely decorative corner
+            flourishes; hidden when stacked so they can't overlap the
+            centered logo/tagline on a narrow, short viewport. */}
+        {!stacked && <div className="login-enter terminal-mono" style={{
           position: 'absolute', top: '15%', left: '10%',
           border: `1px dashed rgba(var(--login-glow-rgb), 0.2)`, padding: '8px',
           color: `rgba(var(--login-glow-rgb), 0.5)`, fontSize: '0.7rem',
           animationDelay: '0.5s',
         }}>
           [NODE_LOC: 45.92.81]
-        </div>
-        <div className="login-enter terminal-mono" style={{
+        </div>}
+        {!stacked && <div className="login-enter terminal-mono" style={{
           position: 'absolute', bottom: '15%', right: '10%',
           border: `1px dashed rgba(var(--login-glow-rgb), 0.2)`, padding: '8px',
           color: `rgba(var(--login-glow-rgb), 0.5)`, fontSize: '0.7rem',
           animationDelay: '0.6s',
         }}>
           [SYS_STAT: SECURE]
-        </div>
+        </div>}
 
         {/* Tech header status metrics */}
         <div className="login-enter" style={{

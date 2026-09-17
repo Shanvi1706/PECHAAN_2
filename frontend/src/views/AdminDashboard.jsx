@@ -428,7 +428,7 @@ function CameraControls() {
           {feedback && (
             <div style={{
               marginTop: '12px', fontSize: '0.8rem', fontWeight: 600,
-              color: feedback.ok ? '#15803d' : '#b91c1c',
+              color: feedback.ok ? 'var(--success)' : 'var(--danger)',
             }}>
               {feedback.ok ? '✓ ' : '✕ '}{feedback.msg}
             </div>
@@ -462,10 +462,10 @@ function CameraControls() {
         ) : cameras.length === 0 ? (
           <div style={{
             background: 'linear-gradient(135deg, var(--warning-soft) 0%, var(--surface-2) 100%)',
-            border: '1.5px solid #fcd34d',
+            border: '1.5px solid var(--warning)',
             borderRadius: '12px',
             padding: '20px 24px',
-            color: '#92400e',
+            color: 'var(--warning)',
             fontSize: '0.9rem',
             animation: 'camera-container-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) both',
             willChange: 'transform, opacity',
@@ -543,7 +543,7 @@ function CameraControls() {
                     width: '12px',
                     height: '12px',
                     borderRadius: '50%',
-                    background: cam.active ? '#22c55e' : 'var(--border-strong)',
+                    background: cam.active ? 'var(--success)' : 'var(--border-strong)',
                     boxShadow: cam.active ? '0 0 0 3px rgba(34, 197, 94, 0.2)' : 'none',
                     flexShrink: 0,
                     animation: cam.active ? 'status-dot-glow 2s ease-in-out infinite' : 'none',
@@ -619,10 +619,10 @@ function CameraControls() {
                     fontSize: '0.75rem',
                     fontWeight: 700,
                     background: cam.active
-                      ? 'linear-gradient(135deg, #dcfce7 0%, #bbf7d0 100%)'
+                      ? 'linear-gradient(135deg, var(--success-soft) 0%, var(--success) 100%)'
                       : 'linear-gradient(135deg, var(--surface-3) 0%, var(--border) 100%)',
-                    color: cam.active ? '#15803d' : 'var(--text-muted)',
-                    border: `1.5px solid ${cam.active ? '#86efac' : 'var(--border-strong)'}`,
+                    color: cam.active ? 'var(--success)' : 'var(--text-muted)',
+                    border: `1.5px solid ${cam.active ? 'var(--success)' : 'var(--border-strong)'}`,
                     boxShadow: cam.active ? '0 2px 8px rgba(34, 197, 94, 0.1)' : 'none',
                     animation: cam.active ? 'status-indicator-pulse 2s ease-in-out infinite' : 'none',
                     willChange: 'opacity, box-shadow',
@@ -645,9 +645,9 @@ function CameraControls() {
                       cursor: busy[cam.id] ? 'not-allowed' : 'pointer',
                       opacity: busy[cam.id] ? 0.65 : 1,
                       background: cam.active
-                        ? 'linear-gradient(135deg, #fee2e2 0%, #fecaca 100%)'
-                        : 'linear-gradient(135deg, #dcfce7 0%, #bbf7d0 100%)',
-                      color: cam.active ? '#b91c1c' : '#15803d',
+                        ? 'linear-gradient(135deg, var(--danger-soft) 0%, var(--danger) 100%)'
+                        : 'linear-gradient(135deg, var(--success-soft) 0%, var(--success) 100%)',
+                      color: cam.active ? 'var(--danger)' : 'var(--success)',
                       transition: 'all 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
                       boxShadow: '0 2px 8px rgba(0, 0, 0, 0.04)',
                       fontFamily: 'inherit',
@@ -699,8 +699,8 @@ function CameraControls() {
                     onMouseOver={e => {
                       if (!busy[cam.id]) {
                         e.currentTarget.style.background = 'linear-gradient(135deg, var(--danger-soft) 0%, var(--surface-2) 100%)'
-                        e.currentTarget.style.borderColor = '#fca5a5'
-                        e.currentTarget.style.color = '#ef4444'
+                        e.currentTarget.style.borderColor = 'var(--danger)'
+                        e.currentTarget.style.color = 'var(--danger)'
                         e.currentTarget.style.boxShadow = '0 4px 12px rgba(239, 68, 68, 0.15)'
                         e.currentTarget.style.transform = 'translateY(-2px)'
                       }
@@ -734,7 +734,7 @@ function CameraControls() {
           border: '1.5px solid var(--accent)',
           animation: 'info-message-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both',
           willChange: 'transform, opacity',
-          boxShadow: '0 2px 8px rgba(61, 122, 46, 0.08), inset 0 0 1px rgba(255, 255, 255, 0.6)',
+          boxShadow: '0 2px 8px var(--accent-soft), inset 0 0 1px rgba(255, 255, 255, 0.6)',
           lineHeight: '1.6'
         }}>
           <span style={{ fontWeight: 700, color: 'var(--accent-strong)' }}>ℹAuto-Refresh:</span> Camera list refreshes every 5 seconds. Stopping a camera pauses face detection and live streaming for that source.

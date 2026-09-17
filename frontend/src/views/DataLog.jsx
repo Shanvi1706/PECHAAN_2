@@ -20,8 +20,8 @@ const fmtTime = iso => iso
   : '—'
 const fmtPct  = v   => v != null ? `${(v * 100).toFixed(1)}%` : '—'
 
-const STATUS_COLOR = { known: 'var(--accent)', uncertain: '#f59e0b', unknown: '#ef4444' }
-const EVENT_COLOR  = { entry: '#22c55e', exit: '#f97316', detection: 'var(--text-subtle)' }
+const STATUS_COLOR = { known: 'var(--accent)', uncertain: 'var(--warning)', unknown: 'var(--danger)' }
+const EVENT_COLOR  = { entry: 'var(--success)', exit: 'var(--warning)', detection: 'var(--text-subtle)' }
 
 /* Build the shared query string for /detections and /detections/export. */
 function buildParams(f, extra = {}) {
@@ -285,14 +285,14 @@ function DetailModal({ log, onClose, onViewLog }) {
             {/* Details */}
             {[
               ['Person',     log.status === 'uncertain' ? `? ${log.person_name}` : log.person_name,
-                           STATUS_COLOR[log.status] || '#0f172a', ''],
+                           STATUS_COLOR[log.status] || 'var(--text)', ''],
               ['Status',     log.status,     STATUS_COLOR[log.status], ''],
               ['Event',      log.event_type, EVENT_COLOR[log.event_type], ''],
               ['Camera',     log.camera_source, 'var(--text-muted)', ''],
               ['Date',       fmtDate(log.detected_at), 'var(--text-muted)', ''],
               ['Time',       fmtTime(log.detected_at), 'var(--text-muted)', ''],
               ['Confidence', fmtPct(log.similarity_score),
-                           log.similarity_score >= 0.8 ? '#22c55e' : 'var(--text-muted)', ''],
+                           log.similarity_score >= 0.8 ? 'var(--success)' : 'var(--text-muted)', ''],
             ].map(([lbl, val, col, icon], idx) => (
               <div key={lbl} style={{
                 display: 'flex',
@@ -357,18 +357,18 @@ function DetailModal({ log, onClose, onViewLog }) {
                   textTransform: 'uppercase',
                   letterSpacing: '0.5px',
                   fontFamily: 'inherit',
-                  boxShadow: '0 2px 8px rgba(61, 122, 46, 0.15)',
+                  boxShadow: '0 2px 8px var(--accent-soft)',
                   animation: 'detail-item-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) 0.5s both',
                   willChange: 'background, box-shadow, transform'
                 }}
                 onMouseOver={e => {
-                  e.currentTarget.style.background = 'linear-gradient(135deg, rgba(61,122,46,0.18) 0%, var(--surface-2) 100%)'
-                  e.currentTarget.style.boxShadow = '0 4px 16px rgba(61, 122, 46, 0.25)'
+                  e.currentTarget.style.background = 'linear-gradient(135deg, var(--accent-soft) 0%, var(--surface-2) 100%)'
+                  e.currentTarget.style.boxShadow = '0 4px 16px var(--accent-ring)'
                   e.currentTarget.style.transform = 'translateY(-2px)'
                 }}
                 onMouseOut={e => {
                   e.currentTarget.style.background = 'linear-gradient(135deg, var(--accent-soft) 0%, var(--surface-2) 100%)'
-                  e.currentTarget.style.boxShadow = '0 2px 8px rgba(61, 122, 46, 0.15)'
+                  e.currentTarget.style.boxShadow = '0 2px 8px var(--accent-soft)'
                   e.currentTarget.style.transform = 'translateY(0)'
                 }}
               >
@@ -564,7 +564,7 @@ export default function DataLog({ role }) {
         }
 
         .det-row:hover {
-          background: linear-gradient(90deg, rgba(61, 122, 46, 0.08) 0%, rgba(61, 122, 46, 0) 100%) !important;
+          background: linear-gradient(90deg, var(--accent-soft) 0%, transparent 100%) !important;
           transform: translateX(2px);
         }
 
@@ -601,7 +601,7 @@ export default function DataLog({ role }) {
 
         {/* ── Top Header Navigation Bar ──────────────────────────────────── */}
         <div style={{
-          padding: '16px 28px',
+          padding: '16px 28px 16px 56px',
           borderBottom: '1px solid var(--border)',
           background: 'var(--surface-2)',
           display: 'flex',
@@ -804,7 +804,7 @@ export default function DataLog({ role }) {
           }}>
             <StatCard label="Detections Today"  value={stats?.total_today}          sub="total events"       accent="var(--accent-strong)" />
             <StatCard label="Unique Persons"     value={stats?.unique_persons_today} sub="recognised today"   accent="var(--accent)" />
-            <StatCard label="Unknown Faces"      value={stats?.unknown_today}        sub="unrecognised today" accent="#ef4444" />
+            <StatCard label="Unknown Faces"      value={stats?.unknown_today}        sub="unrecognised today" accent="var(--danger)" />
             <StatCard label="Most Active Camera" value={stats?.most_active_camera ?? '—'} sub="highest traffic" accent="var(--gold)" />
           </div>
 
@@ -925,8 +925,8 @@ export default function DataLog({ role }) {
                         <td style={{
                           ...cell,
                           color: d.status === 'unknown'
-                            ? '#ef4444'
-                            : d.similarity_score >= 0.8 ? '#22c55e' : 'var(--text-subtle)',
+                            ? 'var(--danger)'
+                            : d.similarity_score >= 0.8 ? 'var(--success)' : 'var(--text-subtle)',
                           fontWeight: 800,
                           fontSize: '0.85rem'
                         }} title={d.status === 'unknown' ? 'Unrecognized confidence — how sure we are this face is not in the database' : 'Match similarity'}>
@@ -960,7 +960,7 @@ export default function DataLog({ role }) {
                               e.currentTarget.style.color = 'var(--accent)'
                               e.currentTarget.style.borderColor = 'var(--accent)'
                               e.currentTarget.style.background = 'linear-gradient(135deg, var(--accent-soft) 0%, var(--surface-2) 100%)'
-                              e.currentTarget.style.boxShadow = '0 2px 8px rgba(61, 122, 46, 0.2)'
+                              e.currentTarget.style.boxShadow = '0 2px 8px var(--accent-soft)'
                               e.currentTarget.style.transform = 'translateY(-2px)'
                             }}
                             onMouseLeave={e => {
@@ -1113,7 +1113,7 @@ const btnPrimary = {
   textTransform: 'uppercase',
   letterSpacing: '0.5px',
   fontFamily: 'inherit',
-  boxShadow: '0 2px 8px rgba(61, 122, 46, 0.3)',
+  boxShadow: '0 2px 8px var(--accent-ring)',
   willChange: 'background, box-shadow, transform'
 }
 
@@ -1227,7 +1227,7 @@ function LateFeeCalcModal({ onClose }) {
       {loading ? (
         <div style={{ padding: '30px', textAlign: 'center', color: 'var(--text-subtle)' }}>Loading…</div>
       ) : error ? (
-        <div style={{ padding: '20px', textAlign: 'center', color: '#ef4444', fontWeight: 600 }}>{error}</div>
+        <div style={{ padding: '20px', textAlign: 'center', color: 'var(--danger)', fontWeight: 600 }}>{error}</div>
       ) : persons.length === 0 ? (
         <div style={{ padding: '30px', textAlign: 'center', color: 'var(--text-subtle)' }}>No fines in this range 🎉</div>
       ) : (
@@ -1256,7 +1256,7 @@ function LateFeeCalcModal({ onClose }) {
                       }}>
                         <span style={{ fontWeight: 600, flex: 1 }}>{fmtDate(d.date)}</span>
                         <span style={{ color: 'var(--text-subtle)' }}>in {d.entry_time || '—'}</span>
-                        <span style={{ color: d.after_cutoff ? '#ef4444' : '#f59e0b' }}>late {d.late_str}</span>
+                        <span style={{ color: d.after_cutoff ? 'var(--danger)' : 'var(--warning)' }}>late {d.late_str}</span>
                         <span style={{ fontWeight: 800, color: 'var(--accent)', minWidth: '46px', textAlign: 'right' }}>₹{d.late_amount}</span>
                       </div>
                     ))}
@@ -1339,7 +1339,7 @@ function RequestPermModal({ persons, onClose }) {
           <input type="file" accept="image/*,.pdf" onChange={e => setFile(e.target.files?.[0] || null)}
             style={{ ...inputStyle, cursor: 'pointer', padding: '7px 10px' }} />
         </Label>
-        {error && <div style={{ color: '#ef4444', fontSize: '0.8rem', fontWeight: 600 }}>{error}</div>}
+        {error && <div style={{ color: 'var(--danger)', fontSize: '0.8rem', fontWeight: 600 }}>{error}</div>}
         <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '4px' }}>
           <button style={btnGhost} onClick={onClose} disabled={busy}>Cancel</button>
           <button style={{ ...btnPrimary, opacity: busy ? 0.6 : 1 }} onClick={submit} disabled={busy}>

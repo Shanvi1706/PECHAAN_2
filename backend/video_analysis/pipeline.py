@@ -69,6 +69,10 @@ class VideoAnalysisPipeline:
         self.snapshots_dir.mkdir(parents=True, exist_ok=True)
 
         self.annotated_video_path = self.output_dir / "annotated.mp4"
+        # Second output video — object detections only (boxes + names), no
+        # pose/skeleton overlay, so it cleanly complements the body/pose
+        # video above instead of duplicating it.
+        self.object_video_path = self.output_dir / "objects.mp4"
 
         self.detector = MultiPersonPoseDetector(config)
         self.track_manager = TrackManager(config)
@@ -161,6 +165,7 @@ class VideoAnalysisPipeline:
 
         # Initialize Video Writer for annotated video
         writer_obj = None
+        objects_writer_obj = None
         if self.config.output.write_annotated_video:
             fourcc_codes = [self.config.output.annotated_codec, "avc1", "mp4v", "XVID"]
             for code in fourcc_codes:
@@ -177,6 +182,24 @@ class VideoAnalysisPipeline:
                         break
                 except Exception:
                     writer_obj = None
+
+            # Second writer, same codec search, for the object-detection-only
+            # video. Independent of whether object detection ends up finding
+            # anything for this job — an empty/no-detections video is still a
+            # valid, honest result, not an error.
+            for code in fourcc_codes:
+                try:
+                    fourcc = cv2.VideoWriter_fourcc(*code)
+                    objects_writer_obj = cv2.VideoWriter(
+                        str(self.object_video_path),
+                        fourcc,
+                        source_fps,
+                        (width, height),
+                    )
+                    if objects_writer_obj.isOpened():
+                        break
+                except Exception:
+                    objects_writer_obj = None
 
         self.writer.open_timeline()
 
@@ -271,6 +294,13 @@ class VideoAnalysisPipeline:
                     )
                     writer_obj.write(annotated_frame)
 
+                if objects_writer_obj is not None:
+                    objects_frame = self.renderer.render_object_frame(
+                        frame=frame,
+                        object_records=self._latest_object_detection_records,
+                    )
+                    objects_writer_obj.write(objects_frame)
+
                 frame_idx += 1
 
                 # Update progress periodically
@@ -292,6 +322,9 @@ class VideoAnalysisPipeline:
             if writer_obj is not None:
                 writer_obj.release()
                 self._optimize_video_for_web(self.annotated_video_path)
+            if objects_writer_obj is not None:
+                objects_writer_obj.release()
+                self._optimize_video_for_web(self.object_video_path)
 
         # Finalize Events & Metrics
         final_ts = frame_idx / source_fps if source_fps > 0 else duration_s

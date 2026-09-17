@@ -29,8 +29,8 @@ const DETAIL_FIELDS   = new Set([
 ])
 
 /* ── Personnel filter panel field styles ────────────────────────────────────── */
-const filterLabelStyle = { fontSize: '0.72rem', fontWeight: 700, color: '#92400e', display: 'block', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.08em' }
-const filterSelectStyle = (minWidth) => ({ border: '1.5px solid #fcd34d', borderRadius: '7px', padding: '8px 10px', fontSize: '0.83rem', color: 'var(--text)', background: 'var(--surface)', outline: 'none', fontFamily: 'inherit', fontWeight: 600, cursor: 'pointer', minWidth: `${minWidth}px` })
+const filterLabelStyle = { fontSize: '0.72rem', fontWeight: 700, color: 'var(--warning)', display: 'block', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.08em' }
+const filterSelectStyle = (minWidth) => ({ border: '1.5px solid var(--warning)', borderRadius: '7px', padding: '8px 10px', fontSize: '0.83rem', color: 'var(--text)', background: 'var(--surface)', outline: 'none', fontFamily: 'inherit', fontWeight: 600, cursor: 'pointer', minWidth: `${minWidth}px` })
 
 /* ── Status config ──────────────────────────────────────────────────────────── */
 const STATUS_CFG = {
@@ -99,13 +99,13 @@ function KpiCard({ label, value, sub, accent, icon }) {
       <div style={{
         fontSize: '1.8rem',
         fontWeight: 800,
-        color: accent || '#0f172a',
+        color: accent || 'var(--text)',
         lineHeight: 1,
         marginTop: '4px',
-        background: accent && accent.startsWith('#') && accent !== '#0f172a' ? `linear-gradient(135deg, ${accent} 0%, ${accent}dd 100%)` : 'none',
-        WebkitBackgroundClip: accent && accent.startsWith('#') && accent !== '#0f172a' ? 'text' : 'unset',
-        WebkitTextFillColor: accent && accent.startsWith('#') && accent !== '#0f172a' ? 'transparent' : 'unset',
-        backgroundClip: accent && accent.startsWith('#') && accent !== '#0f172a' ? 'text' : 'unset',
+        background: accent && accent.startsWith('#') && accent !== 'var(--text)' ? `linear-gradient(135deg, ${accent} 0%, ${accent}dd 100%)` : 'none',
+        WebkitBackgroundClip: accent && accent.startsWith('#') && accent !== 'var(--text)' ? 'text' : 'unset',
+        WebkitTextFillColor: accent && accent.startsWith('#') && accent !== 'var(--text)' ? 'transparent' : 'unset',
+        backgroundClip: accent && accent.startsWith('#') && accent !== 'var(--text)' ? 'text' : 'unset',
         color: accent || 'var(--text)',
       }}>
         {value ?? '—'}
@@ -173,7 +173,7 @@ function ShiftTimeline({ sessions, shiftStartH, shiftEndH }) {
               height: '100%',
               left: `${left}%`,
               width: `${Math.max(width, 0.5)}%`,
-              background: 'linear-gradient(90deg, #22c55e 0%, #16a34a 100%)',
+              background: 'linear-gradient(90deg, var(--success) 0%, var(--success) 100%)',
               borderRadius: '4px',
               title: `${sess.in}–${sess.out} (${sess.duration_str})`,
               boxShadow: '0 2px 8px rgba(34, 197, 94, 0.3)',
@@ -445,9 +445,9 @@ function PersonDetailModal({ record, shift, onClose }) {
                 CSV
               </button>
               <button onClick={exportModalExcel} style={{
-                background: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)',
-                border: '1.5px solid #86efac',
-                color: '#15803d',
+                background: 'linear-gradient(135deg, var(--success-soft) 0%, var(--success-soft) 100%)',
+                border: '1.5px solid var(--success)',
+                color: 'var(--success)',
                 padding: '7px 14px',
                 borderRadius: '8px',
                 fontSize: '0.78rem',
@@ -460,12 +460,12 @@ function PersonDetailModal({ record, shift, onClose }) {
                 willChange: 'background, box-shadow, transform'
               }}
               onMouseOver={e => {
-                e.currentTarget.style.background = 'linear-gradient(135deg, #dcfce7 0%, #bbf7d0 100%)'
+                e.currentTarget.style.background = 'linear-gradient(135deg, var(--success-soft) 0%, var(--success) 100%)'
                 e.currentTarget.style.boxShadow = '0 4px 12px rgba(34, 197, 94, 0.15)'
                 e.currentTarget.style.transform = 'translateY(-2px)'
               }}
               onMouseOut={e => {
-                e.currentTarget.style.background = 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)'
+                e.currentTarget.style.background = 'linear-gradient(135deg, var(--success-soft) 0%, var(--success-soft) 100%)'
                 e.currentTarget.style.boxShadow = 'none'
                 e.currentTarget.style.transform = 'translateY(0)'
               }}
@@ -473,9 +473,9 @@ function PersonDetailModal({ record, shift, onClose }) {
                 Excel
               </button>
               <button onClick={exportModalPDF} style={{
-                background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
-                border: '1.5px solid #93c5fd',
-                color: '#1d4ed8',
+                background: 'linear-gradient(135deg, var(--info-soft) 0%, var(--info-soft) 100%)',
+                border: '1.5px solid var(--info)',
+                color: 'var(--info)',
                 padding: '7px 14px',
                 borderRadius: '8px',
                 fontSize: '0.78rem',
@@ -488,12 +488,12 @@ function PersonDetailModal({ record, shift, onClose }) {
                 willChange: 'background, box-shadow, transform'
               }}
               onMouseOver={e => {
-                e.currentTarget.style.background = 'linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%)'
+                e.currentTarget.style.background = 'linear-gradient(135deg, var(--info-soft) 0%, var(--info-soft) 100%)'
                 e.currentTarget.style.boxShadow = '0 4px 12px rgba(59, 130, 246, 0.15)'
                 e.currentTarget.style.transform = 'translateY(-2px)'
               }}
               onMouseOut={e => {
-                e.currentTarget.style.background = 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)'
+                e.currentTarget.style.background = 'linear-gradient(135deg, var(--info-soft) 0%, var(--info-soft) 100%)'
                 e.currentTarget.style.boxShadow = 'none'
                 e.currentTarget.style.transform = 'translateY(0)'
               }}
@@ -574,7 +574,7 @@ function PersonDetailModal({ record, shift, onClose }) {
                 gap: '12px'
               }}>
                 <span>Shift Timeline</span>
-                <span style={{ color: '#22c55e', fontWeight: 700 }}>■ Working</span>
+                <span style={{ color: 'var(--success)', fontWeight: 700 }}>■ Working</span>
                 <span style={{ color: 'var(--border-strong)', fontWeight: 700 }}>■ Non-Working</span>
               </div>
               <ShiftTimeline
@@ -586,12 +586,12 @@ function PersonDetailModal({ record, shift, onClose }) {
                 <div style={{
                   marginTop: '12px',
                   fontSize: '0.78rem',
-                  color: '#b45309',
+                  color: 'var(--warning)',
                   fontWeight: 700,
-                  backgroundColor: '#fffbeb',
+                  backgroundColor: 'var(--warning-soft)',
                   padding: '8px 12px',
                   borderRadius: '6px',
-                  borderLeft: '3px solid #fcd34d'
+                  borderLeft: '3px solid var(--warning)'
                 }}>
                   {record.notes}
                 </div>
@@ -652,10 +652,10 @@ function PersonDetailModal({ record, shift, onClose }) {
                           <td style={{ padding: '10px 14px', color: 'var(--text-subtle)', fontWeight: 700 }}>
                             {i + 1}
                           </td>
-                          <td style={{ padding: '10px 14px', fontWeight: 800, color: '#15803d' }}>
+                          <td style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--success)' }}>
                             ↙ {to12h(sess.in)}
                           </td>
-                          <td style={{ padding: '10px 14px', fontWeight: 800, color: '#b91c1c' }}>
+                          <td style={{ padding: '10px 14px', fontWeight: 800, color: 'var(--danger)' }}>
                             ↗ {to12h(sess.out)}
                           </td>
                           <td style={{ padding: '10px 14px', fontWeight: 700, color: 'var(--text-muted)' }}>
@@ -749,9 +749,9 @@ function PersonDetailModal({ record, shift, onClose }) {
                               borderRadius: '999px',
                               fontSize: '0.7rem',
                               fontWeight: 800,
-                              background: l.status === 'known' ? '#dcfce7' : '#fef3c7',
-                              color: l.status === 'known' ? '#15803d' : '#b45309',
-                              border: `1px solid ${l.status === 'known' ? '#86efac' : '#fcd34d'}`
+                              background: l.status === 'known' ? 'var(--success-soft)' : 'var(--warning-soft)',
+                              color: l.status === 'known' ? 'var(--success)' : 'var(--warning)',
+                              border: `1px solid ${l.status === 'known' ? 'var(--success)' : 'var(--warning)'}`
                             }}>
                               {l.status === 'known' ? '✓ Known' : 'Unknown'}
                             </span>
@@ -829,9 +829,9 @@ function PendingPermissionsPanel({ role, onChanged }) {
   return (
     <CardRaised style={{ marginBottom: '24px', padding: '18px 20px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '14px' }}>
-        <CalendarClock size={18} strokeWidth={2} color="#b45309" />
+        <CalendarClock size={18} strokeWidth={2} color="var(--warning)" />
         <span style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text)' }}>Late Permission Requests</span>
-        <span style={{ background: '#fef3c7', color: '#92400e', borderRadius: '999px', padding: '2px 10px', fontSize: '0.72rem', fontWeight: 800 }}>
+        <span style={{ background: 'var(--warning-soft)', color: 'var(--warning)', borderRadius: '999px', padding: '2px 10px', fontSize: '0.72rem', fontWeight: 800 }}>
           {pending.length} pending
         </span>
       </div>
@@ -854,12 +854,12 @@ function PendingPermissionsPanel({ role, onChanged }) {
               </a>
             )}
             <button disabled={busyId === p.id} onClick={() => act(p.id, 'approved')} style={{
-              background: 'linear-gradient(135deg,#15803d,#22a34a)', color: '#fff', border: 'none',
+              background: 'linear-gradient(135deg,var(--success),var(--success))', color: '#fff', border: 'none',
               padding: '7px 14px', borderRadius: '8px', cursor: 'pointer', fontWeight: 800, fontSize: '0.78rem',
               opacity: busyId === p.id ? 0.6 : 1,
             }}>Approve</button>
             <button disabled={busyId === p.id} onClick={() => act(p.id, 'rejected')} style={{
-              background: 'var(--surface-3)', color: '#b91c1c', border: '1.5px solid #fca5a5',
+              background: 'var(--surface-3)', color: 'var(--danger)', border: '1.5px solid var(--danger)',
               padding: '7px 14px', borderRadius: '8px', cursor: 'pointer', fontWeight: 800, fontSize: '0.78rem',
               opacity: busyId === p.id ? 0.6 : 1,
             }}>Reject</button>
@@ -1565,7 +1565,7 @@ export default function AttendanceReport({ role } = {}) {
               }}
               onFocus={e => {
                 e.target.style.borderColor = 'var(--accent)'
-                e.target.style.boxShadow = '0 0 0 3px rgba(61, 122, 46, 0.1)'
+                e.target.style.boxShadow = '0 0 0 3px var(--accent-soft)'
               }}
               onBlur={e => {
                 e.target.style.borderColor = 'var(--border)'
@@ -1600,7 +1600,7 @@ export default function AttendanceReport({ role } = {}) {
               }}
               onFocus={e => {
                 e.target.style.borderColor = 'var(--accent)'
-                e.target.style.boxShadow = '0 0 0 3px rgba(61, 122, 46, 0.1)'
+                e.target.style.boxShadow = '0 0 0 3px var(--accent-soft)'
               }}
               onBlur={e => {
                 e.target.style.borderColor = 'var(--border)'
@@ -1636,7 +1636,7 @@ export default function AttendanceReport({ role } = {}) {
               }}
               onFocus={e => {
                 e.target.style.borderColor = 'var(--accent)'
-                e.target.style.boxShadow = '0 0 0 3px rgba(61, 122, 46, 0.1)'
+                e.target.style.boxShadow = '0 0 0 3px var(--accent-soft)'
               }}
               onBlur={e => {
                 e.target.style.borderColor = 'var(--border)'
@@ -1897,9 +1897,9 @@ export default function AttendanceReport({ role } = {}) {
             <div style={{
               marginTop: '16px',
               padding: '16px 18px',
-              background: 'linear-gradient(135deg, #fffbeb 0%, var(--surface-2) 100%)',
+              background: 'linear-gradient(135deg, var(--warning-soft) 0%, var(--surface-2) 100%)',
               borderRadius: '9px',
-              border: '1.5px solid #fcd34d',
+              border: '1.5px solid var(--warning)',
               animation: 'config-expand 0.3s cubic-bezier(0.16, 1, 0.3, 1) both',
               willChange: 'transform, opacity'
             }}>
@@ -2119,8 +2119,8 @@ export default function AttendanceReport({ role } = {}) {
                   filterAppointment && `Desig./Appt: ${filterAppointment}`,
                 ].filter(Boolean).map((tag, i) => (
                   <span key={i} style={{
-                    background: '#fef3c7', color: '#92400e',
-                    border: '1px solid #fcd34d', padding: '3px 10px',
+                    background: 'var(--warning-soft)', color: 'var(--warning)',
+                    border: '1px solid var(--warning)', padding: '3px 10px',
                     borderRadius: '999px', fontSize: '0.72rem', fontWeight: 700,
                   }}>
                     {tag}
@@ -2139,12 +2139,12 @@ export default function AttendanceReport({ role } = {}) {
               willChange: 'opacity'
             }}>
               <KpiCard icon="" label="Workers"      value={report.employees}              accent="var(--text)" />
-              <KpiCard icon="" label="Present"       value={s.total_present}               accent="#15803d"
+              <KpiCard icon="" label="Present"       value={s.total_present}               accent="var(--success)"
                 sub={allRecords.length ? `${Math.round(s.total_present / allRecords.length * 100)}% of records` : ''} />
-              <KpiCard icon="" label="Defaulters"    value={s.total_defaulters}            accent="#b45309" sub="Late / Short / Absent" />
-              <KpiCard icon="" label="Absent"        value={s.total_absent}                accent="#b91c1c" />
+              <KpiCard icon="" label="Defaulters"    value={s.total_defaulters}            accent="var(--warning)" sub="Late / Short / Absent" />
+              <KpiCard icon="" label="Absent"        value={s.total_absent}                accent="var(--danger)" />
               <KpiCard icon="" label="Avg Working"   value={s.avg_working_hours ? `${s.avg_working_hours}h` : '—'} accent="var(--accent-strong)" sub="(days with presence)" />
-              <KpiCard icon="" label="Total Non-Work" value={fmtMins(totalNonWorking)}     accent="#dc2626" sub="all filtered rows" />
+              <KpiCard icon="" label="Total Non-Work" value={fmtMins(totalNonWorking)}     accent="var(--danger)" sub="all filtered rows" />
             </div>
 
             {/* Pending late-permission requests (admin verify) */}
@@ -2202,7 +2202,7 @@ export default function AttendanceReport({ role } = {}) {
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: '160px' }}>
                         {r.person_type && (
-                          <span style={{ fontSize: '0.58rem', fontWeight: 800, padding: '1px 4px', borderRadius: '3px', background: r.person_type === 'military' ? 'var(--accent-strong)' : '#374151', color: '#fff', textTransform: 'uppercase', flexShrink: 0 }}>
+                          <span style={{ fontSize: '0.58rem', fontWeight: 800, padding: '1px 4px', borderRadius: '3px', background: r.person_type === 'military' ? 'var(--accent-strong)' : 'var(--text-muted)', color: '#fff', textTransform: 'uppercase', flexShrink: 0 }}>
                             {r.person_type === 'military' ? 'EMP' : 'WRK'}
                           </span>
                         )}
@@ -2221,18 +2221,18 @@ export default function AttendanceReport({ role } = {}) {
                         {new Date(r.date + 'T12:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })} {r.day_name.slice(0, 3)}
                       </span>
                       <StatusBadge status={r.status} />
-                      <span style={{ color: '#15803d', fontWeight: 700, minWidth: '80px' }}>
+                      <span style={{ color: 'var(--success)', fontWeight: 700, minWidth: '80px' }}>
                         ✓ {r.working_str}
                       </span>
                       <span style={{ color: 'var(--text-subtle)', fontWeight: 600 }}>·</span>
-                      <span style={{ color: '#b91c1c', fontWeight: 700 }}>✕ {r.non_working_str}</span>
+                      <span style={{ color: 'var(--danger)', fontWeight: 700 }}>✕ {r.non_working_str}</span>
                       {r.notes !== '—' && (
                         <span style={{
-                          color: '#b45309',
+                          color: 'var(--warning)',
                           fontSize: '0.75rem',
                           marginLeft: 'auto',
                           fontWeight: 700,
-                          backgroundColor: '#fff8e6',
+                          backgroundColor: 'var(--warning-soft)',
                           padding: '3px 9px',
                           borderRadius: '5px'
                         }}>
@@ -2244,7 +2244,7 @@ export default function AttendanceReport({ role } = {}) {
                   {allRecords.filter(r => r.is_defaulter).length > 20 && (
                     <div style={{
                       fontSize: '0.75rem',
-                      color: '#b45309',
+                      color: 'var(--warning)',
                       textAlign: 'center',
                       paddingTop: '8px',
                       fontWeight: 700
@@ -2394,7 +2394,7 @@ export default function AttendanceReport({ role } = {}) {
                               <span style={{
                                 fontSize: '0.58rem', fontWeight: 800, padding: '2px 5px',
                                 borderRadius: '4px', flexShrink: 0, marginTop: '2px',
-                                background: r.person_type === 'military' ? 'var(--accent-strong)' : '#374151',
+                                background: r.person_type === 'military' ? 'var(--accent-strong)' : 'var(--text-muted)',
                                 color: '#fff', textTransform: 'uppercase', letterSpacing: '0.3px',
                               }}>
                                 {r.person_type === 'military' ? 'EMP' : 'WRK'}
@@ -2416,7 +2416,7 @@ export default function AttendanceReport({ role } = {}) {
                           {r.entry_time
                             ? <span style={{
                               fontWeight: 800,
-                              color: r.on_time ? '#15803d' : '#b45309',
+                              color: r.on_time ? 'var(--success)' : 'var(--warning)',
                               display: 'flex',
                               alignItems: 'center',
                               gap: '4px'
@@ -2433,8 +2433,8 @@ export default function AttendanceReport({ role } = {}) {
                         <td style={{ padding: '11px 14px', whiteSpace: 'nowrap' }}>
                           <span style={{
                             fontWeight: 800,
-                            color: r.working_mins >= r.total_shift_mins * 0.9375 ? '#15803d'
-                                 : r.working_mins > 0 ? '#b45309' : 'var(--border-strong)',
+                            color: r.working_mins >= r.total_shift_mins * 0.9375 ? 'var(--success)'
+                                 : r.working_mins > 0 ? 'var(--warning)' : 'var(--border-strong)',
                           }}>
                             {r.working_str}
                           </span>
@@ -2442,7 +2442,7 @@ export default function AttendanceReport({ role } = {}) {
                         <td style={{ padding: '11px 14px', whiteSpace: 'nowrap' }}>
                           <span style={{
                             fontWeight: 700,
-                            color: r.non_working_mins > r.total_shift_mins * 0.5 ? '#b91c1c' : 'var(--text-subtle)',
+                            color: r.non_working_mins > r.total_shift_mins * 0.5 ? 'var(--danger)' : 'var(--text-subtle)',
                           }}>
                             {r.non_working_str}
                           </span>
@@ -2455,7 +2455,7 @@ export default function AttendanceReport({ role } = {}) {
                         </td>
                         <td style={{ padding: '11px 14px', whiteSpace: 'nowrap', textAlign: 'right' }}>
                           {r.late_fee?.late_amount
-                            ? <span style={{ fontWeight: 800, color: r.late_fee.after_cutoff ? '#b91c1c' : '#b45309' }}>
+                            ? <span style={{ fontWeight: 800, color: r.late_fee.after_cutoff ? 'var(--danger)' : 'var(--warning)' }}>
                                 ₹{r.late_fee.late_amount}
                               </span>
                             : <span style={{ color: 'var(--border-strong)', fontWeight: 600 }}>—</span>}
@@ -2466,7 +2466,7 @@ export default function AttendanceReport({ role } = {}) {
                         <td style={{
                           padding: '11px 14px',
                           fontSize: '0.75rem',
-                          color: r.notes === '—' ? 'var(--border)' : '#b45309',
+                          color: r.notes === '—' ? 'var(--border)' : 'var(--warning)',
                           maxWidth: '200px',
                           fontWeight: r.notes === '—' ? 400 : 700
                         }}>
@@ -2503,10 +2503,10 @@ export default function AttendanceReport({ role } = {}) {
                   willChange: 'transform'
                 }}>
                   <span>Rows: <strong style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>{filteredRecords.length}</strong></span>
-                  <span>Working: <strong style={{ color: '#15803d', fontSize: '0.85rem' }}>{fmtMins(totalWorking)}</strong></span>
-                  <span>Non-Working: <strong style={{ color: '#b91c1c', fontSize: '0.85rem' }}>{fmtMins(totalNonWorking)}</strong></span>
+                  <span>Working: <strong style={{ color: 'var(--success)', fontSize: '0.85rem' }}>{fmtMins(totalWorking)}</strong></span>
+                  <span>Non-Working: <strong style={{ color: 'var(--danger)', fontSize: '0.85rem' }}>{fmtMins(totalNonWorking)}</strong></span>
                   <span>Balance: <strong style={{
-                    color: totalWorking >= totalNonWorking ? '#15803d' : '#b91c1c',
+                    color: totalWorking >= totalNonWorking ? 'var(--success)' : 'var(--danger)',
                     fontSize: '0.85rem'
                   }}>
                     {totalWorking >= totalNonWorking ? '+' : '−'}{fmtMins(Math.abs(totalWorking - totalNonWorking))}

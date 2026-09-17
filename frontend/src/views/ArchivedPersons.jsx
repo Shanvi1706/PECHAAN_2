@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import LoadingSplash from '../components/LoadingSplash.jsx'
-import { Text3D, ErrorState } from '../components/Neumorph.jsx'
+import { Text3D, ErrorState, CardRaised } from '../components/Neumorph.jsx'
 import { Undo2, Trash2, X, Archive, Search } from 'lucide-react'
 
 function nameColor(n) {
@@ -30,17 +30,14 @@ function numberOf(p) {
 function Overlay({ children, onClose }) {
   return createPortal(
     <div onClick={e => e.target === e.currentTarget && onClose?.()}
-      style={{ position: 'fixed', inset: 0, zIndex: 200, background: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(6px)',
+      style={{ position: 'fixed', inset: 0, zIndex: 200, background: 'var(--overlay)', backdropFilter: 'blur(12px) saturate(140%)', WebkitBackdropFilter: 'blur(12px) saturate(140%)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px', animation: 'modal-bg-in 0.22s ease both' }}>
-      <div style={{
-        background: 'var(--surface)',
-        borderRadius: '20px',
+      <div className="glass-panel" style={{
         padding: '32px 28px',
         width: '100%',
         maxWidth: '420px',
-        boxShadow: '10px 10px 28px var(--neu-dark), -10px -10px 28px var(--neu-light)',
         animation: 'modal-content-in 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) both',
-        border: '1.5px solid var(--danger-soft)',
+        borderTop: '2px solid var(--danger)',
       }}>
         {children}
       </div>
@@ -49,20 +46,19 @@ function Overlay({ children, onClose }) {
 
 function ArchivedCard({ person, onRestore, onDelete }) {
   return (
-    <div style={{ background: 'var(--surface)', borderRadius: '16px', padding: '20px',
-      display: 'flex', flexDirection: 'column', gap: '14px',
-      boxShadow: '6px 6px 16px var(--neu-dark), -6px -6px 16px var(--neu-light)' }}>
+    <CardRaised className="glass-lift" style={{ padding: '20px',
+      display: 'flex', flexDirection: 'column', gap: '14px' }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: '14px' }}>
         <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: nameColor(person.name), flexShrink: 0,
           display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem', fontWeight: 700, color: '#fff',
-          boxShadow: '3px 3px 8px rgba(0,0,0,0.2)', filter: 'grayscale(0.2)' }}>{initials(person.name)}</div>
+          boxShadow: '0 2px 8px rgba(0,0,0,0.25)', filter: 'grayscale(0.2)' }}>{initials(person.name)}</div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
             <span style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--text)' }}>{person.name}</span>
-            <span style={{ fontSize: '0.58rem', fontWeight: 700, padding: '3px 8px', borderRadius: '999px',
+            <span className="badge-pill" style={{ fontSize: '0.58rem',
               display: 'inline-flex', alignItems: 'center', gap: 3,
               background: 'var(--warning-soft)', color: 'var(--warning)',
-              boxShadow: '2px 2px 5px var(--neu-dark-soft), -2px -2px 5px var(--neu-light-soft)',
+              border: '1px solid color-mix(in srgb, var(--warning) 40%, transparent)',
               textTransform: 'uppercase' }}>
               <Archive size={10} strokeWidth={2.5} /> Archived
             </span>
@@ -86,7 +82,7 @@ function ArchivedCard({ person, onRestore, onDelete }) {
           <Trash2 size={14} strokeWidth={2} /> Delete Recording
         </button>
       </div>
-    </div>
+    </CardRaised>
   )
 }
 
@@ -138,8 +134,8 @@ export default function ArchivedPersons() {
           gap: 6px !important;
           justify-content: center !important;
         }
-        .arch-action-btn:hover { transform: translateY(-2px); box-shadow: 8px 8px 18px var(--neu-dark), -8px -8px 18px var(--neu-light) !important; }
-        .arch-action-btn:active { transform: translateY(1px); box-shadow: 2px 2px 6px var(--neu-dark-soft), -2px -2px 6px var(--neu-light-soft) !important; }
+        .arch-action-btn:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--accent) 40%, transparent) !important; }
+        .arch-action-btn:active { transform: translateY(0) scale(0.99); }
       `}</style>
 
       <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: '14px', flexWrap: 'wrap', gap: '12px' }}>
@@ -147,16 +143,15 @@ export default function ArchivedPersons() {
           <Text3D as="h1" style={{ fontSize: '1.2rem', letterSpacing: '0.08em', margin: 0, display: 'block' }}>ARCHIVED PERSONNEL</Text3D>
           {!loading && !error && <p style={{ color: 'var(--text-subtle)', fontSize: '0.78rem', margin: '5px 0 0' }}>{persons.length} archived</p>}
         </div>
-        <div style={{ position: 'relative' }}>
+        <div style={{ position: 'relative', flex: '1 1 200px', maxWidth: '230px' }}>
           <Search size={14} strokeWidth={1.5} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-subtle)' }} />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search archived\u2026"
-            className="neu-input" style={{ width: '230px', fontSize: '0.83rem', paddingLeft: '32px' }} />
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search archived…"
+            className="neu-input" style={{ width: '100%', fontSize: '0.83rem', paddingLeft: '32px' }} />
         </div>
       </div>
 
-      <div style={{ background: 'var(--warning-soft)', border: '1px solid var(--warning)', borderRadius: '12px', padding: '12px 16px',
-        marginBottom: '24px', fontSize: '0.8rem', color: 'var(--warning)', lineHeight: 1.5,
-        boxShadow: '3px 3px 8px var(--neu-dark-soft), -3px -3px 8px var(--neu-light-soft)' }}>
+      <div className="glass-inset" style={{ background: 'var(--warning-soft)', border: '1px solid color-mix(in srgb, var(--warning) 45%, transparent)', padding: '12px 16px',
+        marginBottom: '24px', fontSize: '0.8rem', color: 'var(--warning)', lineHeight: 1.5 }}>
         <Archive size={14} strokeWidth={1.5} style={{ marginRight: 6, verticalAlign: 'middle' }} />
         Archived personnel are <b>still recognised</b> on camera and shown with an <b>orange box</b>. Their face data is
         retained. Restore returns them to the active directory; Delete permanently removes the record and embeddings.
@@ -202,7 +197,7 @@ export default function ArchivedPersons() {
               </button>
               <button className="arch-action-btn" onClick={confirmDelete} disabled={busy}
                 style={{ ...actionBtn('var(--danger)'), flex: 2 }}>
-                {busy ? <><span style={{ display: 'inline-block', width: 12, height: 12, border: '2px solid rgba(255,255,255,0.3)', borderTopColor: '#fff', borderRadius: '50%', animation: 'spin 0.7s linear infinite' }} /> Deleting\u2026</> : <><Trash2 size={14} strokeWidth={2} /> Yes, Delete</>}
+                {busy ? <><span style={{ display: 'inline-block', width: 12, height: 12, border: '2px solid rgba(255,255,255,0.3)', borderTopColor: '#fff', borderRadius: '50%', animation: 'spin 0.7s linear infinite' }} /> Deleting…</> : <><Trash2 size={14} strokeWidth={2} /> Yes, Delete</>}
               </button>
             </div>
           </div>
@@ -213,9 +208,9 @@ export default function ArchivedPersons() {
 }
 
 const chip = { fontSize: '0.65rem', fontWeight: 600, padding: '3px 10px', borderRadius: '9999px',
-  background: 'var(--surface)',
+  background: 'var(--surface-2)',
   color: 'var(--text-subtle)',
-  boxShadow: '2px 2px 5px var(--neu-dark-soft), -2px -2px 5px var(--neu-light-soft)' }
+  border: '1px solid var(--glass-border)' }
 
 const actionBtn = (accentColor) => ({
   width: '100%',
@@ -225,10 +220,9 @@ const actionBtn = (accentColor) => ({
   fontSize: '0.85rem',
   fontWeight: 700,
   fontFamily: 'inherit',
-  border: 'none',
-  background: 'var(--surface)',
+  border: `1px solid color-mix(in srgb, ${accentColor} 35%, transparent)`,
+  background: 'var(--surface-2)',
   color: accentColor,
   textAlign: 'center',
   transition: 'all 180ms cubic-bezier(0.34, 1.56, 0.64, 1)',
-  boxShadow: '5px 5px 12px var(--neu-dark), -5px -5px 12px var(--neu-light)',
 })

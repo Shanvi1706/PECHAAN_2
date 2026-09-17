@@ -252,10 +252,10 @@ export default function WebcamCapture({ onCapture, captureCount }) {
 
         @keyframes button-pulse {
           0%, 100% {
-            box-shadow: 0 2px 12px rgba(61, 122, 46, 0.3);
+            box-shadow: 0 2px 12px var(--accent-ring);
           }
           50% {
-            box-shadow: 0 4px 20px rgba(61, 122, 46, 0.5);
+            box-shadow: 0 4px 20px var(--accent-ring);
           }
         }
 
@@ -297,11 +297,11 @@ export default function WebcamCapture({ onCapture, captureCount }) {
         @keyframes select-focus {
           0% {
             border-color: var(--border);
-            box-shadow: 0 0 0 0 rgba(61, 122, 46, 0);
+            box-shadow: 0 0 0 0 transparent;
           }
           100% {
             border-color: var(--accent-strong);
-            box-shadow: 0 0 0 3px rgba(61, 122, 46, 0.1);
+            box-shadow: 0 0 0 3px var(--accent-soft);
           }
         }
 
@@ -311,10 +311,10 @@ export default function WebcamCapture({ onCapture, captureCount }) {
 
         @keyframes video-border-glow {
           0%, 100% {
-            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1), 0 0 0 0 rgba(61, 122, 46, 0);
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1), 0 0 0 0 transparent;
           }
           50% {
-            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1), 0 0 16px rgba(61, 122, 46, 0.15);
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1), 0 0 16px var(--accent-soft);
           }
         }
 
@@ -423,7 +423,7 @@ export default function WebcamCapture({ onCapture, captureCount }) {
             left: 0,
             width: '40px',
             height: '40px',
-            border: '2px solid rgba(61, 122, 46, 0.2)',
+            border: '2px solid var(--accent-soft)',
             borderRight: 'none',
             borderBottom: 'none',
             borderRadius: '0 0 8px 0',
@@ -436,7 +436,7 @@ export default function WebcamCapture({ onCapture, captureCount }) {
             right: 0,
             width: '40px',
             height: '40px',
-            border: '2px solid rgba(61, 122, 46, 0.2)',
+            border: '2px solid var(--accent-soft)',
             borderLeft: 'none',
             borderTop: 'none',
             borderRadius: '8px 0 0 0',
@@ -557,7 +557,7 @@ export default function WebcamCapture({ onCapture, captureCount }) {
               fontSize: '0.73rem',
               fontWeight: 700,
               backdropFilter: 'blur(8px)',
-              boxShadow: '0 4px 16px rgba(61, 122, 46, 0.4)',
+              boxShadow: '0 4px 16px var(--accent-ring)',
               animation: 'counter-fade-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) both',
               zIndex: 12,
               willChange: 'transform, opacity, box-shadow',
@@ -594,7 +594,7 @@ export default function WebcamCapture({ onCapture, captureCount }) {
             boxShadow: streaming
               ? justCaptured
                 ? '0 4px 16px rgba(22, 163, 74, 0.3)'
-                : '0 4px 16px rgba(61, 122, 46, 0.3)'
+                : '0 4px 16px var(--accent-ring)'
               : '0 2px 8px rgba(0, 0, 0, 0.06)',
             animation: streaming && !justCaptured ? 'button-pulse 2s ease-in-out infinite' : (justCaptured ? 'success-glow 0.8s ease-in-out' : 'none'),
             willChange: 'background, transform, box-shadow',

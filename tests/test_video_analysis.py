@@ -516,10 +516,66 @@ def test_pipeline_e2e():
         assert (analysis_dir / "data" / "timeline.csv").is_file()
         assert (analysis_dir / "report" / "report.md").is_file()
         assert (analysis_dir / "output" / "annotated.mp4").is_file()
+        # Second, object-detection-only output video — produced alongside
+        # the pose video from the very same run, not a separate job.
+        assert (analysis_dir / "output" / "objects.mp4").is_file()
         assert summary["frames_total"] == 20
         assert len(progress_records) > 0
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_render_object_frame_draws_only_object_boxes_no_skeleton():
+    """The object-detection video must show just boxes+names for detected
+    objects — no pose/skeleton overlay — so it cleanly complements the
+    existing body/pose video instead of duplicating it. Confirms the frame
+    actually changes (something was drawn) and the input frame is never
+    mutated in place (render_frame's own contract, mirrored here)."""
+    import numpy as np
+    from backend.video_analysis.renderer import VideoOverlayRenderer
+
+    renderer = VideoOverlayRenderer()
+    frame = np.zeros((200, 200, 3), dtype=np.uint8)
+    original = frame.copy()
+
+    records = [{"bbox": [20, 20, 80, 80], "class_label": "bottle", "confidence": 0.87, "matched_name": None}]
+    out = renderer.render_object_frame(frame, records)
+
+    assert np.array_equal(frame, original)  # input untouched
+    assert not np.array_equal(out, frame)   # something was actually drawn
+    assert out.shape == frame.shape
+
+
+def test_render_object_frame_handles_empty_and_malformed_records():
+    """No detections, or a record missing an expected key, must never raise
+    — an object-detection cycle failure or a quiet frame is a normal,
+    honest result, not an error that should abort the video job."""
+    import numpy as np
+    from backend.video_analysis.renderer import VideoOverlayRenderer
+
+    renderer = VideoOverlayRenderer()
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+
+    out_empty = renderer.render_object_frame(frame, [])
+    assert np.array_equal(out_empty, frame)
+
+    out_bad = renderer.render_object_frame(frame, [{"class_label": "bottle"}])  # no bbox
+    assert out_bad.shape == frame.shape  # swallowed, not raised
+
+
+def test_video_endpoint_serves_objects_kind_and_rejects_invalid_kind():
+    """`GET /{analysis_id}/video` must accept `?kind=objects` to serve the
+    second video, and reject an unrecognized kind rather than silently
+    falling back to the pose video."""
+    from fastapi.testclient import TestClient
+    from backend.main import app
+
+    client = TestClient(app)
+    r = client.get('/api/video-analysis/does-not-exist/video?kind=objects')
+    assert r.status_code == 404  # no such analysis, but the kind param itself is accepted
+
+    r_bad = client.get('/api/video-analysis/does-not-exist/video?kind=bogus')
+    assert r_bad.status_code == 422  # invalid kind rejected before any file lookup
 
 
 # ── TEST 12: API Endpoints (Upload, Status, Stream, Download, Delete) ───────────

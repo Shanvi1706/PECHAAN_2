@@ -73,6 +73,22 @@ from . import resource_scheduler
 # Note: We check get_pose_enabled() at runtime in _loop, not at import time,
 # so the toggle works without restart. The imports are done lazily.
 
+
+def _activity_tz_offset_minutes() -> int:
+    """Same env var + default (IST, +330) as reports.py's own
+    _tz_offset_minutes()/fingerprint_attendance_service.py's copy —
+    duplicated here rather than imported, matching this codebase's own
+    "self-contained, default literal duplicated" convention. Used only to
+    compute the LOCAL calendar day/filename for a snapshot; the DB
+    column itself is stored in UTC (see _save_activity_snapshot)."""
+    env = os.getenv('ATTENDANCE_TZ_OFFSET_MIN')
+    if env is not None:
+        try:
+            return int(env)
+        except ValueError:
+            pass
+    return 330
+
 # ── BGR colours for bounding boxes ───────────────────────────────────────────
 _COL_KNOWN     = ( 34, 197,  94)   # #22c55e green  (BGR)
 _COL_UNCERTAIN = ( 36, 191, 251)   # #fbbf24 amber  (BGR)
@@ -93,6 +109,62 @@ _cache_lock = threading.Lock()
 _log_q:       _queue.Queue = _queue.Queue(maxsize=500)
 _last_logged: dict         = {}   # {(person_id, camera_source): last_epoch}
 _DEBOUNCE_SECS = 10               # seconds between consecutive logs per person
+
+# ── Presence watchdog for Daily Review's "missing" gaps ──────────────────────
+# `_log_activity_transition` only ever closes an ActivityLog row on a *state*
+# change — if a person simply leaves every camera's frame, their last known
+# state (e.g. "working") would otherwise stay open indefinitely, silently
+# swallowing the absence instead of leaving a gap for
+# routers/activity.py::_add_missing_gaps() to mark "missing". This is shared
+# across all camera instances (module-level, not per-CameraService) because a
+# person can be re-detected on a different camera than the one they were last
+# seen on.
+_last_seen_by_person: dict  = {}   # {person_id: last_epoch, across every camera}
+_force_new_row_for_person: set = set()  # persons whose next detection must open a fresh row
+_last_absence_scan = 0.0
+_ABSENCE_SCAN_INTERVAL_SECS = 20   # how often the watchdog runs
+ABSENCE_THRESHOLD_SECONDS = 120    # the user's own "not detected for more than 2 minutes"
+
+
+def _scan_for_absent_persons():
+    """Close any ActivityLog row left open by a person not re-detected on any
+    camera for ABSENCE_THRESHOLD_SECONDS, at the instant they were actually
+    last seen (not "now") — so the elapsed absence renders as a genuine gap
+    in Daily Review rather than more of their last known state.
+
+    Cold-start fallback: `_last_seen_by_person` is in-memory and starts empty
+    on every process restart, so a row that was already open before this
+    process started (e.g. left open when pose was disabled, or across a
+    server restart) would otherwise never be seen as stale and never get
+    closed. When there's no in-memory reading for a person with an open row,
+    fall back to that row's own `started_at` as the last-seen estimate.
+    This deliberately does NOT cross-reference DetectionLog (face
+    recognition) as a substitute presence signal — a pose-based "working"
+    verdict must reflect real pose evidence, not merely "this person was
+    near a camera"; using DetectionLog here would suppress the watchdog for
+    someone who is present but not currently pose-classified, which is
+    exactly the fake-data bug this function exists to prevent."""
+    now_t = time.time()
+    now_utc = datetime.datetime.utcnow()
+    try:
+        from ..database import SessionLocal
+        from ..models import ActivityLog
+        db = SessionLocal()
+        try:
+            open_rows = db.query(ActivityLog).filter(ActivityLog.ended_at.is_(None)).all()
+            for row in open_rows:
+                last_seen_t = _last_seen_by_person.get(row.person_id)
+                if last_seen_t is None and row.started_at is not None:
+                    last_seen_t = row.started_at.replace(tzinfo=datetime.timezone.utc).timestamp()
+                if last_seen_t is None or now_t - last_seen_t < ABSENCE_THRESHOLD_SECONDS:
+                    continue
+                row.ended_at = now_utc - datetime.timedelta(seconds=max(0.0, now_t - last_seen_t))
+                _force_new_row_for_person.add(row.person_id)
+            db.commit()
+        finally:
+            db.close()
+    except Exception as e:
+        logger.debug(f'absence scan error: {e!r}')
 
 
 # ── USB camera discovery helpers ─────────────────────────────────────────────
@@ -1268,6 +1340,8 @@ class CameraSource:
         if not object_detector_available():
             return
         if not resource_scheduler.should_run('optional', now_t):  # LEVEL 13
+            logger.debug(f'[cam-{self.source_id}] object detector cycle skipped — resource pressure: '
+                         f'{resource_scheduler.get_pressure_level(now_t)}')
             return
         try:
             self._object_detector_last_run = now_t
@@ -1837,13 +1911,24 @@ class CameraSource:
                 self._raw_frame = frame
 
             annotated = frame.copy()
+            now_t = time.time()
+            activity_results = []  # populated below when pose runs this tick; [] otherwise —
+                                    # object detection (further down) must still work either way.
+
+            # Presence watchdog for Daily Review's "missing" gaps — must run every
+            # tick regardless of whether the face detector or pose are healthy this
+            # frame, or a person whose pose/face pipeline dies never gets their
+            # stale-open ActivityLog row closed at all.
+            global _last_absence_scan
+            if now_t - _last_absence_scan >= _ABSENCE_SCAN_INTERVAL_SECS:
+                _last_absence_scan = now_t
+                _scan_for_absent_persons()
 
             # Push to async detector
             async_detector.push(frame)
 
             if detector is not None:
                 try:
-                    now_t = time.time()
                     result = async_detector.take()
 
                     if result is not None:
@@ -1904,7 +1989,6 @@ class CameraSource:
                         self._unknown_seq_map.pop(dead_id, None)
 
                     # PECHAAN 2.0: Pose estimation + activity recognition (per camera)
-                    activity_results = []
                     face_names = {}  # pid -> name, refreshed below when skeletons are available
                     pose_enabled = get_pose_enabled(self.source_id)
                     # Rebuild this camera's worker if the user switched the live pose model.
@@ -2029,6 +2113,7 @@ class CameraSource:
 
                                     # Persist transitions for known people (posture stored lower-case)
                                     if pid:
+                                        _last_seen_by_person[pid] = now_t
                                         prev_rec = self._prev_activity_states.get(pid, {})
                                         prev_state = prev_rec.get('state')
                                         self._log_activity_transition(
@@ -2083,18 +2168,6 @@ class CameraSource:
                         self._cleanup_pose()
                         self.live_activity = []
 
-                    # LEVEL 6: independent of pose being enabled — runs on the
-                    # full frame, not a worker crop, so it works (with no
-                    # worker association) even on cameras with pose off.
-                    self._run_object_detector_cycle(frame, activity_results, now_t)
-                    try:
-                        for o in self.live_object_detections:
-                            named = o.get('matched_name')
-                            label = named or o.get('class_label', 'object')
-                            color = _COL_NAMED_OBJECT if named else _COL_OBJECT
-                            self._draw_object_box(annotated, o['bbox'], label, o.get('confidence'), color)
-                    except Exception as ode:
-                        logger.debug(f'[cam-{self.source_id}] object detection draw error: {ode!r}')
                     self._run_station_context_cycle(activity_results, now_t)
                     self._run_handoff_cycle(frame, activity_results, now_t)
                     self._run_feature_fusion_cycle(activity_results, now_t)
@@ -2132,6 +2205,24 @@ class CameraSource:
 
                 except Exception as exc:
                     logger.debug(f'[cam-{self.source_id}] process: {exc}')
+
+            # LEVEL 6 fix: object detection must never depend on the FACE
+            # detector's health (it used to live nested inside `if detector is
+            # not None:` above — a `detector`-init failure, or any unrelated
+            # exception earlier in that block, silently skipped it too, even
+            # though it needs only the raw frame). Runs every tick, on its own,
+            # with whatever worker association `activity_results` from this
+            # tick's pose pass happens to offer (possibly none — that's an
+            # already-accepted degradation, not a new one).
+            try:
+                self._run_object_detector_cycle(frame, activity_results, now_t)
+                for o in self.live_object_detections:
+                    named = o.get('matched_name')
+                    label = named or o.get('class_label', 'object')
+                    color = _COL_NAMED_OBJECT if named else _COL_OBJECT
+                    self._draw_object_box(annotated, o['bbox'], label, o.get('confidence'), color)
+            except Exception as ode:
+                logger.debug(f'[cam-{self.source_id}] object detection cycle error: {ode!r}')
 
             ok, buf = cv2.imencode('.jpg', annotated, [cv2.IMWRITE_JPEG_QUALITY, 82])
             if ok:
@@ -2275,7 +2366,17 @@ class CameraSource:
 
     def _save_activity_snapshot(self, person_id, annotated, bbox, verdict, posture):
         """Crop the person (skeleton + badge already drawn) and store a small JPEG
-        + an activity_snapshots row for the Daily-Review filmstrip."""
+        + an activity_snapshots row for the Daily-Review filmstrip.
+
+        `taken_at` is stored in naive UTC — the same convention
+        `ActivityLog.started_at` already uses (`_log_activity_transition`'s
+        own `datetime.datetime.utcnow()`). This used to store naive LOCAL
+        time instead (`datetime.datetime.now()`), while
+        `activity.py`'s `_day_bounds()`/`daily_snapshots()` query it against
+        UTC day boundaries — a real ~5.5h (IST) offset bug that silently
+        hid every snapshot from the Daily Review filmstrip. `day`/the
+        on-disk filename still use LOCAL time (human-readable grouping),
+        just no longer the column FastAPI actually queries by range."""
         h, w = annotated.shape[:2]
         x1, y1, x2, y2 = [int(c) for c in bbox]
         mx = int((x2 - x1) * 0.14) + 6
@@ -2293,12 +2394,13 @@ class CameraSource:
         ok, buf = cv2.imencode('.jpg', crop, [cv2.IMWRITE_JPEG_QUALITY, 78])
         if not ok:
             return
-        now = datetime.datetime.now()
-        day = now.strftime('%Y-%m-%d')
+        now_utc = datetime.datetime.utcnow()
+        now_local = now_utc + datetime.timedelta(minutes=_activity_tz_offset_minutes())
+        day = now_local.strftime('%Y-%m-%d')
         rel_dir = f'activity_snapshots/{person_id}/{day}'
         abs_dir = STORAGE_DIR / rel_dir
         abs_dir.mkdir(parents=True, exist_ok=True)
-        fname = f"{now.strftime('%H%M%S')}_{int(now.microsecond/1000):03d}_cam{self.source_id}.jpg"
+        fname = f"{now_local.strftime('%H%M%S')}_{int(now_local.microsecond/1000):03d}_cam{self.source_id}.jpg"
         (abs_dir / fname).write_bytes(buf.tobytes())
         rel_path = f'{rel_dir}/{fname}'
         try:
@@ -2307,7 +2409,7 @@ class CameraSource:
             db = SessionLocal()
             try:
                 db.add(ActivitySnapshot(
-                    person_id=person_id, day=day, taken_at=now,
+                    person_id=person_id, day=day, taken_at=now_utc,
                     verdict=verdict, posture=posture, camera_source=self.label,
                     path=rel_path,
                 ))
@@ -2321,11 +2423,19 @@ class CameraSource:
                                   confidence, camera_source, posture="unclear", long_idle=False,
                                   prev_state=None, prev_posture=None, prev_long_idle=False):
         """Log activity state transition to database (transition-only logging)."""
-        # Determine if a meaningful transition occurred
-        state_changed = (state != prev_state)
+        # Determine if a meaningful transition occurred. `_scan_for_absent_persons`
+        # may have just force-closed this person's previously-open row after a
+        # >2min absence — in that case a fresh row must open even if they've
+        # resumed the exact same state, or the closed row would never get a
+        # successor and Daily Review would show a hole where the ongoing
+        # activity should be.
+        forced_reopen = person_id in _force_new_row_for_person
+        if forced_reopen:
+            _force_new_row_for_person.discard(person_id)
+        state_changed = (state != prev_state) or forced_reopen
         posture_changed = (posture != prev_posture and state == "idle")
         long_idle_flipped = (bool(long_idle) != bool(prev_long_idle) and state == "idle")
-        
+
         if not state_changed and not posture_changed and not long_idle_flipped:
             return  # No transition
             

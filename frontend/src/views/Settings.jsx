@@ -11,38 +11,30 @@ function Toggle({ value, onChange }) {
 /* ── Section wrapper ──────────────────────────────────────────────────────── */
 function Section({ title, children, delay = 0 }) {
   return (
-    <div style={{
-      background: 'var(--surface)', 
-      border: '2px solid var(--border)',
-      borderRadius: '12px', 
-      overflow: 'hidden',
-      boxShadow: '0 4px 12px rgba(0,0,0,0.05)',
+    <CardRaised className="glass-lift" style={{
+      padding: 0, overflow: 'hidden',
       animation: `slide-in-up 0.5s ease-out ${delay}s both`,
-      transition: 'all 0.3s ease',
-    }}
-    onMouseEnter={e => e.currentTarget.style.boxShadow = '0 8px 20px rgba(0,0,0,0.08)'}
-    onMouseLeave={e => e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.05)'}
-    >
-      <div style={{ 
-        padding: '14px 20px', 
-        borderBottom: '1px solid var(--surface-3)', 
-        background: 'linear-gradient(135deg, var(--surface-2), var(--surface-3))',
+    }}>
+      <div style={{
+        padding: '14px 20px',
+        borderBottom: '1px solid var(--glass-border)',
+        background: 'linear-gradient(135deg, var(--accent-soft), transparent)',
         display: 'flex',
         alignItems: 'center',
         gap: '8px',
       }}>
         <span style={{
-          fontSize: '0.7rem', 
-          fontWeight: 800, 
+          fontSize: '0.7rem',
+          fontWeight: 800,
           letterSpacing: '0.1em',
-          textTransform: 'uppercase', 
+          textTransform: 'uppercase',
           color: 'var(--text-muted)',
         }}>
           {title}
         </span>
       </div>
       <div>{children}</div>
-    </div>
+    </CardRaised>
   )
 }
 
@@ -875,9 +867,9 @@ export default function Settings() {
                 gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
                 gap: '12px',
               }}>
-                <InfoCard label="Backend" value="Online" accent="#22c55e" />
+                <InfoCard label="Backend" value="Online" accent="var(--success)" />
                 <InfoCard label="Cameras" value={`${sysInfo.active_sources} active`} />
-                <InfoCard label="FPS" value={sysInfo.fps} accent="#f59e0b" />
+                <InfoCard label="FPS" value={sysInfo.fps} accent="var(--warning)" />
                 <InfoCard label="Faces Now" 
                   value={sysInfo.faces_detected}
                   accent={sysInfo.faces_detected > 0 ? 'var(--accent)' : 'var(--text-subtle)'} 
@@ -900,7 +892,7 @@ export default function Settings() {
                     value={poseSettings.enabled !== false}
                     onChange={v => savePoseSettings(v)}
                   />
-                  {poseSaving && <span style={{ fontSize: '0.7rem', color: '#f59e0b', fontWeight: 600, marginLeft: '8px' }}>Saving…</span>}
+                  {poseSaving && <span style={{ fontSize: '0.7rem', color: 'var(--warning)', fontWeight: 600, marginLeft: '8px' }}>Saving…</span>}
                   {poseSaved && !poseSaving && <span style={{ fontSize: '0.7rem', color: 'var(--success)', fontWeight: 600, marginLeft: '8px', animation: 'saved-in 0.3s ease both' }}>✓ Saved</span>}
                 </Row>
                 <Row
@@ -1040,7 +1032,7 @@ export default function Settings() {
                 {rtSaving && (
                   <span style={{ 
                     fontSize: '0.77rem', 
-                    color: '#f59e0b',
+                    color: 'var(--warning)',
                     fontWeight: 700,
                     animation: 'live-pulse 1s ease-in-out infinite',
                   }}>
@@ -1262,8 +1254,8 @@ export default function Settings() {
               fontWeight: 600,
               lineHeight: 1.4,
               background: retInfo.warning_level === 'day' ? 'rgba(239,68,68,0.12)' : 'rgba(245,158,11,0.12)',
-              border: `1px solid ${retInfo.warning_level === 'day' ? '#ef4444' : '#f59e0b'}`,
-              color: retInfo.warning_level === 'day' ? '#ef4444' : '#b45309',
+              border: `1px solid ${retInfo.warning_level === 'day' ? 'var(--danger)' : 'var(--warning)'}`,
+              color: retInfo.warning_level === 'day' ? 'var(--danger)' : 'var(--warning)',
             }}>
               {retInfo.warning_level === 'day'
                 ? `⚠ All ${retInfo.eligible_rows} detection log(s) will be archived & purged within 24 hours.`
@@ -1355,7 +1347,7 @@ export default function Settings() {
               fontSize: '0.8rem',
               lineHeight: 1.6,
               background: purgeReport.ok ? 'rgba(34,197,94,0.10)' : 'rgba(239,68,68,0.10)',
-              border: `1px solid ${purgeReport.ok ? '#22c55e' : '#ef4444'}`,
+              border: `1px solid ${purgeReport.ok ? 'var(--success)' : 'var(--danger)'}`,
               color: 'var(--text)',
             }}>
               <div style={{ fontWeight: 800, marginBottom: 6 }}>
@@ -1514,11 +1506,11 @@ export default function Settings() {
                   gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', 
                   gap: '12px' 
                 }}>
-                  <InfoCard label="CPU Cores" value={`${hwInfo.cpu_cores} threads`} accent="#7c3aed" />
+                  <InfoCard label="CPU Cores" value={`${hwInfo.cpu_cores} threads`} accent="var(--secondary)" />
                   <InfoCard label="RAM Total" value={hwInfo.ram_total ?? '—'} />
                   <InfoCard label="RAM Used" 
                     value={hwInfo.ram_used ? `${hwInfo.ram_used} (${hwInfo.ram_pct}%)` : '—'}
-                    accent={hwInfo.ram_pct > 85 ? '#ef4444' : hwInfo.ram_pct > 70 ? '#f59e0b' : 'var(--success)'} 
+                    accent={hwInfo.ram_pct > 85 ? 'var(--danger)' : hwInfo.ram_pct > 70 ? 'var(--warning)' : 'var(--success)'} 
                   />
                   <InfoCard label="OS" value={hwInfo.os ?? '—'} />
                   <InfoCard label="Python" value={hwInfo.python ?? '—'} />
@@ -1590,8 +1582,8 @@ export default function Settings() {
                           background: hwInfo.gpu.util_pct > 5
                             ? 'rgba(139, 92, 246, 0.15)'
                             : 'linear-gradient(135deg, var(--surface-3), var(--border))',
-                          color: hwInfo.gpu.util_pct > 5 ? '#8b5cf6' : 'var(--text-subtle)',
-                          border: `2px solid ${hwInfo.gpu.util_pct > 5 ? '#c4b5fd' : 'var(--border-strong)'}`,
+                          color: hwInfo.gpu.util_pct > 5 ? 'var(--secondary)' : 'var(--text-subtle)',
+                          border: `2px solid ${hwInfo.gpu.util_pct > 5 ? 'var(--secondary)' : 'var(--border-strong)'}`,
                           animation: hwInfo.gpu.util_pct > 5 ? 'rt-badge-in 0.4s ease-out' : 'none',
                           letterSpacing: '-0.01em',
                         }}>
@@ -1600,7 +1592,7 @@ export default function Settings() {
                             height: '6px', 
                             borderRadius: '50%', 
                             display: 'inline-block',
-                            background: hwInfo.gpu.util_pct > 5 ? '#8b5cf6' : 'var(--text-subtle)',
+                            background: hwInfo.gpu.util_pct > 5 ? 'var(--secondary)' : 'var(--text-subtle)',
                             animation: hwInfo.gpu.util_pct > 5 
                               ? 'live-pulse 0.8s ease-in-out infinite' 
                               : 'none',
@@ -1625,7 +1617,7 @@ export default function Settings() {
                       gap: '12px',
                       marginBottom: '14px',
                     }}>
-                      <InfoCard label="GPU Model" value={hwInfo.gpu.name} accent="#22c55e" />
+                      <InfoCard label="GPU Model" value={hwInfo.gpu.name} accent="var(--success)" />
                       {hwInfo.gpu.mem_total_mb != null && (
                         <InfoCard 
                           label="VRAM Total" 
@@ -1638,7 +1630,7 @@ export default function Settings() {
                           label="VRAM Used"
                           value={`${hwInfo.gpu.mem_used_mb} MB`}
                           accent={
-                            hwInfo.gpu.mem_used_mb > 1800 ? '#f59e0b'
+                            hwInfo.gpu.mem_used_mb > 1800 ? 'var(--warning)'
                             : hwInfo.gpu.mem_used_mb > 200 ? 'var(--success)'
                             : 'var(--text-subtle)'
                           }
@@ -1648,14 +1640,14 @@ export default function Settings() {
                         <InfoCard 
                           label="GPU Temp" 
                           value={`${hwInfo.gpu.temp_c}°C`}
-                          accent={hwInfo.gpu.temp_c > 80 ? '#ef4444' : hwInfo.gpu.temp_c > 65 ? '#f59e0b' : 'var(--success)'} 
+                          accent={hwInfo.gpu.temp_c > 80 ? 'var(--danger)' : hwInfo.gpu.temp_c > 65 ? 'var(--warning)' : 'var(--success)'} 
                         />
                       )}
                       {hwInfo.gpu.util_pct != null && (
                         <InfoCard 
                           label="GPU Util"
                           value={`${hwInfo.gpu.util_pct}%`}
-                          accent={hwInfo.gpu.util_pct > 5 ? '#8b5cf6' : 'var(--text-subtle)'} 
+                          accent={hwInfo.gpu.util_pct > 5 ? 'var(--secondary)' : 'var(--text-subtle)'} 
                         />
                       )}
                     </div>
@@ -1666,9 +1658,9 @@ export default function Settings() {
                         padding: '10px 14px', 
                         borderRadius: '9px',
                         background: 'linear-gradient(135deg, var(--warning-soft), var(--surface-2))',
-                        border: '2px solid #fcd34d',
+                        border: '2px solid var(--warning)',
                         fontSize: '0.78rem', 
-                        color: '#92400e', 
+                        color: 'var(--warning)', 
                         lineHeight: 1.6,
                         fontWeight: 500,
                         animation: 'slide-in-up 0.5s ease-out',
@@ -1681,9 +1673,9 @@ export default function Settings() {
                         padding: '10px 14px', 
                         borderRadius: '9px',
                         background: 'linear-gradient(135deg, var(--accent-soft), var(--accent-soft))',
-                        border: '2px solid #bae6fd',
+                        border: '2px solid var(--info-soft)',
                         fontSize: '0.78rem', 
-                        color: '#0369a1', 
+                        color: 'var(--info)', 
                         lineHeight: 1.6,
                         fontWeight: 500,
                         animation: 'slide-in-up 0.5s ease-out',
@@ -1936,7 +1928,7 @@ const btnConfirmSm = {
 }
 
 const btnDangerSm = {
-  background: 'linear-gradient(135deg, #ef4444, #dc2626)',
+  background: 'linear-gradient(135deg, var(--danger), var(--danger))',
   border: 'none',
   color: '#fff',
   padding: '10px 18px',

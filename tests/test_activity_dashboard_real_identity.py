@@ -354,3 +354,261 @@ def test_save_activity_snapshot_writes_row_and_file(tmp_path, monkeypatch):
         db.query(ActivitySnapshot).filter_by(person_id=999999).delete()
         db.commit()
         db.close()
+
+
+# ── 6. Daily Review timezone fix + "missing" (not-detected) gap marking ─────
+# The user reported real snapshots invisible in Daily Review despite a green
+# "working" timeline — root cause: ActivitySnapshot.taken_at was written in
+# naive LOCAL time while _day_bounds() queried a naive-UTC range, and every
+# timestamp this router sent to the frontend lacked the 'Z' JavaScript needs
+# to parse it as UTC instead of local. They also asked for gaps where a
+# person isn't detected for >2 minutes to show as a distinct "missing" span
+# instead of silently extending their last known state (the "check-in/
+# check-out" look they didn't want).
+
+def test_out_iso_appends_utc_marker_for_naive_datetimes():
+    import datetime
+    from backend.routers.activity import _out_iso
+
+    dt = datetime.datetime(2026, 9, 15, 18, 30, 0)
+    assert _out_iso(dt) == "2026-09-15T18:30:00Z"
+    # Idempotent — re-applying to an already-marked string is a no-op, since
+    # daily_review() and daily_snapshots() feed both raw datetimes and
+    # already-'Z'-suffixed strings through call sites that share this helper.
+    assert _out_iso(_out_iso(dt)) == "2026-09-15T18:30:00Z"
+
+
+def test_day_bounds_converts_local_calendar_day_to_utc_range(monkeypatch):
+    import datetime
+    from backend.routers import activity
+
+    monkeypatch.delenv("ATTENDANCE_TZ_OFFSET_MIN", raising=False)
+    start, end = activity._day_bounds("2026-09-16")
+    # Local (IST, +330min) midnight of 2026-09-16 is 2026-09-15T18:30:00 UTC.
+    assert start == datetime.datetime(2026, 9, 15, 18, 30, 0)
+    assert end == datetime.datetime(2026, 9, 16, 18, 30, 0)
+
+
+def test_add_missing_gaps_marks_spans_over_two_minutes_only():
+    import datetime
+    from backend.routers.activity import _add_missing_gaps
+
+    day_start = datetime.datetime(2026, 9, 15, 18, 30, 0)
+    day_end = day_start + datetime.timedelta(days=1)
+    segs = [
+        {"start": (day_start + datetime.timedelta(hours=1)).isoformat(),
+         "end": (day_start + datetime.timedelta(hours=2)).isoformat(),
+         "verdict": "working", "posture": "", "state": "working", "camera": "", "source": "auto"},
+        # a 10-minute gap here must become "missing"
+        {"start": (day_start + datetime.timedelta(hours=2, minutes=10)).isoformat(),
+         "end": (day_start + datetime.timedelta(hours=2, minutes=11)).isoformat(),
+         "verdict": "working", "posture": "", "state": "working", "camera": "", "source": "auto"},
+        # a 30-second gap here must NOT (below the 2-minute threshold)
+        {"start": (day_start + datetime.timedelta(hours=2, minutes=11, seconds=30)).isoformat(),
+         "end": (day_start + datetime.timedelta(hours=3)).isoformat(),
+         "verdict": "working", "posture": "", "state": "working", "camera": "", "source": "auto"},
+    ]
+    out = _add_missing_gaps(segs, day_start, day_end, min_gap_seconds=120)
+    missing = [s for s in out if s["verdict"] == "missing"]
+    # before the first segment (1h gap) + the 10-min gap = 2 missing spans;
+    # the 30s gap must be absent, and nothing is marked missing after "now"
+    # (day_end is in the far future relative to the real clock in this test).
+    assert len(missing) >= 2
+    durations = sorted(
+        (datetime.datetime.fromisoformat(s["end"]) - datetime.datetime.fromisoformat(s["start"])).total_seconds()
+        for s in missing
+    )
+    assert 599 <= durations[0] <= 601 or 599 <= durations[1] <= 601  # the 10-min gap, allowing either position
+    assert not any(29 <= d <= 31 for d in durations)  # the 30s gap never appears
+
+
+def test_totals_reports_missing_seconds_separately():
+    from backend.routers.activity import _totals
+
+    effective = [
+        {"start": "2026-01-01T09:00:00", "end": "2026-01-01T09:10:00", "verdict": "working"},
+        {"start": "2026-01-01T09:10:00", "end": "2026-01-01T09:13:00", "verdict": "missing"},
+        {"start": "2026-01-01T09:13:00", "end": "2026-01-01T09:15:00", "verdict": "not_working"},
+    ]
+    totals = _totals(effective)
+    assert totals["missing_seconds"] == 180
+    # "missing" counts toward neither the working nor not-working denominator
+    assert totals["working_pct"] == round(600 / (600 + 120) * 100, 1)
+
+
+def test_absence_watchdog_closes_stale_row_and_forces_reopen():
+    """`_scan_for_absent_persons` is the fix for a real gap this feature had:
+    `_log_activity_transition` only ever closes a row on a *state* change, so
+    a person who simply leaves every camera's frame would otherwise keep
+    their last known state (e.g. "working") open indefinitely — exactly the
+    one giant undifferentiated block the user didn't want. This confirms the
+    watchdog (a) closes a stale-open row at the person's actual last-seen
+    instant once they've been absent past the threshold, not at "now", and
+    (b) marks them so their next detection opens a fresh row even if their
+    state hasn't changed, so the closed row gets a successor instead of
+    leaving a hole in the timeline."""
+    import time as _time
+    import datetime
+    from backend.services import camera_service
+    from backend.database import SessionLocal
+    from backend.models import ActivityLog
+
+    pid = 999998
+    db = SessionLocal()
+    try:
+        db.query(ActivityLog).filter_by(person_id=pid).delete()
+        db.commit()
+        started = datetime.datetime.utcnow() - datetime.timedelta(seconds=300)
+        row = ActivityLog(
+            person_id=pid, person_name="Test", role="laborer", activity="working",
+            state="working", posture="standing", confidence=0.9, camera_source="Camera 0",
+            started_at=started, ended_at=None,
+        )
+        db.add(row)
+        db.commit()
+        row_id = row.id
+    finally:
+        db.close()
+
+    absent_for = camera_service.ABSENCE_THRESHOLD_SECONDS + 30
+    camera_service._last_seen_by_person[pid] = _time.time() - absent_for
+    camera_service._force_new_row_for_person.discard(pid)
+    expected_end = datetime.datetime.utcnow() - datetime.timedelta(seconds=absent_for)
+
+    try:
+        camera_service._scan_for_absent_persons()
+
+        db = SessionLocal()
+        try:
+            closed = db.query(ActivityLog).filter_by(id=row_id).first()
+            assert closed.ended_at is not None
+            # closed at their actual last-seen instant (started + 2min into
+            # the 5-min-old row), not at "now" and not at `started`.
+            assert abs((closed.ended_at - expected_end).total_seconds()) < 5
+        finally:
+            db.close()
+
+        assert pid in camera_service._force_new_row_for_person
+
+        # Next detection must open a fresh row even with an identical state —
+        # simulates the person returning and resuming "working".
+        camera_service.CameraSource._log_activity_transition(
+            camera_service.CameraSource.__new__(camera_service.CameraSource),
+            pid, "Test", "laborer", "working", "working", 0.9, "Camera 0",
+            posture="standing", long_idle=False,
+            prev_state="working", prev_posture="standing", prev_long_idle=False,
+        )
+        assert pid not in camera_service._force_new_row_for_person
+
+        db = SessionLocal()
+        try:
+            rows = db.query(ActivityLog).filter_by(person_id=pid).order_by(ActivityLog.started_at).all()
+            assert len(rows) == 2
+            assert rows[0].ended_at is not None
+            assert rows[1].ended_at is None
+        finally:
+            db.close()
+    finally:
+        camera_service._last_seen_by_person.pop(pid, None)
+        camera_service._force_new_row_for_person.discard(pid)
+        db = SessionLocal()
+        try:
+            db.query(ActivityLog).filter_by(person_id=pid).delete()
+            db.commit()
+        finally:
+            db.close()
+
+
+def test_absence_watchdog_cold_start_falls_back_to_row_started_at():
+    """A row can be left open by a PRIOR process (e.g. pose was disabled, or
+    the server restarted) with no in-memory `_last_seen_by_person` entry for
+    it at all — exactly today's real bug: a person's "working" row from
+    days ago, still open, with nothing in memory since this is a fresh
+    process. Without a fallback, `_scan_for_absent_persons` would skip it
+    forever (`last_seen_t is None` => continue). Confirms it instead treats
+    the row's own `started_at` as the last-seen estimate and closes it."""
+    import datetime
+    from backend.services import camera_service
+    from backend.database import SessionLocal
+    from backend.models import ActivityLog
+
+    pid = 999997
+    db = SessionLocal()
+    try:
+        db.query(ActivityLog).filter_by(person_id=pid).delete()
+        db.commit()
+        started = datetime.datetime.utcnow() - datetime.timedelta(days=2)
+        row = ActivityLog(
+            person_id=pid, person_name="Test", role="laborer", activity="working",
+            state="working", posture="standing", confidence=0.9, camera_source="Camera 0",
+            started_at=started, ended_at=None,
+        )
+        db.add(row)
+        db.commit()
+        row_id = row.id
+    finally:
+        db.close()
+
+    # Deliberately no _last_seen_by_person entry for this pid — simulates a
+    # fresh process that has never seen this person via pose.
+    camera_service._last_seen_by_person.pop(pid, None)
+    camera_service._force_new_row_for_person.discard(pid)
+
+    try:
+        camera_service._scan_for_absent_persons()
+
+        db = SessionLocal()
+        try:
+            closed = db.query(ActivityLog).filter_by(id=row_id).first()
+            assert closed.ended_at is not None
+            # Closed near the row's own started_at (the only evidence
+            # available), not left open and not extended to "now".
+            assert abs((closed.ended_at - started).total_seconds()) < 5
+        finally:
+            db.close()
+
+        assert pid in camera_service._force_new_row_for_person
+    finally:
+        camera_service._last_seen_by_person.pop(pid, None)
+        camera_service._force_new_row_for_person.discard(pid)
+        db = SessionLocal()
+        try:
+            db.query(ActivityLog).filter_by(person_id=pid).delete()
+            db.commit()
+        finally:
+            db.close()
+
+
+def test_daily_review_all_returns_one_entry_per_non_archived_person():
+    """`/api/activity/daily-all` backs the Premises-style "all persons"
+    Daily Review view — it must return every non-archived person's full
+    daily_review() shape in one call (same fields the single-person
+    endpoint returns: person/date/day_start/day_end/auto_segments/
+    overrides/effective/totals), so the frontend needs no per-person
+    round trip."""
+    from fastapi.testclient import TestClient
+    from backend.main import app
+    from backend.database import SessionLocal
+    from backend.models import Person
+
+    client = TestClient(app)
+    db = SessionLocal()
+    try:
+        active_ids = {p.id for p in db.query(Person).filter(Person.is_archived == 0).all()}
+    finally:
+        db.close()
+    assert active_ids, "expected at least one non-archived person fixture"
+
+    r = client.get('/api/activity/daily-all?date=2026-09-16')
+    assert r.status_code == 200
+    body = r.json()
+    assert isinstance(body, list)
+    returned_ids = {row['person']['id'] for row in body}
+    assert returned_ids == active_ids
+    for row in body:
+        assert set(row.keys()) >= {
+            'person', 'date', 'day_start', 'day_end',
+            'auto_segments', 'overrides', 'effective', 'totals',
+        }
+        assert row['day_start'].endswith('Z')
+        assert row['day_end'].endswith('Z')

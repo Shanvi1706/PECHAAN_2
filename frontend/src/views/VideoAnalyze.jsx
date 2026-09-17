@@ -52,34 +52,11 @@ function formatTrackName(id) {
   return `#${id.toString().padStart(2, '0')}`
 }
 
-// Ad-hoc, post-LEVEL 16 — shared pipeline-stage checkbox row, used by both
-// the video-upload flow and the single-image test panel.
-const STAGE_LABELS = [
-  { key: 'pose', label: 'Pose / Body' },
-  { key: 'hand_object', label: 'Hand/Object (100DOH)' },
-  { key: 'object_detector', label: 'Object Detection' },
-]
-
-function StageCheckboxes({ selection, onChange }) {
-  return (
-    <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', justifyContent: 'center' }}>
-      {STAGE_LABELS.map(({ key, label }) => (
-        <label
-          key={key}
-          onClick={(e) => e.stopPropagation()}
-          style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', cursor: 'pointer', userSelect: 'none' }}
-        >
-          <input
-            type="checkbox"
-            checked={!!selection[key]}
-            onChange={(e) => onChange({ ...selection, [key]: e.target.checked })}
-          />
-          {label}
-        </label>
-      ))}
-    </div>
-  )
-}
+// Every upload always runs the full pipeline (pose, hand/object, object
+// detection) — there used to be a per-stage checkbox row exposed to the
+// user; removed in favor of one upload that just does everything, same as
+// this constant reproduces the old all-true default exactly.
+const ALL_STAGES = { pose: true, hand_object: true, object_detector: true }
 
 export default function VideoAnalyze() {
   const [currentAnalysisId, setCurrentAnalysisId] = useState(null)
@@ -105,52 +82,22 @@ export default function VideoAnalyze() {
   const [historyLoading, setHistoryLoading] = useState(false)
   const [selectedIds, setSelectedIds] = useState(() => new Set())
 
-  // Ad-hoc, post-LEVEL 16 — per-job pipeline-stage selection for the
-  // Upload & Analyze flow. Default: every stage on (reproduces exactly
-  // today's behavior — each stage's own config default decides).
-  const [stageSelection, setStageSelection] = useState({ pose: true, hand_object: true, object_detector: true })
-
-  // Ad-hoc, post-LEVEL 16 — "test a single image" panel: quick, synchronous,
-  // single-frame model testing (no job queue).
-  const [imageStageSelection, setImageStageSelection] = useState({ pose: true, hand_object: true, object_detector: true })
-  const [imageFile, setImageFile] = useState(null)
-  const [imageOriginalUrl, setImageOriginalUrl] = useState(null)
-  const [imageAnalyzing, setImageAnalyzing] = useState(false)
-  const [imageResult, setImageResult] = useState(null)
-  const [imageError, setImageError] = useState(null)
-  const imageFileInputRef = useRef(null)
-  const imageNaturalSizeRef = useRef({ width: 0, height: 0 })
   const [namingBusyKey, setNamingBusyKey] = useState(null)
 
-  // Ad-hoc — persisted "Test a Single Image" history.
-  const [imageHistoryList, setImageHistoryList] = useState([])
-  const [viewingImageAnalysis, setViewingImageAnalysis] = useState(null)
+  // "Recent Analyses" / History list — one date-sorted entry per video job.
+  const combinedHistory = useMemo(() => (
+    historyList
+      .map(job => ({
+        kind: 'video',
+        id: job.analysis_id,
+        label: job.display_name || job.source_filename,
+        date: job.started_at,
+        job,
+      }))
+      .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
+  ), [historyList])
 
-  // Ad-hoc — video + image analyses merged into one date-sorted list, so
-  // "Recent Analyses" and History show both kinds together instead of
-  // images being invisible in a separate section nobody looks at.
-  const combinedHistory = useMemo(() => {
-    const videos = historyList.map(job => ({
-      kind: 'video',
-      id: job.analysis_id,
-      label: job.display_name || job.source_filename,
-      date: job.started_at,
-      job,
-    }))
-    const images = imageHistoryList.map(img => ({
-      kind: 'image',
-      id: img.analysis_id,
-      label: img.source_filename,
-      date: img.created_at,
-      img,
-    }))
-    return [...videos, ...images].sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
-  }, [historyList, imageHistoryList])
-
-  const openHistoryItem = (item) => {
-    if (item.kind === 'image') loadImageAnalysisDetail(item.id)
-    else loadAnalysisDetails(item.id)
-  }
+  const openHistoryItem = (item) => loadAnalysisDetails(item.id)
 
   // Video Player State
   const [isPlaying, setIsPlaying] = useState(false)
@@ -188,39 +135,6 @@ export default function VideoAnalyze() {
     loadHistory()
   }, [loadHistory])
 
-  // Ad-hoc — persisted image-analysis history.
-  const loadImageHistory = useCallback(async () => {
-    try {
-      const res = await fetch(`${API_BASE}/images`)
-      if (res.ok) setImageHistoryList(await res.json())
-    } catch (e) {
-      console.error('Failed to load image history:', e)
-    }
-  }, [])
-
-  useEffect(() => {
-    loadImageHistory()
-  }, [loadImageHistory])
-
-  const loadImageAnalysisDetail = async (analysisId) => {
-    try {
-      const res = await fetch(`${API_BASE}/images/${analysisId}`)
-      if (!res.ok) throw new Error('Could not load image analysis')
-      setViewingImageAnalysis(await res.json())
-    } catch (e) {
-      setError(e.message)
-    }
-  }
-
-  const handleDeleteImageAnalysis = async (analysisId) => {
-    if (!confirm('Delete this image analysis?')) return
-    try {
-      await fetch(`${API_BASE}/images/${analysisId}`, { method: 'DELETE' })
-      loadImageHistory()
-    } catch (e) {
-      console.error('Delete failed:', e)
-    }
-  }
 
   // ── Polling Progress during Processing ────────────────────────────────────────
   useEffect(() => {
@@ -319,7 +233,7 @@ export default function VideoAnalyze() {
 
     const formData = new FormData()
     formData.append('file', file)
-    formData.append('enabled_stages', JSON.stringify(stageSelection))
+    formData.append('enabled_stages', JSON.stringify(ALL_STAGES))
 
     try {
       const res = await fetch(`${API_BASE}/upload`, {
@@ -338,49 +252,6 @@ export default function VideoAnalyze() {
       setActiveView('upload')
     } finally {
       setUploading(false)
-    }
-  }
-
-  // ── Ad-hoc, post-LEVEL 16: single-image analysis ("test a single image") ────
-  const handleImageFileSelected = (files) => {
-    if (!files || files.length === 0) return
-    const file = files[0]
-    const ext = '.' + file.name.split('.').pop().toLowerCase()
-    if (!['.jpg', '.jpeg', '.png', '.webp', '.bmp'].includes(ext)) {
-      setImageError(`Unsupported format ${ext}. Please upload JPG, PNG, WEBP, or BMP.`)
-      return
-    }
-    if (imageOriginalUrl) URL.revokeObjectURL(imageOriginalUrl)
-    setImageFile(file)
-    setImageOriginalUrl(URL.createObjectURL(file))
-    setImageResult(null)
-    setImageError(null)
-  }
-
-  const handleAnalyzeImage = async () => {
-    if (!imageFile) return
-    if (!Object.values(imageStageSelection).some(Boolean)) {
-      setImageError('Select at least one pipeline stage to run')
-      return
-    }
-    setImageAnalyzing(true)
-    setImageError(null)
-    const formData = new FormData()
-    formData.append('file', imageFile)
-    formData.append('enabled_stages', JSON.stringify(imageStageSelection))
-    try {
-      const res = await fetch(`${API_BASE}/analyze-image`, { method: 'POST', body: formData })
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}))
-        throw new Error(errJson.detail || 'Image analysis failed')
-      }
-      const data = await res.json()
-      setImageResult(data)
-      loadImageHistory()
-    } catch (e) {
-      setImageError(e.message)
-    } finally {
-      setImageAnalyzing(false)
     }
   }
 
@@ -425,15 +296,6 @@ export default function VideoAnalyze() {
     } finally {
       setNamingBusyKey(null)
     }
-  }
-
-  const handleNameImageDetection = async (bbox, key) => {
-    if (!imageOriginalUrl) return
-    const img = new Image()
-    img.src = imageOriginalUrl
-    await img.decode().catch(() => {})
-    const blob = await cropSourceToBlob(img, img.naturalWidth, img.naturalHeight, bbox)
-    if (blob) await uploadNamedObject(blob, key)
   }
 
   const handleNameVideoDetection = async (detection, key) => {
@@ -712,108 +574,13 @@ export default function VideoAnalyze() {
               </div>
 
               <p style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '16px' }}>
-                ⚡ Multi-person pose tracking, scale-invariant activity analysis, and web-ready video burn-in will begin automatically.
+                ⚡ Multi-person pose tracking, hand/object contact, object detection, scale-invariant
+                activity analysis, and web-ready video burn-in all run automatically.
               </p>
-
-              {/* Ad-hoc, post-LEVEL 16 — pick which pipeline stages run on this upload */}
-              <div style={{ marginTop: '18px', paddingTop: '14px', borderTop: '1px solid var(--glass-border)' }}>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginBottom: '8px', fontWeight: 700, textTransform: 'uppercase' }}>
-                  Pipeline Stages to Run
-                </div>
-                <StageCheckboxes selection={stageSelection} onChange={setStageSelection} />
-              </div>
             </div>
           </CardRaised>
 
-          {/* Ad-hoc, post-LEVEL 16 — quick single-frame model testing */}
-          <CardRaised style={{ padding: '24px', marginBottom: '24px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-              <Eye size={16} color="var(--accent)" />
-              <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>Test a Single Image</h3>
-            </div>
-            <p style={{ fontSize: '0.78rem', color: 'var(--text-subtle)', margin: '0 0 14px' }}>
-              Quick, immediate single-frame model testing — no job queue, no waiting.
-            </p>
-
-            <input
-              type="file"
-              ref={imageFileInputRef}
-              accept=".jpg,.jpeg,.png,.webp,.bmp"
-              style={{ display: 'none' }}
-              onChange={(e) => handleImageFileSelected(e.target.files)}
-            />
-
-            <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', alignItems: 'flex-start' }}>
-              <div style={{ flex: '1 1 260px', minWidth: '260px' }}>
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '10px' }}>
-                  <Button3D onClick={() => imageFileInputRef.current?.click()} style={{ padding: '8px 16px', fontSize: '0.8rem' }}>
-                    <FileVideo size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />
-                    <BtnTxt>Select Image</BtnTxt>
-                  </Button3D>
-                  {imageFile && <span style={{ fontSize: '0.76rem', color: 'var(--text-subtle)' }}>{imageFile.name}</span>}
-                </div>
-
-                <StageCheckboxes selection={imageStageSelection} onChange={setImageStageSelection} />
-
-                <div style={{ marginTop: '12px' }}>
-                  <Button3D blue disabled={!imageFile || imageAnalyzing} onClick={handleAnalyzeImage} style={{ padding: '8px 18px', fontSize: '0.8rem' }}>
-                    {imageAnalyzing ? <RefreshCw size={13} style={{ marginRight: '6px', verticalAlign: 'middle', animation: 'spin 1s linear infinite' }} /> : <Play size={13} style={{ marginRight: '6px', verticalAlign: 'middle' }} />}
-                    <BtnTxt>{imageAnalyzing ? 'Analyzing…' : 'Analyze Image'}</BtnTxt>
-                  </Button3D>
-                </div>
-
-                {imageError && (
-                  <div style={{ marginTop: '10px', fontSize: '0.78rem', color: 'var(--danger)' }}>{imageError}</div>
-                )}
-              </div>
-
-              {imageResult?.annotated_image_b64 && (
-                <div style={{ flex: '1 1 320px', minWidth: '280px' }}>
-                  <img
-                    src={`data:image/png;base64,${imageResult.annotated_image_b64}`}
-                    alt="Annotated result"
-                    style={{ width: '100%', borderRadius: '10px', border: '1px solid var(--glass-border)', display: 'block' }}
-                  />
-                  <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '220px', overflowY: 'auto' }}>
-                    {(imageResult.pose_detections || []).map((d, i) => (
-                      <div key={`p-${i}`} style={{ fontSize: '0.74rem', color: 'var(--text-subtle)' }}>
-                        Person · conf {d.confidence}
-                      </div>
-                    ))}
-                    {(imageResult.hand_object_detections || []).map((d, i) => (
-                      <div key={`h-${i}`} style={{ fontSize: '0.74rem', color: 'var(--text-subtle)' }}>
-                        {d.side} hand · {d.contact_state} {d.object_bbox ? '(holding object)' : ''}
-                      </div>
-                    ))}
-                    {(imageResult.object_detections || []).map((d, i) => (
-                      <div key={`o-${i}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.76rem' }}>
-                        <span>
-                          {d.matched_name ? (
-                            <strong style={{ color: 'var(--accent)' }}>{d.matched_name}</strong>
-                          ) : d.class_label}
-                          {' '}· conf {d.confidence}
-                        </span>
-                        <button
-                          onClick={() => handleNameImageDetection(d.bbox, `img-${i}`)}
-                          disabled={namingBusyKey === `img-${i}`}
-                          style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 600 }}
-                        >
-                          {namingBusyKey === `img-${i}` ? 'Saving…' : (d.matched_name ? 'Re-name' : 'Name this object')}
-                        </button>
-                      </div>
-                    ))}
-                    {imageResult && !imageResult.pose_detections?.length && !imageResult.hand_object_detections?.length && !imageResult.object_detections?.length && (
-                      <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>No detections for the selected stage(s).</div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          </CardRaised>
-
-          {/* Quick past runs list — videos and images merged into one
-              date-sorted list (ad-hoc: images used to be invisible in a
-              separate section nobody looked at). */}
+          {/* Quick past runs list */}
           {combinedHistory.length > 0 && (
             <CardRaised style={{ padding: '20px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
@@ -829,7 +596,7 @@ export default function VideoAnalyze() {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '12px' }}>
                 {combinedHistory.slice(0, 4).map((item) => (
                   <div
-                    key={`${item.kind}-${item.id}`}
+                    key={item.id}
                     onClick={() => openHistoryItem(item)}
                     style={{
                       padding: '12px 14px', borderRadius: '10px',
@@ -839,13 +606,13 @@ export default function VideoAnalyze() {
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                      {item.kind === 'image' ? <Eye size={15} color="#0ea5e9" style={{ flexShrink: 0 }} /> : <FileVideo size={15} color="var(--accent)" style={{ flexShrink: 0 }} />}
+                      <FileVideo size={15} color="var(--accent)" style={{ flexShrink: 0 }} />
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '2px', wordBreak: 'break-all' }}>
                           {item.label}
                         </div>
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)' }}>
-                          {fmtDate(item.date)} · {item.kind === 'image' ? 'Image' : 'Video'}
+                          {fmtDate(item.date)} · Video
                         </div>
                       </div>
                     </div>
@@ -1087,6 +854,29 @@ export default function VideoAnalyze() {
                     </a>
                   </div>
                 </div>
+              </CardRaised>
+
+              {/* Second output video — object detections only (boxes +
+                  names), no pose/skeleton overlay, so it complements the
+                  body/pose video above instead of duplicating it. Both come
+                  from the same single upload. */}
+              <CardRaised style={{ padding: '16px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                  <h3 style={{ margin: 0, fontSize: '0.88rem', fontWeight: 700 }}>Object Detection Video</h3>
+                  <a href={`${API_BASE}/${currentAnalysisId}/download/objects`} download style={{ textDecoration: 'none' }}>
+                    <Button3D style={{ padding: '5px 10px', fontSize: '0.72rem' }}>
+                      <Download size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                      <BtnTxt>Download</BtnTxt>
+                    </Button3D>
+                  </a>
+                </div>
+                <video
+                  controls
+                  playsInline
+                  preload="metadata"
+                  style={{ width: '100%', maxHeight: '50vh', borderRadius: '10px', display: 'block', background: '#000' }}
+                  src={`${API_BASE}/${currentAnalysisId}/video?kind=objects`}
+                />
               </CardRaised>
 
               {/* SAM 3 — on-demand concept search on the paused frame */}
@@ -1600,6 +1390,13 @@ export default function VideoAnalyze() {
             </div>
 
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <a href={`${API_BASE}/${currentAnalysisId}/download/objects`} download style={{ textDecoration: 'none' }}>
+                <Button3D style={{ padding: '6px 12px', fontSize: '0.74rem' }}>
+                  <Download size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                  <BtnTxt>objects.mp4</BtnTxt>
+                </Button3D>
+              </a>
+
               <a href={`${API_BASE}/${currentAnalysisId}/download/summary`} download style={{ textDecoration: 'none' }}>
                 <Button3D style={{ padding: '6px 12px', fontSize: '0.74rem' }}>
                   <Download size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
@@ -1652,7 +1449,7 @@ export default function VideoAnalyze() {
                   <BtnTxt>Clear cancelled / failed</BtnTxt>
                 </Button3D>
               )}
-              <Button3D onClick={() => { loadHistory(); loadImageHistory() }} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
+              <Button3D onClick={loadHistory} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
                 <RefreshCw size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
                 <BtnTxt>Refresh</BtnTxt>
               </Button3D>
@@ -1687,41 +1484,6 @@ export default function VideoAnalyze() {
                 </thead>
                 <tbody>
                   {combinedHistory.map((item) => {
-                    if (item.kind === 'image') {
-                      const img = item.img
-                      return (
-                        <tr key={`image-${img.analysis_id}`} style={{ borderBottom: '1px solid var(--glass-border-soft)' }}>
-                          <td style={{ padding: '10px 8px' }} />
-                          <td style={{ padding: '10px 8px' }}>
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.7rem', fontWeight: 700, color: '#0ea5e9' }}>
-                              <Eye size={12} /> Image
-                            </span>
-                          </td>
-                          <td style={{ padding: '10px 8px', fontWeight: 600 }}>{img.source_filename}</td>
-                          <td style={{ padding: '10px 8px', color: 'var(--text-subtle)' }}>{fmtDate(img.created_at)}</td>
-                          <td style={{ padding: '10px 8px' }}>—</td>
-                          <td style={{ padding: '10px 8px' }}>{img.person_count}</td>
-                          <td style={{ padding: '10px 8px' }}>—</td>
-                          <td style={{ padding: '10px 8px' }}>
-                            <span style={{ padding: '2px 8px', borderRadius: '4px', background: 'rgba(34, 197, 94, 0.15)', color: '#22c55e', fontWeight: 700, fontSize: '0.72rem' }}>
-                              DONE
-                            </span>
-                          </td>
-                          <td style={{ padding: '10px 8px', textAlign: 'right' }}>
-                            <div style={{ display: 'inline-flex', gap: '6px' }}>
-                              <Button3D blue onClick={() => loadImageAnalysisDetail(img.analysis_id)} style={{ padding: '4px 10px', fontSize: '0.72rem' }}>
-                                <Eye size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
-                                <BtnTxt>Open</BtnTxt>
-                              </Button3D>
-                              <Button3D danger onClick={() => handleDeleteImageAnalysis(img.analysis_id)} style={{ padding: '4px 8px', fontSize: '0.72rem' }}>
-                                <Trash2 size={12} />
-                              </Button3D>
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    }
-
                     const job = item.job
                     const isDone = job.status === 'COMPLETED'
                     return (
@@ -1801,47 +1563,6 @@ export default function VideoAnalyze() {
             </div>
           )}
         </CardRaised>
-      )}
-
-      {/* Ad-hoc — viewing a past image analysis result (reuses the same
-          annotated-image + detections layout as the live "Test a Single
-          Image" panel). */}
-      {viewingImageAnalysis && (
-        <div
-          onClick={() => setViewingImageAnalysis(null)}
-          style={{
-            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            zIndex: 9999, padding: '20px', backdropFilter: 'blur(4px)', overflowY: 'auto',
-          }}
-        >
-          <div onClick={(e) => e.stopPropagation()} style={{ position: 'relative', maxWidth: '720px', width: '100%', background: 'var(--surface)', borderRadius: '14px', padding: '20px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>{viewingImageAnalysis.source_filename}</h3>
-              <button onClick={() => setViewingImageAnalysis(null)} style={{ background: 'none', border: 'none', color: 'var(--text-subtle)', cursor: 'pointer', fontSize: '20px' }}>✕</button>
-            </div>
-            {viewingImageAnalysis.annotated_image_b64 && (
-              <img
-                src={`data:image/png;base64,${viewingImageAnalysis.annotated_image_b64}`}
-                alt="Annotated result"
-                style={{ width: '100%', borderRadius: '10px', border: '1px solid var(--glass-border)', display: 'block', marginBottom: '12px' }}
-              />
-            )}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '220px', overflowY: 'auto' }}>
-              {(viewingImageAnalysis.pose_detections || []).map((d, i) => (
-                <div key={`p-${i}`} style={{ fontSize: '0.74rem', color: 'var(--text-subtle)' }}>Person · conf {d.confidence}</div>
-              ))}
-              {(viewingImageAnalysis.hand_object_detections || []).map((d, i) => (
-                <div key={`h-${i}`} style={{ fontSize: '0.74rem', color: 'var(--text-subtle)' }}>{d.side} hand · {d.contact_state}</div>
-              ))}
-              {(viewingImageAnalysis.object_detections || []).map((d, i) => (
-                <div key={`o-${i}`} style={{ fontSize: '0.76rem' }}>
-                  {d.matched_name ? <strong style={{ color: 'var(--accent)' }}>{d.matched_name}</strong> : d.class_label} · conf {d.confidence}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
       )}
 
       {/* Snapshot Preview Modal */}

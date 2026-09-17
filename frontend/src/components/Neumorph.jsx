@@ -196,7 +196,16 @@ export function SegmentedControl({ options = [], value, onChange, className = ''
 }
 
 /* ── Neumorph / Liquid Glass Modal ─────────────────────────────────────── */
-export function NeuModal({ children, title, onClose, maxWidth = '480px' }) {
+/* `height`, when passed, makes this a fixed-size window (same rectangle
+   every time regardless of content length) — the traffic-lights header
+   stays put and only the space below it is a flex column for the caller
+   to scroll internally, instead of the whole panel growing/shrinking to
+   fit its content like the default (no-height) mode still does. */
+export function NeuModal({ children, title, onClose, onMinimize, onMaximize, maxWidth = '480px', height }) {
+  // No real minimize/maximize semantics for a plain info/content window —
+  // every traffic light closes it unless a caller deliberately wires its
+  // own minimize/maximize behavior.
+  const closeAll = onClose
   return createPortal(
     <div onClick={e => e.target === e.currentTarget && onClose?.()} style={{
       position: 'fixed', inset: 0, zIndex: 1000,
@@ -206,8 +215,12 @@ export function NeuModal({ children, title, onClose, maxWidth = '480px' }) {
       animation: 'fadeIn 0.22s ease',
     }}>
       <div className="glass-panel" style={{
-        width: '100%', maxWidth, maxHeight: '90vh', overflow: 'auto',
-        padding: '20px 24px',
+        width: '100%', maxWidth,
+        height, maxHeight: '90vh',
+        display: height ? 'flex' : 'block',
+        flexDirection: 'column',
+        overflow: height ? 'hidden' : 'auto',
+        padding: height ? 0 : '20px 24px',
         borderTop: '2px solid var(--accent)',
         animation: 'scaleIn 0.26s cubic-bezier(0.16,1,0.3,1)',
         position: 'relative',
@@ -215,9 +228,11 @@ export function NeuModal({ children, title, onClose, maxWidth = '480px' }) {
         {onClose && (
           <div style={{
             display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            marginBottom: title ? '14px' : '8px',
+            marginBottom: title && !height ? '14px' : '8px',
+            padding: height ? '20px 24px 10px' : undefined,
+            flexShrink: 0,
           }}>
-            <TrafficLights onClose={onClose} />
+            <TrafficLights onClose={closeAll} onMinimize={onMinimize || closeAll} onMaximize={onMaximize || closeAll} />
             {title && (
               <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-muted)' }}>
                 {title}
@@ -226,7 +241,11 @@ export function NeuModal({ children, title, onClose, maxWidth = '480px' }) {
             <div style={{ width: 40 }} />
           </div>
         )}
-        {children}
+        {height ? (
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', padding: '0 24px 20px' }}>
+            {children}
+          </div>
+        ) : children}
       </div>
     </div>,
     document.body

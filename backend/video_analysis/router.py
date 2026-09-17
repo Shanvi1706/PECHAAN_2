@@ -8,7 +8,7 @@ from typing import Optional, Dict, Any, List
 import cv2
 import numpy as np
 
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Header, Response, status, Body
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Header, Response, status, Body, Query
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 
 from .service import get_analysis_service
@@ -322,22 +322,30 @@ async def get_analysis_object_detections(analysis_id: str):
 
 
 @router.get("/{analysis_id}/video")
-async def stream_annotated_video(analysis_id: str, range: Optional[str] = Header(None)):
+async def stream_annotated_video(
+    analysis_id: str,
+    range: Optional[str] = Header(None),
+    kind: str = Query("pose", pattern="^(pose|objects)$"),
+):
     """
-    Streams the annotated output video with HTTP 206 Partial Content Range support
-    to ensure seamless HTML5 video player seeking.
+    Streams an output video with HTTP 206 Partial Content Range support to
+    ensure seamless HTML5 video player seeking. `kind=pose` (default) is the
+    body/pose-skeleton video; `kind=objects` is the object-detection-only
+    video — both come from the same upload/job.
     """
     service = get_analysis_service()
     analysis_dir = service.job_store.get_analysis_dir(analysis_id)
-    video_path = analysis_dir / "output" / "annotated.mp4"
+    filename = "annotated.mp4" if kind == "pose" else "objects.mp4"
+    video_path = analysis_dir / "output" / filename
 
-    # Fallback to original input if annotated not ready
-    if not video_path.is_file():
+    # Fallback to original input if annotated not ready (objects.mp4 has no
+    # such fallback — no objects video simply means "not available yet").
+    if not video_path.is_file() and kind == "pose":
         input_files = list((analysis_dir / "input").glob("original.*"))
         if input_files:
             video_path = input_files[0]
-        else:
-            raise HTTPException(status_code=404, detail="Video file not found")
+    if not video_path.is_file():
+        raise HTTPException(status_code=404, detail="Video file not found")
 
     file_size = video_path.stat().st_size
     content_type = "video/mp4"
@@ -407,6 +415,7 @@ async def download_artifact(analysis_id: str, artifact: str):
 
     artifact_map = {
         "annotated": (analysis_dir / "output" / "annotated.mp4", "annotated.mp4", "video/mp4"),
+        "objects": (analysis_dir / "output" / "objects.mp4", "objects.mp4", "video/mp4"),
         "summary": (analysis_dir / "data" / "summary.json", "summary.json", "application/json"),
         "events": (analysis_dir / "data" / "events.json", "events.json", "application/json"),
         "timeline": (analysis_dir / "data" / "timeline.csv", "timeline.csv", "text/csv"),

@@ -8,7 +8,7 @@ function highlight(text, query) {
   const parts = text.split(new RegExp(`(${escaped})`, 'gi'))
   return parts.map((part, i) =>
     part.toLowerCase() === query.toLowerCase()
-      ? <mark key={i} style={{ background: 'rgba(61,122,46,0.25)', color: 'inherit', borderRadius: '2px', padding: '0 1px' }}>{part}</mark>
+      ? <mark key={i} style={{ background: 'var(--accent-ring)', color: 'inherit', borderRadius: '2px', padding: '0 1px' }}>{part}</mark>
       : part
   )
 }
@@ -144,7 +144,7 @@ export default function UserGuide() {
             fontSize: '0.9rem', fontFamily: 'inherit', outline: 'none',
             transition: 'border-color 0.2s, box-shadow 0.2s',
           }}
-          onFocus={e => { e.target.style.borderColor = 'var(--accent-ring)'; e.target.style.boxShadow = '0 0 0 3px rgba(61,122,46,0.12)' }}
+          onFocus={e => { e.target.style.borderColor = 'var(--accent-ring)'; e.target.style.boxShadow = '0 0 0 3px var(--accent-soft)' }}
           onBlur={e => { e.target.style.borderColor = 'var(--border)'; e.target.style.boxShadow = 'none' }}
         />
         {query && (

@@ -41,7 +41,7 @@ function Connector({ on }) {
 function StepDot({ n, active, label }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-      <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: active ? 'linear-gradient(135deg, var(--accent-strong), var(--accent))' : 'var(--surface-3)', border: `2px solid ${active ? 'var(--accent)' : 'var(--border)'}`, color: active ? '#fff' : 'var(--text-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.9rem', boxShadow: active ? '0 0 0 6px rgba(61,122,46,0.15)' : 'none' }}>{n}</div>
+      <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: active ? 'linear-gradient(135deg, var(--accent-strong), var(--accent))' : 'var(--surface-3)', border: `2px solid ${active ? 'var(--accent)' : 'var(--border)'}`, color: active ? '#fff' : 'var(--text-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.9rem', boxShadow: active ? '0 0 0 6px var(--accent-soft)' : 'none' }}>{n}</div>
       <span style={{ fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.08em', color: active ? 'var(--accent)' : 'var(--text-subtle)', textTransform: 'uppercase' }}>{label}</span>
     </div>
   )
@@ -184,10 +184,10 @@ function Step1({ personData, onSaved, onBack }) {
         {files.length > 0 && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(80px, 1fr))', gap: '8px' }}>
             {files.map(f => (
-              <div key={f.id} style={{ position: 'relative', aspectRatio: '1', borderRadius: '8px', overflow: 'hidden', border: `1px solid ${f.status === 'accepted' ? '#86efac' : f.status === 'rejected' ? '#fca5a5' : 'var(--border)'}` }}>
+              <div key={f.id} style={{ position: 'relative', aspectRatio: '1', borderRadius: '8px', overflow: 'hidden', border: `1px solid ${f.status === 'accepted' ? 'var(--success)' : f.status === 'rejected' ? 'var(--danger)' : 'var(--border)'}` }}>
                 <img src={f.preview} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                {f.status === 'accepted' && <div style={{ position: 'absolute', inset: 0, background: 'rgba(34,197,94,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><span style={{ fontSize: '1.2rem', color: '#22c55e', fontWeight: 700 }}>✓</span></div>}
-                {f.status === 'rejected' && <div style={{ position: 'absolute', inset: 0, background: 'rgba(239,68,68,0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><span style={{ fontSize: '1.2rem', color: '#ef4444', fontWeight: 700 }}>✕</span></div>}
+                {f.status === 'accepted' && <div style={{ position: 'absolute', inset: 0, background: 'rgba(34,197,94,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><span style={{ fontSize: '1.2rem', color: 'var(--success)', fontWeight: 700 }}>✓</span></div>}
+                {f.status === 'rejected' && <div style={{ position: 'absolute', inset: 0, background: 'rgba(239,68,68,0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><span style={{ fontSize: '1.2rem', color: 'var(--danger)', fontWeight: 700 }}>✕</span></div>}
                 {!f.status && <button onClick={e => { e.stopPropagation(); removeFile(f.id) }} style={{ position: 'absolute', top: '3px', right: '3px', width: '20px', height: '20px', borderRadius: '50%', background: 'rgba(0,0,0,0.5)', border: 'none', color: '#fff', fontSize: '0.7rem', cursor: 'pointer' }}>✕</button>}
               </div>
             ))}
@@ -195,7 +195,7 @@ function Step1({ personData, onSaved, onBack }) {
         )}
 
         {busy && progress > 0 && <div style={{ height: '4px', background: 'var(--border)', borderRadius: '2px', overflow: 'hidden' }}><div style={{ height: '100%', background: 'var(--accent)', borderRadius: '2px', width: `${progress}%`, transition: 'width 0.18s ease' }} /></div>}
-        {uploadResult && <div style={{ padding: '10px', borderRadius: '8px', background: uploadResult.accepted > 0 ? '#e0f7ff' : '#fef2f2', border: `1px solid ${uploadResult.accepted > 0 ? 'var(--accent)' : '#fecaca'}`, color: uploadResult.accepted > 0 ? 'var(--accent-strong)' : '#ef4444', fontSize: '0.8rem', fontWeight: 600 }}>{uploadResult.accepted} accepted{uploadResult.rejected ? `, ${uploadResult.rejected} rejected` : ''}</div>}
+        {uploadResult && <div style={{ padding: '10px', borderRadius: '8px', background: uploadResult.accepted > 0 ? 'var(--info-soft)' : 'var(--danger-soft)', border: `1px solid ${uploadResult.accepted > 0 ? 'var(--accent)' : 'var(--danger)'}`, color: uploadResult.accepted > 0 ? 'var(--accent-strong)' : 'var(--danger)', fontSize: '0.8rem', fontWeight: 600 }}>{uploadResult.accepted} accepted{uploadResult.rejected ? `, ${uploadResult.rejected} rejected` : ''}</div>}
         {error && <ErrorBox msg={error} />}
 
         <div style={{ display: 'flex', gap: '12px', marginTop: '8px', flexWrap: 'wrap' }}>
@@ -227,7 +227,7 @@ function SuccessState({ person, acceptedCount, onRegisterAnother, onViewPersons 
         <p style={{ color: 'var(--text-muted)', marginBottom: '6px' }}><strong>{person?.name}</strong></p>
         {person?.id && <div style={{ display: 'inline-block', marginTop: '8px', fontFamily: 'monospace', fontWeight: 700, fontSize: '0.95rem', color: 'var(--accent-strong)', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '8px', padding: '6px 14px' }}>{person.id}</div>}
         <p style={{ color: 'var(--text-muted)', margin: '14px 0 0' }}>
-          {pending ? <>Saved <strong style={{ color: '#d97706' }}>without a photo</strong> — add a face later to enable recognition.</> : <>Registered with <strong style={{ color: '#22c55e' }}>{acceptedCount} face embedding{acceptedCount !== 1 ? 's' : ''}</strong> — recognition is active.</>}
+          {pending ? <>Saved <strong style={{ color: 'var(--warning)' }}>without a photo</strong> — add a face later to enable recognition.</> : <>Registered with <strong style={{ color: 'var(--success)' }}>{acceptedCount} face embedding{acceptedCount !== 1 ? 's' : ''}</strong> — recognition is active.</>}
         </p>
       </div>
       <div style={{ display: 'flex', gap: '12px', marginTop: '8px' }}>
@@ -242,7 +242,7 @@ function SuccessState({ person, acceptedCount, onRegisterAnother, onViewPersons 
 function Field({ label, children }) {
   return <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}><label style={{ fontSize: '0.66rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-subtle)' }}>{label}</label>{children}</div>
 }
-function ErrorBox({ msg }) { return <div style={{ padding: '10px 14px', background: '#fee2e2', border: '1.5px solid #fca5a5', borderRadius: '8px', color: '#dc2626', fontSize: '0.82rem', fontWeight: 600 }}>{msg}</div> }
+function ErrorBox({ msg }) { return <div style={{ padding: '10px 14px', background: 'var(--danger-soft)', border: '1.5px solid var(--danger)', borderRadius: '8px', color: 'var(--danger)', fontSize: '0.82rem', fontWeight: 600 }}>{msg}</div> }
 
 const inputStyle = { width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1.5px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: '0.88rem', fontWeight: 600, fontFamily: 'inherit', outline: 'none', transition: 'border-color 0.2s, box-shadow 0.2s' }
 const btnPrimary = { background: 'linear-gradient(135deg, var(--accent-strong), var(--accent))', color: '#fff', border: 'none' }

@@ -1,4 +1,4 @@
-import logo from '../assets/logo.png'
+import logoMark from '../assets/logo-mark.png'
 import pachaan from '../assets/pachaan.svg'
 
 /* PECHAAN 2.0 boot splash — Liquid Glass. A frosted card floats over the
@@ -50,7 +50,7 @@ export default function SplashScreen() {
             width: 88, height: 88,
             animation: 'splash-float 3s ease-in-out infinite',
           }}>
-            <img src={logo} alt="" draggable="false" style={{ width: 60, height: 60, objectFit: 'contain', filter: 'brightness(0) invert(1)' }} />
+            <img src={logoMark} alt="" draggable="false" style={{ width: 66, height: 66, objectFit: 'contain', filter: 'drop-shadow(0 2px 6px rgba(0,0,0,0.25))' }} />
           </div>
 
           <img src={pachaan} alt="PECHAAN 2.0" className="splash-pachaan" draggable="false"
