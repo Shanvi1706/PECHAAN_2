@@ -361,6 +361,332 @@ def detections_to_pdf(headers, rows, title='Detection Log', filters: dict | None
     return out.getvalue()
 
 
+def activity_log_to_pdf(headers, rows, title='Activity Log', filters: dict | None = None) -> bytes:
+    """Full-width landscape PDF for the Activity export — same branded
+    layout as detections_to_pdf (CyberJoar logo header, dark header row,
+    zebra striping) so every downloadable report in the app looks like
+    one product instead of the Activity page producing a plain table
+    while Detection Log gets the branded one."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
+    from reportlab.lib.styles import ParagraphStyle
+
+    PAGE_W, PAGE_H = landscape(A4)
+    L_MARGIN = R_MARGIN = 10 * mm
+    T_MARGIN = B_MARGIN = 10 * mm
+    avail_w = PAGE_W - L_MARGIN - R_MARGIN  # ≈ 277 mm
+
+    # col widths (mm): # Person Role Activity Posture Flags Conf Camera Started Ended Duration → sum 277
+    COL_W = [8, 53, 16, 20, 16, 26, 18, 30, 36, 36, 18]
+    col_widths = [c * mm for c in COL_W]
+    WRAP_COLS = {1, 7}  # Person, Camera
+
+    CS = ParagraphStyle('al', fontName='Helvetica', fontSize=8, leading=10, wordWrap='LTR')
+    CS_HDR = ParagraphStyle('alh', fontName='Helvetica-Bold', fontSize=8, leading=10, wordWrap='LTR',
+                            textColor=colors.white)
+
+    def P(text, hdr=False): return Paragraph(str(text or ''), CS_HDR if hdr else CS)
+
+    logo_cell = ''
+    if os.path.isfile(_LOGO_PATH):
+        logo_cell = Image(_LOGO_PATH, width=32 * mm, height=32 * mm, kind='proportional')
+
+    filter_parts = []
+    if filters:
+        for k, v in filters.items():
+            if v:
+                filter_parts.append(f'{k}: {v}')
+    filter_line = ('  ·  ' + '  |  '.join(filter_parts)) if filter_parts else ''
+
+    title_style = ParagraphStyle('th', fontName='Helvetica-Bold', fontSize=13, leading=15)
+    sub_style   = ParagraphStyle('ts', fontName='Helvetica',      fontSize=9.5,  leading=11.5,
+                                 textColor=colors.HexColor('#6B7280'))
+    gen_style   = ParagraphStyle('gs', fontName='Helvetica', fontSize=8.5, leading=10.5, alignment=2,
+                                 textColor=colors.HexColor('#6B7280'))
+
+    title_block = [
+        Paragraph('CyberJoar PEHCHAAN', title_style),
+        Paragraph(f'{title}{filter_line}', sub_style),
+    ]
+    gen_block = Paragraph(f'Generated<br/>{_dt_12h(datetime.datetime.now())}', gen_style)
+
+    logo_tbl = Table([[logo_cell, title_block, gen_block]],
+                     colWidths=[36 * mm, avail_w - 36 * mm - 42 * mm, 42 * mm])
+    logo_tbl.setStyle(TableStyle([
+        ('VALIGN',      (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING',(0, 0), (-1, -1), 0),
+        ('BOTTOMPADDING',(0,0), (-1,-1),  2),
+    ]))
+
+    hdr_row = [P(h, hdr=True) for h in headers]
+    data_rows = []
+    for r in rows:
+        row_cells = []
+        for i, cell in enumerate(r):
+            row_cells.append(P(cell) if i in WRAP_COLS else str(cell if cell is not None else ''))
+        data_rows.append(row_cells)
+
+    tbl = Table([hdr_row] + data_rows, colWidths=col_widths, repeatRows=1)
+    tbl.setStyle(TableStyle([
+        ('BACKGROUND',   (0, 0), (-1, 0), colors.HexColor(_PDF_DARK)),
+        ('FONTNAME',     (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ('FONTSIZE',     (0, 0), (-1, -1), 8),
+        ('FONTNAME',     (0, 1), (-1, -1), 'Helvetica'),
+        ('GRID',         (0, 0), (-1, -1), 0.25, colors.HexColor(_PDF_MID)),
+        ('ROWBACKGROUNDS',(0,1), (-1, -1), [colors.white, colors.HexColor(_PDF_LIGHT)]),
+        ('VALIGN',       (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING',  (0, 0), (-1, -1), 2),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 2),
+        ('TOPPADDING',   (0, 0), (-1, -1), 2),
+        ('BOTTOMPADDING',(0, 0), (-1, -1), 2),
+    ]))
+
+    out = io.BytesIO()
+    doc = SimpleDocTemplate(out, pagesize=landscape(A4),
+                            leftMargin=L_MARGIN, rightMargin=R_MARGIN,
+                            topMargin=T_MARGIN,  bottomMargin=B_MARGIN)
+    doc.build([logo_tbl, Spacer(1, 4 * mm), tbl])
+    return out.getvalue()
+
+
+def _fmt_hms(seconds) -> str:
+    seconds = int(seconds or 0)
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f'{h}h {m:02d}m'
+    if m:
+        return f'{m}m {s:02d}s'
+    return f'{s}s'
+
+
+def person_activity_report_pdf(person: dict, date_range: dict, totals: dict, interactions: list) -> bytes:
+    """Portrait branded PDF for one worker's activity over a date range —
+    working/not-working/posture breakdown plus object & machine
+    interaction time (from the hand/object contact pipeline), so a
+    reviewer gets the full "what did this person do" picture in one
+    document instead of only a raw CSV of state transitions."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
+
+    styles = getSampleStyleSheet()
+    out = io.BytesIO()
+    L_MARGIN = R_MARGIN = 15 * mm
+    avail_w = A4[0] - L_MARGIN - R_MARGIN
+
+    doc = SimpleDocTemplate(out, pagesize=A4,
+                            leftMargin=L_MARGIN, rightMargin=R_MARGIN,
+                            topMargin=15 * mm, bottomMargin=15 * mm)
+    dark, light, mid = (colors.HexColor(c) for c in (_PDF_DARK, _PDF_LIGHT, _PDF_MID))
+    gold = colors.HexColor('#D4AA50')
+
+    def _tbl_style(extra=None):
+        base = [
+            ('BACKGROUND', (0, 0), (-1, 0), dark),
+            ('TEXTCOLOR',  (0, 0), (-1, 0), colors.white),
+            ('FONTNAME',   (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTNAME',   (0, 1), (-1, -1), 'Helvetica'),
+            ('FONTSIZE',   (0, 0), (-1, -1), 9.5),
+            ('GRID',       (0, 0), (-1, -1), 0.25, mid),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, light]),
+            ('VALIGN',     (0, 0), (-1, -1), 'MIDDLE'),
+            ('ALIGN',      (0, 0), (-1, -1), 'CENTER'),
+            ('LEFTPADDING',  (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+            ('TOPPADDING',   (0, 0), (-1, -1), 3),
+            ('BOTTOMPADDING',(0, 0), (-1, -1), 3),
+        ]
+        if extra:
+            base += extra
+        return TableStyle(base)
+
+    story = []
+
+    # ── Logo header ───────────────────────────────────────────────────────────
+    hdr_row = []
+    if os.path.isfile(_LOGO_PATH):
+        hdr_row.append(Image(_LOGO_PATH, width=30 * mm, height=30 * mm, kind='proportional'))
+    else:
+        hdr_row.append(Paragraph('<b>CyberJoar AI</b>', styles['Normal']))
+    date_label = date_range['start'] if date_range['start'] == date_range['end'] \
+        else f'{date_range["start"]}  →  {date_range["end"]}'
+    hdr_row.append(
+        Paragraph(
+            f'<b>CyberJoar PEHCHAAN</b><br/>'
+            f'<font size="13">Worker Activity Report</font><br/>'
+            f'<font size="10.5">{person.get("name", "")}'
+            f'{"  ·  " + person["pehchaan_id"] if person.get("pehchaan_id") else ""}</font><br/>'
+            f'<font size="9" color="#6B7280">{date_label}'
+            f'{"  ·  Role: " + person["role"].title() if person.get("role") else ""}</font>',
+            styles['Normal'])
+    )
+    hdr_row.append(
+        Paragraph(f'<font size="8" color="#6B7280">Generated:<br/>{_generated_line()[11:]}</font>', styles['Normal'])
+    )
+    hdr_tbl = Table([hdr_row], colWidths=[32 * mm, avail_w - 64 * mm, 32 * mm])
+    hdr_tbl.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('ALIGN',  (2, 0), (2, 0), 'RIGHT'),
+        ('LINEBELOW', (0, 0), (-1, 0), 1.5, gold),
+    ]))
+    story.append(hdr_tbl)
+    story.append(Spacer(1, 6 * mm))
+
+    # ── KPI summary row ─────────────────────────────────────────────────────
+    kpi_w = avail_w / 6
+    kpi_data = [
+        ['Working', 'Not Working', 'Working %', 'Smoking (est.)', 'Phone (est.)', 'Long-Idle Spells'],
+        [
+            _fmt_hms(totals.get('working_seconds')),
+            _fmt_hms(totals.get('not_working_seconds')),
+            f'{totals.get("working_pct", 0)}%',
+            _fmt_hms(totals.get('smoking_seconds')) if totals.get('smoking_seconds') else '—',
+            _fmt_hms(totals.get('phone_seconds')) if totals.get('phone_seconds') else '—',
+            str(totals.get('long_idle_count', 0)),
+        ]
+    ]
+    kpi_tbl = Table(kpi_data, colWidths=[kpi_w] * 6)
+    kpi_tbl.setStyle(_tbl_style())
+    story.append(kpi_tbl)
+    story.append(Spacer(1, 5 * mm))
+
+    # ── Posture / idle breakdown ────────────────────────────────────────────
+    story.append(Paragraph('<b>Not-Working Breakdown</b>', styles['Normal']))
+    story.append(Spacer(1, 2 * mm))
+    p_w = avail_w / 4
+    posture_data = [
+        ['Standing Idle', 'Sitting Idle', 'Lying', 'Manually Reviewed'],
+        [
+            _fmt_hms(totals.get('standing_idle_seconds')),
+            _fmt_hms(totals.get('sitting_idle_seconds')),
+            _fmt_hms(totals.get('lying_seconds')),
+            _fmt_hms(totals.get('manual_override_seconds')),
+        ]
+    ]
+    posture_tbl = Table(posture_data, colWidths=[p_w] * 4)
+    posture_tbl.setStyle(_tbl_style())
+    story.append(posture_tbl)
+    story.append(Spacer(1, 5 * mm))
+
+    # ── Hand-contact interactions (people / objects) ────────────────────────
+    story.append(Paragraph(f'<b>Hand-Contact Interactions</b> ({len(interactions)})', styles['Normal']))
+    story.append(Spacer(1, 1.5 * mm))
+    story.append(Paragraph(
+        '<font size="8.5" color="#6B7280">From the hand-contact tracker — what the hand was doing, not the '
+        'specific object class (a separate object-recognition pipeline runs live but does not yet persist '
+        'a class label into this history).</font>', styles['Normal']))
+    story.append(Spacer(1, 2 * mm))
+    if interactions:
+        i_cols = [w * mm for w in [95, 30, 40]]  # Contact type, Episodes, Total Duration → 165mm
+        i_data = [['Contact Type', 'Episodes', 'Total Duration']]
+        for it in interactions:
+            i_data.append([it['label'], str(it['episodes']), _fmt_hms(it['duration_seconds'])])
+        i_tbl = Table(i_data, colWidths=i_cols, repeatRows=1)
+        i_tbl.setStyle(_tbl_style([('ALIGN', (0, 1), (0, -1), 'LEFT')]))
+        story.append(i_tbl)
+    else:
+        story.append(Paragraph(
+            '<font color="#6B7280">No hand-contact interactions recorded for this range '
+            '(requires the hand/object detector to be enabled on the camera).</font>',
+            styles['Normal']))
+
+    story.append(Spacer(1, 8 * mm))
+    story.append(Paragraph(
+        f'<font size="8.5" color="#6B7280">{_generated_line()}  ·  CyberJoar PEHCHAAN</font>',
+        styles['Normal']))
+
+    doc.build(story)
+    return out.getvalue()
+
+
+def person_activity_report_csv(person: dict, date_range: dict, totals: dict, interactions: list) -> bytes:
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(['CyberJoar PEHCHAAN — Worker Activity Report'])
+    w.writerow(['Worker', person.get('name', ''), 'PEHCHAAN ID', person.get('pehchaan_id', '')])
+    w.writerow(['Role', person.get('role', ''), 'Date range', f'{date_range["start"]} to {date_range["end"]}'])
+    w.writerow([_generated_line()])
+    w.writerow([])
+    w.writerow(['Working', _fmt_hms(totals.get('working_seconds')),
+                'Not Working', _fmt_hms(totals.get('not_working_seconds')),
+                'Working %', f'{totals.get("working_pct", 0)}%'])
+    w.writerow(['Standing Idle', _fmt_hms(totals.get('standing_idle_seconds')),
+                'Sitting Idle', _fmt_hms(totals.get('sitting_idle_seconds')),
+                'Lying', _fmt_hms(totals.get('lying_seconds'))])
+    w.writerow(['Smoking (est.)', _fmt_hms(totals.get('smoking_seconds')),
+                'Phone (est.)', _fmt_hms(totals.get('phone_seconds')),
+                'Long-Idle Spells', totals.get('long_idle_count', 0)])
+    w.writerow(['Manually Reviewed', _fmt_hms(totals.get('manual_override_seconds'))])
+    w.writerow([])
+    w.writerow([f'Hand-Contact Interactions ({len(interactions)})',
+                '— what the hand was doing, not a specific object class; see docs'])
+    w.writerow(['Contact Type', 'Episodes', 'Total Duration (s)', 'Total Duration'])
+    for it in interactions:
+        w.writerow([it['label'], it['episodes'], round(it['duration_seconds'], 1), _fmt_hms(it['duration_seconds'])])
+    return buf.getvalue().encode('utf-8')
+
+
+def person_activity_report_xlsx(person: dict, date_range: dict, totals: dict, interactions: list) -> bytes:
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Activity Report'
+    bold = Font(bold=True)
+    fill = PatternFill('solid', fgColor='1F2937')
+    white_bold = Font(bold=True, color='FFFFFF')
+
+    ws.append(['CyberJoar PEHCHAAN — Worker Activity Report'])
+    ws['A1'].font = Font(bold=True, size=14)
+    ws.append([f'Worker: {person.get("name", "")}   PEHCHAAN ID: {person.get("pehchaan_id", "")}'])
+    ws.append([f'Role: {person.get("role", "")}   Date range: {date_range["start"]} to {date_range["end"]}'])
+    ws.append([_generated_line()])
+    ws.append([])
+
+    kpi_hdr_row = ws.max_row + 1
+    ws.append(['Working', 'Not Working', 'Working %', 'Standing Idle', 'Sitting Idle', 'Lying',
+                'Smoking (est.)', 'Phone (est.)', 'Long-Idle Spells', 'Manually Reviewed'])
+    for c in range(1, 11):
+        cell = ws.cell(row=kpi_hdr_row, column=c)
+        cell.font = white_bold
+        cell.fill = fill
+    ws.append([
+        _fmt_hms(totals.get('working_seconds')), _fmt_hms(totals.get('not_working_seconds')),
+        f'{totals.get("working_pct", 0)}%',
+        _fmt_hms(totals.get('standing_idle_seconds')), _fmt_hms(totals.get('sitting_idle_seconds')),
+        _fmt_hms(totals.get('lying_seconds')),
+        _fmt_hms(totals.get('smoking_seconds')), _fmt_hms(totals.get('phone_seconds')),
+        totals.get('long_idle_count', 0), _fmt_hms(totals.get('manual_override_seconds')),
+    ])
+    ws.append([])
+
+    ws.append([f'Hand-Contact Interactions ({len(interactions)})'])
+    ws.cell(row=ws.max_row, column=1).font = bold
+    int_hdr_row = ws.max_row + 1
+    ws.append(['Contact Type', 'Episodes', 'Total Duration'])
+    for c in range(1, 4):
+        cell = ws.cell(row=int_hdr_row, column=c)
+        cell.font = white_bold
+        cell.fill = fill
+    for it in interactions:
+        ws.append([it['label'], it['episodes'], _fmt_hms(it['duration_seconds'])])
+
+    for col_cells in ws.columns:
+        width = max((len(str(c.value)) for c in col_cells if c.value is not None), default=10)
+        ws.column_dimensions[col_cells[0].column_letter].width = min(max(width + 2, 10), 40)
+
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
 def persons_to_csv(rows, group_by=None, filters: dict | None = None) -> bytes:
     buf = io.StringIO()
     w = csv.writer(buf)

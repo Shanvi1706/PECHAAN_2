@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { CardRaised, Button3D, BtnTxt, Text3D, SegmentedControl, NeuBadge } from '../components/Neumorph.jsx'
-import { Armchair, UserCheck, AlertTriangle, Clock, Activity, Shield, Users, Cigarette, Smartphone } from 'lucide-react'
+import { Armchair, UserCheck, AlertTriangle, Clock, Activity, Shield, Users, Cigarette, Smartphone, Download, FileSpreadsheet, FileText } from 'lucide-react'
 import DailyReview from './DailyReview.jsx'
 
 const PHONE_COLOR = '#c850dc'
@@ -186,11 +186,53 @@ export default function ActivityDashboard({ role = 'public' }) {
   }
 
   const today = new Date().toISOString().split('T')[0]
-  const weekAgo = new Date(Date.now() - 7*86400000).toISOString().split('T')[0]
 
   useEffect(() => {
-    setDateRange({ start: weekAgo, end: today })
+    // Default to today only — a rolling week-long default made the summary
+    // table (and "why isn't this showing today's data" confusion) look like
+    // it was showing stale/aggregated data on first load.
+    setDateRange({ start: today, end: today })
   }, [])
+
+  // Quick date-range presets — same pattern/labels as Attendance Report's
+  // own preset row, for a consistent filtering experience across pages.
+  const presetRange = (preset) => {
+    const now = new Date()
+    if (preset === 'today') return { start: today, end: today }
+    if (preset === 'yesterday') {
+      const d = new Date(now); d.setDate(d.getDate() - 1)
+      const v = d.toISOString().split('T')[0]
+      return { start: v, end: v }
+    }
+    if (preset === 'week') {
+      const mon = new Date(now)
+      mon.setDate(now.getDate() - ((now.getDay() + 6) % 7))
+      return { start: mon.toISOString().split('T')[0], end: today }
+    }
+    if (preset === 'lastweek') {
+      const sun = new Date(now); sun.setDate(now.getDate() - now.getDay())
+      const mon = new Date(sun); mon.setDate(sun.getDate() - 6)
+      return { start: mon.toISOString().split('T')[0], end: sun.toISOString().split('T')[0] }
+    }
+    if (preset === 'month') {
+      return { start: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`, end: today }
+    }
+    return null
+  }
+
+  const applyDateRangePreset = (preset) => {
+    const r = presetRange(preset)
+    if (r) setDateRange(r)
+  }
+
+  // Which preset (if any) matches the current date range — drives the
+  // pressed/active highlight so the row gives visible feedback instead of
+  // looking like inert badges (badge-pill has no hover/selected state of
+  // its own since it's normally used for static status labels).
+  const activePreset = ['today', 'yesterday', 'week', 'lastweek', 'month'].find(p => {
+    const r = presetRange(p)
+    return r && r.start === dateRange.start && r.end === dateRange.end
+  })
 
   const fetchLive = async () => {
     try {
@@ -407,6 +449,11 @@ export default function ActivityDashboard({ role = 'public' }) {
     window.location = `${API}/api/activity/export?${params}`
   }
 
+  const downloadPersonReport = (personId, fmt) => {
+    const params = new URLSearchParams({ start: dateRange.start, end: dateRange.end, fmt })
+    window.location = `${API}/api/activity/person/${personId}/report?${params}`
+  }
+
   if (loading) {
     return <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Loading Activity Dashboard…</div>
   }
@@ -431,6 +478,24 @@ export default function ActivityDashboard({ role = 'public' }) {
         />
         {activeTab === 'overview' && (
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            {[['today', 'Today'], ['yesterday', 'Yesterday'], ['week', 'This Week'], ['lastweek', 'Last Week'], ['month', 'This Month']].map(([preset, label]) => {
+              const isActive = activePreset === preset
+              return (
+                <button key={preset} type="button" onClick={() => applyDateRangePreset(preset)}
+                  className="badge-pill" style={{
+                    cursor: 'pointer',
+                    padding: '7px 14px',
+                    fontSize: '0.72rem',
+                    border: isActive ? '1px solid var(--accent)' : '1px solid var(--border)',
+                    background: isActive ? 'var(--accent-soft)' : 'var(--surface-solid)',
+                    color: isActive ? 'var(--accent)' : 'var(--text-muted)',
+                    transition: 'background 0.15s ease, color 0.15s ease, border-color 0.15s ease',
+                  }}>
+                  {label}
+                </button>
+              )
+            })}
+            <span style={{ color: 'var(--glass-border)' }}>|</span>
             <input type="date" value={dateRange.start}
               onChange={e => setDateRange(d => ({ ...d, start: e.target.value }))}
               style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text)', fontSize: '0.8rem' }} />
@@ -449,6 +514,7 @@ export default function ActivityDashboard({ role = 'public' }) {
             <div style={{ flex: 1 }} />
             <Button3D onClick={() => exportData('csv')}><BtnTxt>CSV</BtnTxt></Button3D>
             <Button3D onClick={() => exportData('xlsx')}><BtnTxt>Excel</BtnTxt></Button3D>
+            <Button3D onClick={() => exportData('pdf')}><BtnTxt>PDF</BtnTxt></Button3D>
           </div>
         )}
       </CardRaised>
@@ -709,7 +775,7 @@ export default function ActivityDashboard({ role = 'public' }) {
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
             <thead>
               <tr style={{ borderBottom: '1px solid var(--border)', textAlign: 'left' }}>
-                {['Person', 'Role', 'Working Time', 'Idle (Standing)', 'Idle (Sitting)', 'Total Idle', 'Long Idle (>5m)', 'Smoking (est.)', 'Phone (est.)', 'Working %'].map(h => (
+                {['Person', 'Role', 'Working Time', 'Idle (Standing)', 'Idle (Sitting)', 'Total Idle', 'Long Idle (>5m)', 'Smoking (est.)', 'Phone (est.)', 'Working %', 'Report'].map(h => (
                   <th key={h} style={{ padding: '9px 8px', fontSize: '0.64rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-subtle)' }}>{h}</th>
                 ))}
               </tr>
@@ -738,10 +804,26 @@ export default function ActivityDashboard({ role = 'public' }) {
                   <td style={{ padding: '9px 8px', fontWeight: 800, color: s.working_pct >= 70 ? 'var(--success)' : s.working_pct >= 40 ? 'var(--warning)' : 'var(--danger)' }}>
                     {s.working_pct.toFixed(1)}%
                   </td>
+                  <td style={{ padding: '9px 8px' }} onClick={e => e.stopPropagation()}>
+                    <div style={{ display: 'flex', gap: '4px' }}>
+                      <button onClick={() => downloadPersonReport(s.person_id, 'csv')} title="Download CSV report for this person"
+                        style={{ cursor: 'pointer', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text-muted)', borderRadius: '6px', padding: '5px', display: 'flex' }}>
+                        <FileText size={13} />
+                      </button>
+                      <button onClick={() => downloadPersonReport(s.person_id, 'xlsx')} title="Download Excel report for this person"
+                        style={{ cursor: 'pointer', border: '1px solid var(--border)', background: 'var(--surface-solid)', color: 'var(--text-muted)', borderRadius: '6px', padding: '5px', display: 'flex' }}>
+                        <FileSpreadsheet size={13} />
+                      </button>
+                      <button onClick={() => downloadPersonReport(s.person_id, 'pdf')} title="Download PDF report for this person"
+                        style={{ cursor: 'pointer', border: '1px solid var(--accent)', background: 'var(--accent-soft)', color: 'var(--accent)', borderRadius: '6px', padding: '5px', display: 'flex' }}>
+                        <Download size={13} />
+                      </button>
+                    </div>
+                  </td>
                 </tr>
               ))}
               {summaryData.length === 0 && (
-                <tr><td colSpan={10} style={{ padding: '22px', textAlign: 'center', color: 'var(--text-subtle)' }}>No data for the selected range.</td></tr>
+                <tr><td colSpan={11} style={{ padding: '22px', textAlign: 'center', color: 'var(--text-subtle)' }}>No data for the selected range.</td></tr>
               )}
             </tbody>
           </table>

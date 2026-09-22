@@ -36,6 +36,17 @@ _ID_LOCK = threading.Lock()
 LABEL_HOLD = 10.0   # s a known/uncertain label stays locked — same as the old _Track
 REEVAL = 8.0        # s between identity re-evaluations per track — same as before
 
+# Exponential moving average factor for the drawn box position — the raw
+# per-frame detector box jitters by a few pixels frame to frame even for a
+# perfectly still face (ordinary model inference noise), which read as a
+# flickering/unstable box on screen. Blending each new box with the
+# previous one smooths that jitter into a steady glide; ByteTrack's own
+# Kalman filter (which drives *association*, not what's drawn) is a
+# separate concern and stays untouched. Lower = smoother but more lag,
+# higher = snappier but more jitter; 0.45 favours smoothness while still
+# tracking a real, fast head turn within a couple of frames.
+BOX_SMOOTHING_ALPHA = 0.45
+
 
 def _default_bytetrack_args(track_buffer: int) -> SimpleNamespace:
     """Mirrors ultralytics' own bytetrack.yaml defaults — the same tuning the
@@ -174,7 +185,12 @@ class ByteTrackFaceTracker:
 
     @staticmethod
     def _merge_strack(ft: FaceTrack, strack, now: float, update_last_seen: bool) -> None:
-        ft.box = _xyxy_int(strack.xyxy)
+        raw_box = _xyxy_int(strack.xyxy)
+        if ft.box is None:
+            ft.box = raw_box
+        else:
+            a = BOX_SMOOTHING_ALPHA
+            ft.box = tuple(int(round(a * r + (1 - a) * p)) for r, p in zip(raw_box, ft.box))
         ft.confidence = float(strack.score)
         if strack.mean is not None and len(strack.mean) >= 6:
             ft.velocity = (float(strack.mean[4]), float(strack.mean[5]))

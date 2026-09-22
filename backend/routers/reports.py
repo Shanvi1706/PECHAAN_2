@@ -1499,8 +1499,8 @@ def _build_premises_pdf(data: dict, filters: dict = None) -> bytes:
     hdr_row.append(
         Paragraph(
             f'<b>CyberJoar PEHCHAAN</b><br/>'
-            f'<font size="11">Premises Report</font><br/>'
-            f'<font size="8" color="#6B7280">'
+            f'<font size="13">Premises Report</font><br/>'
+            f'<font size="9" color="#6B7280">'
             f'Date: {_dmy(data["date"])}  ·  '
             f'Shift {sh_start}–{sh_end}  ({sh_12h})<br/>'
             f'{len(data["employees"])} personnel  ·  '
@@ -1510,7 +1510,7 @@ def _build_premises_pdf(data: dict, filters: dict = None) -> bytes:
     )
     hdr_row.append(
         Paragraph(
-            f'<font size="7" color="#6B7280">Generated:<br/>'
+            f'<font size="8" color="#6B7280">Generated:<br/>'
             f'{_generated_stamp()}</font>',
             styles['Normal'])
     )
@@ -1526,13 +1526,13 @@ def _build_premises_pdf(data: dict, filters: dict = None) -> bytes:
         active = '  ·  '.join(f'{k}: {v}' for k, v in filters.items() if v)
         if active:
             story.append(Paragraph(
-                f'<font size="7" color="#92400E"><b>Filters:</b> {active}</font>',
+                f'<font size="8" color="#92400E"><b>Filters:</b> {active}</font>',
                 styles['Normal']))
     story.append(Spacer(1, 4*mm))
 
-    CS = ParagraphStyle('cs', fontName=_PDF_FONT_REGULAR, fontSize=7, leading=8.5,
+    CS = ParagraphStyle('cs', fontName=_PDF_FONT_REGULAR, fontSize=8, leading=9.5,
                         wordWrap='LTR', spaceAfter=0, spaceBefore=0)
-    CS_PENDING = ParagraphStyle('csp', fontName=_PDF_FONT_BOLD, fontSize=7, leading=8.5,
+    CS_PENDING = ParagraphStyle('csp', fontName=_PDF_FONT_BOLD, fontSize=8, leading=9.5,
                                 wordWrap='LTR', spaceAfter=0, spaceBefore=0, textColor=colors.HexColor('#DC2626'))
     def P(text): return Paragraph(str(text or ''), CS)
     def cell(text, wrap=True):
@@ -1589,7 +1589,7 @@ def _build_premises_pdf(data: dict, filters: dict = None) -> bytes:
         ('TEXTCOLOR',  (0, 0), (-1, 0), colors.white),
         ('FONTNAME',   (0, 0), (-1, 0), _PDF_FONT_BOLD),
         ('FONTNAME',   (0, 1), (-1, -1), _PDF_FONT_REGULAR),
-        ('FONTSIZE',   (0, 0), (-1, -1), 7),
+        ('FONTSIZE',   (0, 0), (-1, -1), 8),
         ('GRID',       (0, 0), (-1, -1), 0.25, mid),
         ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, light]),
         ('VALIGN',     (0, 0), (-1, -1), 'TOP'),
@@ -1876,9 +1876,9 @@ def _build_attendance_pdf(data: dict, s, e, filters: dict = None) -> bytes:
     gold = colors.HexColor('#D4AA50')
 
     # Cell paragraph style — enables word-wrap inside table cells
-    CS = ParagraphStyle('cs', fontName=_PDF_FONT_REGULAR, fontSize=7, leading=8.5, wordWrap='LTR',
+    CS = ParagraphStyle('cs', fontName=_PDF_FONT_REGULAR, fontSize=8, leading=9.5, wordWrap='LTR',
                         spaceAfter=0, spaceBefore=0)
-    CS_PENDING = ParagraphStyle('csp', fontName=_PDF_FONT_BOLD, fontSize=7, leading=8.5, wordWrap='LTR',
+    CS_PENDING = ParagraphStyle('csp', fontName=_PDF_FONT_BOLD, fontSize=8, leading=9.5, wordWrap='LTR',
                                 spaceAfter=0, spaceBefore=0, textColor=colors.HexColor('#DC2626'))
     # Shorthand: wrap only cells that may overflow
     def P(text): return Paragraph(str(text or ''), CS)
@@ -1905,8 +1905,8 @@ def _build_attendance_pdf(data: dict, s, e, filters: dict = None) -> bytes:
     hdr_row.append(
         Paragraph(
             f'<b>CyberJoar PEHCHAAN</b><br/>'
-            f'<font size="11">Attendance Report</font><br/>'
-            f'<font size="8" color="#6B7280">'
+            f'<font size="13">Attendance Report</font><br/>'
+            f'<font size="9" color="#6B7280">'
             f'Period: {_dmy(str(s))} → {_dmy(str(e))}<br/>'
             f'Shift {sh_start}–{sh_end}  ({sh_12h})  ·  {data["shift"]["expected_hours"]}h<br/>'
             f'Present: {sm["total_present"]}  ·  Absent: {sm["total_absent"]}  ·  '
@@ -1916,7 +1916,7 @@ def _build_attendance_pdf(data: dict, s, e, filters: dict = None) -> bytes:
     )
     hdr_row.append(
         Paragraph(
-            f'<font size="7" color="#6B7280">Generated:<br/>'
+            f'<font size="8" color="#6B7280">Generated:<br/>'
             f'{_generated_stamp()}</font>',
             styles['Normal'])
     )
@@ -1932,7 +1932,7 @@ def _build_attendance_pdf(data: dict, s, e, filters: dict = None) -> bytes:
         active = '  ·  '.join(f'{k}: {v}' for k, v in filters.items() if v)
         if active:
             story.append(Paragraph(
-                f'<font size="7" color="#92400E"><b>Filters:</b> {active}</font>',
+                f'<font size="8" color="#92400E"><b>Filters:</b> {active}</font>',
                 styles['Normal']))
     story.append(Spacer(1, 4*mm))
 
@@ -2011,7 +2011,7 @@ def _build_attendance_pdf(data: dict, s, e, filters: dict = None) -> bytes:
         ('TEXTCOLOR',    (0, 0), (-1, 0), colors.white),
         ('FONTNAME',     (0, 0), (-1, 0), _PDF_FONT_BOLD),
         ('FONTNAME',     (0, 1), (-1, -1), _PDF_FONT_REGULAR),
-        ('FONTSIZE',     (0, 0), (-1, -1), 7),
+        ('FONTSIZE',     (0, 0), (-1, -1), 8),
         ('GRID',         (0, 0), (-1, -1), 0.25, mid),
         ('VALIGN',       (0, 0), (-1, -1), 'TOP'),
         ('LEFTPADDING',  (0, 0), (-1, -1), 3),
@@ -2063,7 +2063,7 @@ def _build_person_detail_pdf(rec: dict, person_name: str, shift: dict,
             ('TEXTCOLOR',  (0, 0), (-1, 0), colors.white),
             ('FONTNAME',   (0, 0), (-1, 0), _PDF_FONT_BOLD),
             ('FONTNAME',   (0, 1), (-1, -1), _PDF_FONT_REGULAR),
-            ('FONTSIZE',   (0, 0), (-1, -1), 8),
+            ('FONTSIZE',   (0, 0), (-1, -1), 9.5),
             ('GRID',       (0, 0), (-1, -1), 0.25, mid),
             ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, light]),
             ('VALIGN',     (0, 0), (-1, -1), 'MIDDLE'),
@@ -2087,9 +2087,9 @@ def _build_person_detail_pdf(rec: dict, person_name: str, shift: dict,
     hdr_row.append(
         Paragraph(
             f'<b>CyberJoar PEHCHAAN</b><br/>'
-            f'<font size="11">Personnel Attendance Detail</font><br/>'
-            f'<font size="9">{person_name}</font><br/>'
-            f'<font size="8" color="#6B7280">'
+            f'<font size="13">Personnel Attendance Detail</font><br/>'
+            f'<font size="10.5">{person_name}</font><br/>'
+            f'<font size="9" color="#6B7280">'
             f'{day.strftime("%A, %d %B %Y")}  ·  '
             f'Shift {shift["start"]}–{shift["end"]}  '
             f'({_hhmm_to_12h(shift["start"])} – {_hhmm_to_12h(shift["end"])})  ·  '
@@ -2099,7 +2099,7 @@ def _build_person_detail_pdf(rec: dict, person_name: str, shift: dict,
     )
     hdr_row.append(
         Paragraph(
-            f'<font size="7" color="#6B7280">Generated:<br/>'
+            f'<font size="8" color="#6B7280">Generated:<br/>'
             f'{_generated_stamp()}</font>',
             styles['Normal'])
     )
@@ -2169,7 +2169,7 @@ def _build_person_detail_pdf(rec: dict, person_name: str, shift: dict,
 
     story.append(Spacer(1, 8*mm))
     story.append(Paragraph(
-        f'<font size="7" color="#6B7280">Generated: {_generated_stamp()}  ·  CyberJoar PEHCHAAN</font>',
+        f'<font size="8.5" color="#6B7280">Generated: {_generated_stamp()}  ·  CyberJoar PEHCHAAN</font>',
         styles['Normal']))
 
     doc.build(story)

@@ -166,14 +166,30 @@ CONTACT_MERGE_GAP_SECONDS = float(os.getenv('CONTACT_MERGE_GAP_SECONDS', '2.0'))
 # ── Industrial object detection (PECHAAN 2.0, LEVEL 6) ────────────────────────
 # Off by default, same convention as HAND_OBJECT_ENABLED/POSE_ENABLED. The
 # model file at OBJECT_DETECTOR_MODEL_PATH is the actual source of truth for
-# what classes can be detected — the shipped default (yolov8n.pt, COCO-
-# pretrained) covers almost none of the roadmap's example industrial
-# taxonomy (screwdriver, wrench, workpiece, fixture, bin, machine_part —
-# none exist in COCO's 80 classes); swapping in a future custom-trained
-# checkpoint with real industrial classes is a config change (this path),
-# not a code change. See LEVEL6_STATUS.md.
+# what classes can be detected — a plain COCO-pretrained checkpoint (e.g.
+# yolov8n.pt) covers almost none of a real industrial taxonomy (screwdriver,
+# wrench, drill, grinder, ... — none exist in COCO's 80 classes). The
+# default here is instead an open-vocabulary "YOLO-World" checkpoint (see
+# adapters/object_detector.py's module docstring) with OBJECT_DETECTOR_VOCAB
+# below as its text-prompted class list — zero-shot, so real precision/
+# recall is lower than a model actually fine-tuned on these classes, but it
+# needs no labeled training data and works today. Swapping in a future
+# custom-trained checkpoint with real industrial classes (once one exists)
+# is still just this path changing, not a code change. See LEVEL6_STATUS.md.
 OBJECT_DETECTOR_ENABLED  = os.getenv('OBJECT_DETECTOR_ENABLED', 'false').lower() == 'true'
-OBJECT_DETECTOR_MODEL_PATH = os.getenv('OBJECT_DETECTOR_MODEL_PATH', str(MODEL_DIR / 'object_detector' / 'yolov8n.pt'))
+OBJECT_DETECTOR_MODEL_PATH = os.getenv('OBJECT_DETECTOR_MODEL_PATH', str(MODEL_DIR / 'object_detector' / 'yolov8s-worldv2.pt'))
+# Only consulted when OBJECT_DETECTOR_MODEL_PATH is a YOLO-World checkpoint
+# (filename contains "world") — ignored by a plain YOLO checkpoint, which
+# always reports its own fixed training classes instead. Edit this list (an
+# env var, being a single string, is a poor fit for a class list — use
+# set_object_detector_vocab() / the runtime override below) to match
+# whatever tools/PPE actually matter on your floor; each entry is a free-text
+# prompt, so multi-word phrases like "power drill" work fine.
+OBJECT_DETECTOR_VOCAB = [
+    'screwdriver', 'wrench', 'power drill', 'angle grinder', 'hammer',
+    'pliers', 'hand saw', 'measuring tape', 'tool box', 'hard hat',
+    'safety vest', 'safety goggles', 'ladder', 'fire extinguisher',
+]
 # Seconds between object-detector calls per camera/job — runs on the FULL
 # frame (unlike HAND_OBJECT_INTERVAL's per-worker crop), since an industrial
 # object isn't necessarily near any worker. No round-robin needed — there's
@@ -384,6 +400,21 @@ def get_object_detector_enabled() -> bool:
 
 def set_object_detector_enabled(v: bool) -> None:
     _runtime['object_detector_enabled'] = bool(v)
+    _save_runtime()
+
+def get_object_detector_vocab() -> list:
+    """Only meaningful for a YOLO-World checkpoint (see
+    adapters/object_detector.py) — a plain YOLO model ignores this
+    entirely. Unlike most `get_*`/`set_*` pairs here, this is NOT read
+    fresh every tick: it's consulted once, when the ObjectDetectorAdapter
+    singleton is constructed (set_classes() has real cost — re-running it
+    every detection call would be wasteful). Call
+    ObjectDetectorAdapter.reset() after set_object_detector_vocab() for a
+    change to actually take effect on the next detection."""
+    return list(_runtime.get('object_detector_vocab', OBJECT_DETECTOR_VOCAB))
+
+def set_object_detector_vocab(v: list) -> None:
+    _runtime['object_detector_vocab'] = [str(c).strip() for c in v if str(c).strip()]
     _save_runtime()
 
 def get_reid_enabled() -> bool:

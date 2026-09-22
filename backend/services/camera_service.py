@@ -125,6 +125,10 @@ _last_absence_scan = 0.0
 _ABSENCE_SCAN_INTERVAL_SECS = 20   # how often the watchdog runs
 ABSENCE_THRESHOLD_SECONDS = 120    # the user's own "not detected for more than 2 minutes"
 
+# How long a live object-detection box may go un-refreshed before it's
+# cleared rather than left drawn on screen — see _run_object_detector_cycle.
+_OBJECT_DETECTIONS_STALE_SECONDS = 2.0
+
 
 def _scan_for_absent_persons():
     """Close any ActivityLog row left open by a person not re-detected on any
@@ -1332,10 +1336,23 @@ class CameraSource:
         (self.live_hand_object may be a tick or two stale — its own
         interval is independent — that's an acceptable approximation for
         evidence, not a correctness requirement). Never lets a failure take
-        down the camera's main loop."""
+        down the camera's main loop.
+
+        Staleness guard: whatever gate below ends up skipping this cycle
+        (disabled, model unavailable, or resource_scheduler deferring the
+        'optional' tier), `self.live_object_detections` must not just sit
+        at its last value forever — a paused/stalled detector would
+        otherwise leave a box frozen on screen long after the object (or
+        the camera itself) has moved, which reads as "the box doesn't
+        follow the object." Once refreshes have stopped for longer than a
+        few detection intervals, clear it — no data beats stale data."""
+        stale_for = now_t - self._object_detector_last_run
+        if self.live_object_detections and stale_for > _OBJECT_DETECTIONS_STALE_SECONDS:
+            self.live_object_detections = []
+
         if not get_object_detector_enabled():
             return
-        if now_t - self._object_detector_last_run < get_object_detector_interval():
+        if stale_for < get_object_detector_interval():
             return
         if not object_detector_available():
             return

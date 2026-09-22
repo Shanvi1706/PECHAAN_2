@@ -183,3 +183,64 @@ def test_reeval_throttles_after_hold_expires():
     second = next(t for t in tracker.active() if t.track_id == track_id)
     assert second.last_eval == first_eval, "re-evaluated before REEVAL elapsed"
     assert REEVAL > 0.5
+
+
+def test_drawn_box_is_smoothed_not_raw_per_frame():
+    """The face-box the UI draws (FaceTrack.box) must not jump straight to
+    each frame's raw detector output — ordinary per-frame detector jitter
+    (a few px of noise even for a motionless face) previously read as a
+    flickering/unstable box. A held-still face fed a jittery back-and-forth
+    box sequence should settle smoothly rather than snapping to each new
+    raw value."""
+    tracker = ByteTrackFaceTracker(camera_id=200, track_buffer=30)
+    now = 0.0
+    tracker.update([(100, 100, 200, 200)], [None], now)
+    track_id = tracker.active()[0].track_id
+
+    # Same face, but the detector's raw box jitters a few px every frame.
+    jitter_boxes = [
+        (103, 98, 203, 198),
+        (97, 102, 197, 202),
+        (101, 99, 201, 199),
+    ]
+    prev_box = tracker.active()[0].box
+    for raw in jitter_boxes:
+        now += 0.1
+        tracker.update([raw], [None], now)
+        cur = next(t for t in tracker.active() if t.track_id == track_id).box
+        # Smoothed box must lie strictly between the previous drawn box and
+        # this frame's raw detection — never equal to the raw value outright
+        # (that would mean zero smoothing) and never stuck at the old value
+        # (that would mean it stopped following the face).
+        for prev_c, raw_c, cur_c in zip(prev_box, raw, cur):
+            lo, hi = sorted((prev_c, raw_c))
+            assert lo <= cur_c <= hi
+        assert cur != raw, "drawn box snapped straight to the raw jittery detection (no smoothing)"
+        prev_box = cur
+
+
+def test_object_detections_clear_after_staleness_timeout():
+    """A live object-detection box must not persist forever once nothing is
+    refreshing it (detector disabled mid-session, model unavailable, or the
+    resource scheduler deferring the 'optional' tier) — the user's own bug
+    report: moving the camera left a box frozen on screen long after the
+    object was gone. Once unrefreshed longer than
+    _OBJECT_DETECTIONS_STALE_SECONDS, the next cycle call must clear it."""
+    from backend.services import camera_service as cs
+
+    cam = cs.CameraSource.__new__(cs.CameraSource)
+    cam.source_id = 999
+    cam.live_object_detections = [{"class_label": "chair", "bbox": [1, 2, 3, 4], "confidence": 0.45}]
+    cam._object_detector_last_run = 0.0
+
+    # Object detection disabled — the common real-world case (or any other
+    # gate below it) must still clear stale boxes, not just no-op.
+    import backend.config as config
+    prev = config.get_object_detector_enabled()
+    try:
+        config.set_object_detector_enabled(False)
+        now_t = cs._OBJECT_DETECTIONS_STALE_SECONDS + 1.0
+        cs.CameraSource._run_object_detector_cycle(cam, frame=None, activity_results=[], now_t=now_t)
+        assert cam.live_object_detections == []
+    finally:
+        config.set_object_detector_enabled(prev)

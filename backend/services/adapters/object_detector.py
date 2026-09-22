@@ -9,6 +9,25 @@ not a code change. This adapter never remaps/filters class names; that's
 object_detection_normalizer.py's job, mirroring the separation Level 4
 used between this adapter layer and hand_object_normalizer.py.
 
+Industrial/tool classes (screwdriver, wrench, drill, grinder, ...) don't
+exist in the stock COCO-pretrained checkpoint's 80 classes at all — no
+amount of confidence-threshold tuning surfaces a class the model was
+never trained on. Two real ways to get them, and this adapter supports
+both without further code changes:
+  1. A custom-trained checkpoint (fine-tuned YOLO on a labeled industrial-
+     tool dataset) — point OBJECT_DETECTOR_MODEL_PATH at it; highest
+     accuracy, but needs a labeled dataset + training run this session
+     can't produce on its own.
+  2. An open-vocabulary "YOLO-World" checkpoint (ultralytics.YOLOWorld) —
+     detects an arbitrary list of *text-prompted* class names with zero
+     training, at real cost: lower precision/recall than a model actually
+     trained on those classes, and a heavier model (extra ~26MB weights +
+     a one-time ~340MB CLIP text-encoder download on first use). Selected
+     automatically here when OBJECT_DETECTOR_MODEL_PATH's filename
+     contains "world" (matching ultralytics' own naming convention for
+     these checkpoints, e.g. yolov8s-worldv2.pt) — set_classes() is then
+     called once at load time with OBJECT_DETECTOR_VOCAB.
+
 Known gap: like HandObjectDetectorAdapter (LEVEL 1), device selection is
 whatever ultralytics/torch auto-picks — it does not read from
 RuntimeManager. Not patched here for the same reason as LEVEL 1's gap:
@@ -53,16 +72,22 @@ class ObjectDetectorAdapter:
     _lock = threading.Lock()
 
     def __init__(self, model_path: Optional[str] = None, confidence: Optional[float] = None):
-        from ...config import OBJECT_DETECTOR_MODEL_PATH, OBJECT_DETECTOR_CONFIDENCE
+        from ...config import OBJECT_DETECTOR_MODEL_PATH, OBJECT_DETECTOR_CONFIDENCE, get_object_detector_vocab
 
         path = model_path or OBJECT_DETECTOR_MODEL_PATH
         if not is_available(path):
             raise RuntimeError(f"object detector model not found at {path}")
         self.confidence = confidence if confidence is not None else OBJECT_DETECTOR_CONFIDENCE
 
-        from ultralytics import YOLO
-
-        self._model = YOLO(path)
+        if 'world' in Path(path).name.lower():
+            from ultralytics import YOLOWorld
+            self._model = YOLOWorld(path)
+            vocab = get_object_detector_vocab()
+            if vocab:
+                self._model.set_classes(vocab)
+        else:
+            from ultralytics import YOLO
+            self._model = YOLO(path)
 
     @property
     def class_names(self) -> dict:

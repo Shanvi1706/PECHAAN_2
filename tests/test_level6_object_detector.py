@@ -93,22 +93,59 @@ def test_associate_picks_nearest_when_multiple_within_range():
 def test_object_detector_adapter_real_frame_smoke():
     """One real .detect() call on a live-camera-sized synthetic frame,
     through the full normalize() path — also where the benchmark timing
-    (see LEVEL6_STATUS.md) was measured."""
+    (see LEVEL6_STATUS.md) was measured. Explicitly constructed with
+    `model_path` (not the ObjectDetectorAdapter.get() singleton, which
+    follows whatever OBJECT_DETECTOR_MODEL_PATH the app is currently
+    configured with, e.g. a YOLO-World checkpoint) — this test is
+    specifically exercising the plain, lightweight yolov8n.pt path."""
     import time
 
     from backend.services.adapters.object_detector import ObjectDetectorAdapter
 
-    ObjectDetectorAdapter.reset()
+    adapter = ObjectDetectorAdapter(model_path=str(MODEL_PATH))
+    frame = np.random.randint(0, 255, (720, 1280, 3), dtype=np.uint8)
+
+    t0 = time.time()
+    raw = adapter.detect(frame)
+    elapsed = time.time() - t0
+
+    records = normalize(raw, camera_id=1, timestamp=0.0)
+    assert isinstance(records, list)
+    print(f"[LEVEL6] yolov8n full-frame (1280x720) inference took {elapsed:.3f}s")
+
+
+WORLD_MODEL_PATH = REPO_ROOT / "models" / "object_detector" / "yolov8s-worldv2.pt"
+
+requires_world_model = pytest.mark.skipif(
+    not WORLD_MODEL_PATH.is_file(),
+    reason="models/object_detector/yolov8s-worldv2.pt not present on this machine (gitignored, downloaded once)",
+)
+
+
+@requires_world_model
+@pytest.mark.slow
+def test_object_detector_adapter_loads_world_model_with_custom_vocab():
+    """Open-vocabulary industrial-tool detection (no COCO class covers
+    'screwdriver'/'wrench'/etc.) — a YOLO-World checkpoint is selected by
+    filename ('world' in the path) and set_classes() is called with
+    OBJECT_DETECTOR_VOCAB, so `.class_names` reports the custom vocabulary
+    instead of the checkpoint's own pretrained COCO-ish labels, and a real
+    .detect() call doesn't raise."""
+    from backend.services.adapters.object_detector import ObjectDetectorAdapter
+    from backend import config as cfg
+
+    # Monkeypatch the vocab getter (rather than the persisted runtime
+    # config) so this test doesn't read or mutate instance/runtime_config.json.
+    custom_vocab = ["screwdriver", "angle grinder", "power drill"]
+    orig = cfg.get_object_detector_vocab
+    cfg.get_object_detector_vocab = lambda: custom_vocab
     try:
-        adapter = ObjectDetectorAdapter.get()
-        frame = np.random.randint(0, 255, (720, 1280, 3), dtype=np.uint8)
-
-        t0 = time.time()
-        raw = adapter.detect(frame)
-        elapsed = time.time() - t0
-
-        records = normalize(raw, camera_id=1, timestamp=0.0)
-        assert isinstance(records, list)
-        print(f"[LEVEL6] yolov8n full-frame (1280x720) inference took {elapsed:.3f}s")
+        adapter = ObjectDetectorAdapter(model_path=str(WORLD_MODEL_PATH))
     finally:
-        ObjectDetectorAdapter.reset()
+        cfg.get_object_detector_vocab = orig
+
+    assert set(adapter.class_names.values()) == set(custom_vocab)
+
+    frame = np.random.randint(0, 255, (480, 640, 3), dtype=np.uint8)
+    raw = adapter.detect(frame, confidence=0.05)
+    assert isinstance(raw, list)

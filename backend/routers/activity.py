@@ -23,7 +23,7 @@ from sqlalchemy import func, and_, or_
 
 from ..config import LONG_IDLE_THRESHOLD_SECONDS, logger
 from ..database import get_session
-from ..models import Person, WorkerRole, ActivityLog, ActivityOverride, ActivitySnapshot
+from ..models import Person, WorkerRole, ActivityLog, ActivityOverride, ActivitySnapshot, ContactEventRecord
 
 
 def _tz_offset_minutes() -> int:
@@ -38,7 +38,21 @@ def _tz_offset_minutes() -> int:
         except ValueError:
             pass
     return 330
-from ..services.export_service import persons_to_csv, persons_to_xlsx, persons_to_pdf
+
+
+def _to_local(dt: datetime.datetime) -> datetime.datetime:
+    """Every DateTime column this router reads (ActivityLog.started_at/
+    ended_at) is stored naive-UTC (see _out_iso's own docstring). The JSON
+    endpoints are safe as-is because _out_iso appends 'Z', so the browser's
+    own Date parsing converts to local automatically — but server-rendered
+    exports (CSV/XLSX/PDF) have no such client-side conversion, so a raw
+    .strftime() on these columns prints the UTC clock time mislabeled as
+    if it were local. Mirrors reports.py's own _to_local()."""
+    return dt + datetime.timedelta(minutes=_tz_offset_minutes())
+from ..services.export_service import (
+    generic_to_csv, generic_to_xlsx, activity_log_to_pdf,
+    person_activity_report_csv, person_activity_report_xlsx, person_activity_report_pdf,
+)
 
 
 router = APIRouter(prefix="/api/activity", tags=["activity"])
@@ -424,49 +438,205 @@ def export(
         query = query.filter(ActivityLog.role == role)
     
     logs = query.order_by(ActivityLog.started_at).all()
-    
+
+    def _flags(log) -> str:
+        parts = []
+        if log.activity == "smoking" or log.state == "smoking":
+            parts.append("Smoking")
+        if log.activity == "phone" or log.state == "phone":
+            parts.append("Phone")
+        if log.long_idle:
+            parts.append("Long Idle")
+        return ", ".join(parts) if parts else "—"
+
+    # headers/rows are a plain list-of-lists (not the Person-record-shaped
+    # dict rows persons_to_csv/xlsx/pdf expect) — this export is activity
+    # LOG data (state transitions), which has none of the PERSON_COLUMNS
+    # fields (pehchaan_id, rank, ...), so the previous persons_to_* calls
+    # silently produced a table of entirely blank columns. generic_to_csv/
+    # xlsx/activity_log_to_pdf render exactly the headers/rows given, and
+    # the PDF path gets the same CyberJoar-branded header as Detection Log.
+    headers = ["#", "Person", "Role", "Activity", "Posture", "Flags",
+               "Confidence", "Camera", "Started", "Ended", "Duration (min)"]
     rows = []
-    for log in logs:
-        rows.append({
-            "person_id": log.person_id or "",
-            "person_name": log.person_name or "",
-            "role": log.role or "",
-            "activity": log.activity or "",
-            "state": log.state or "",
-            "posture": log.posture or "unclear",
-            "smoking_estimate": "YES" if (log.activity == "smoking" or log.state == "smoking") else "NO",
-            "phone_estimate": "YES" if (log.activity == "phone" or log.state == "phone") else "NO",
-            "long_idle": "YES (>5m)" if log.long_idle else "NO",
-            "confidence": round(log.confidence or 0, 3),
-            "camera_source": log.camera_source or "",
-            "started_at": log.started_at.strftime("%d-%m-%Y %I:%M:%S %p") if log.started_at else "",
-            "ended_at": log.ended_at.strftime("%d-%m-%Y %I:%M:%S %p") if log.ended_at else "",
-            "duration_minutes": round((log.ended_at - log.started_at).total_seconds() / 60, 1) if log.ended_at else "",
-        })
-    
+    for i, log in enumerate(logs, 1):
+        rows.append([
+            i, log.person_name or "", log.role or "", log.activity or "",
+            log.posture or "unclear", _flags(log),
+            f"{round((log.confidence or 0) * 100)}%",
+            log.camera_source or "",
+            _to_local(log.started_at).strftime("%d-%m-%Y %I:%M %p") if log.started_at else "",
+            _to_local(log.ended_at).strftime("%d-%m-%Y %I:%M %p") if log.ended_at else "—",
+            round((log.ended_at - log.started_at).total_seconds() / 60, 1) if log.ended_at else "—",
+        ])
+
+    filters = {"Date range": f"{start} to {end}", "Role": role or ""}
     stamp = datetime.datetime.now().strftime("%d%m%y")
     base = f"PECHAAN_activity_{stamp}"
     fmt = fmt.lower()
-    
+
     try:
         if fmt == "xlsx":
-            data = persons_to_xlsx(rows, group_by=None, filters={})
+            data = generic_to_xlsx(headers, rows, title="Activity Log", filters=filters)
             media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             ext = "xlsx"
         elif fmt == "pdf":
-            data = persons_to_pdf(rows, group_by=None, filters={})
+            data = activity_log_to_pdf(headers, rows, title="Activity Log", filters=filters)
             media = "application/pdf"
             ext = "pdf"
         else:
-            data = persons_to_csv(rows, group_by=None, filters={})
+            data = generic_to_csv(headers, rows, title="Activity Log", filters=filters)
             media = "text/csv"
             ext = "csv"
     except ImportError as exc:
         raise HTTPException(status_code=503, detail=f"{fmt.upper()} export unavailable: {exc}")
-    
+
     return StreamingResponse(
         io.BytesIO(data), media_type=media,
         headers={"Content-Disposition": f'attachment; filename="{base}.{ext}"'}
+    )
+
+
+@router.get("/person/{person_id}/report")
+def person_report(
+    person_id: int,
+    start: str = Query(..., description="Start date (YYYY-MM-DD)"),
+    end: str = Query(..., description="End date (YYYY-MM-DD)"),
+    fmt: str = Query("pdf", description="Export format: csv, xlsx, pdf"),
+    db: Session = Depends(get_db),
+):
+    """One worker's full activity report over a date range — working/not-
+    working/posture time, smoking/phone estimates, and object & machine
+    interaction time (from the hand/object contact pipeline) — for a
+    reviewer who wants everything about one person in one document,
+    rather than reading them off the multi-person summary table."""
+    person = db.query(Person).filter(Person.id == person_id).first()
+    if not person:
+        raise HTTPException(status_code=404, detail="Person not found")
+
+    start_dt = _parse_date(start)
+    end_dt = _parse_date(end) + datetime.timedelta(days=1)
+
+    logs = db.query(ActivityLog).filter(
+        ActivityLog.person_id == person_id,
+        ActivityLog.started_at >= start_dt,
+        ActivityLog.started_at < end_dt,
+    ).all()
+
+    role_row = db.query(WorkerRole).filter(WorkerRole.person_id == person_id).first()
+    role = role_row.role if role_row else (logs[0].role if logs else "laborer")
+
+    agg = {"working": 0.0, "idle": 0.0, "standing_idle": 0.0, "sitting_idle": 0.0,
+           "lying": 0.0, "long_idle_count": 0, "smoking": 0.0, "smoking_ep": 0,
+           "phone": 0.0, "phone_ep": 0}
+    now_utc = datetime.datetime.utcnow()
+    for log in logs:
+        duration = max(0.0, ((log.ended_at or now_utc) - log.started_at).total_seconds())
+        if log.activity == "working" or log.state == "working":
+            agg["working"] += duration
+        elif log.activity == "smoking" or log.state == "smoking":
+            agg["smoking"] += duration
+            agg["smoking_ep"] += 1
+        elif log.activity == "phone" or log.state == "phone":
+            agg["phone"] += duration
+            agg["phone_ep"] += 1
+        else:
+            agg["idle"] += duration
+            if log.posture == "standing":
+                agg["standing_idle"] += duration
+            elif log.posture == "sitting":
+                agg["sitting_idle"] += duration
+            elif log.posture == "lying":
+                agg["lying"] += duration
+            if log.long_idle or duration >= LONG_IDLE_THRESHOLD_SECONDS:
+                agg["long_idle_count"] += 1
+
+    manual = 0.0
+    ov_rows = db.query(ActivityOverride).filter(
+        ActivityOverride.person_id == person_id,
+        ActivityOverride.start_ts >= start_dt, ActivityOverride.start_ts < end_dt,
+    ).all()
+    for o in ov_rows:
+        dur = max(0.0, (o.end_ts - o.start_ts).total_seconds())
+        manual += dur
+        if o.verdict == "working":
+            agg["idle"] = max(0.0, agg["idle"] - dur)
+            agg["working"] += dur
+        else:
+            agg["working"] = max(0.0, agg["working"] - dur)
+            agg["idle"] += dur
+
+    total = agg["working"] + agg["idle"]
+    totals = {
+        "working_seconds": int(agg["working"]), "not_working_seconds": int(agg["idle"]),
+        "working_pct": round(agg["working"] / total * 100, 1) if total > 0 else 0.0,
+        "standing_idle_seconds": int(agg["standing_idle"]), "sitting_idle_seconds": int(agg["sitting_idle"]),
+        "lying_seconds": int(agg["lying"]), "long_idle_count": int(agg["long_idle_count"]),
+        "smoking_seconds": int(agg["smoking"]), "smoking_episodes": int(agg["smoking_ep"]),
+        "phone_seconds": int(agg["phone"]), "phone_episodes": int(agg["phone_ep"]),
+        "manual_override_seconds": int(manual),
+    }
+
+    # ContactEventRecord.start_ts/end_ts are real UTC epoch seconds
+    # (time.time(), see camera_service.py's analytics cycle) — start_dt/
+    # end_dt above are naive-UTC-valued datetimes, so treat them as UTC
+    # explicitly when converting rather than using the naive .timestamp()
+    # (which would apply the *server's local* offset).
+    epoch_from = start_dt.replace(tzinfo=datetime.timezone.utc).timestamp()
+    epoch_to = end_dt.replace(tzinfo=datetime.timezone.utc).timestamp()
+    contact_rows = db.query(ContactEventRecord).filter(
+        ContactEventRecord.person_id == person_id,
+        ContactEventRecord.start_ts >= epoch_from,
+        ContactEventRecord.start_ts < epoch_to,
+    ).all()
+    # contact_state is the 100DOH grasp-classification taxonomy (see
+    # hand_object_normalizer.py's CONTACT_STATE_LABELS) — 'P'/'F' events
+    # are grouped into ContactEventRecord as OBJECT_INTERACTION, 'S'/'O'
+    # as CONTACT_ENDED. object_id itself is NOT a specific object class
+    # (no "phone"/"screwdriver" label survives to this table — see
+    # contact_event_tracker.py's own docstring: "there is no object-level
+    # Re-ID anywhere in this codebase yet"); it's a per-session synthetic
+    # id, so grouping by it would just produce a list of meaningless
+    # tokens. contact_state is the most specific thing this pipeline
+    # actually persists about *what* was touched.
+    _STATE_LABEL = {
+        "P": "Portable object / tool (phone, part, etc.)",
+        "F": "Fixed machine / surface",
+        "O": "Another person",
+        "S": "Self (e.g. adjusting clothing/PPE)",
+    }
+    by_state = {}
+    for ev in contact_rows:
+        label = _STATE_LABEL.get(ev.contact_state, ev.contact_state or "Unknown")
+        bucket = by_state.setdefault(label, {"label": label, "episodes": 0, "duration_seconds": 0.0})
+        bucket["episodes"] += 1
+        bucket["duration_seconds"] += max(0.0, ev.duration or 0.0)
+    interactions = sorted(by_state.values(), key=lambda x: -x["duration_seconds"])
+
+    person_info = {"name": person.name, "pehchaan_id": getattr(person, "pehchaan_id", "") or "", "role": role}
+    date_range = {"start": start, "end": end}
+    fmt = fmt.lower()
+    safe_name = person.name.replace(" ", "_")
+
+    try:
+        if fmt == "xlsx":
+            data = person_activity_report_xlsx(person_info, date_range, totals, interactions)
+            media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ext = "xlsx"
+        elif fmt == "csv":
+            data = person_activity_report_csv(person_info, date_range, totals, interactions)
+            media = "text/csv"
+            ext = "csv"
+        else:
+            data = person_activity_report_pdf(person_info, date_range, totals, interactions)
+            media = "application/pdf"
+            ext = "pdf"
+    except ImportError as exc:
+        raise HTTPException(status_code=503, detail=f"{fmt.upper()} export unavailable: {exc}")
+
+    return StreamingResponse(
+        io.BytesIO(data), media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}_{start}_{end}_activity.{ext}"'}
     )
 
 
@@ -787,6 +957,13 @@ def daily_report(person_id: int, date: str = Query(...), fmt: str = Query("csv")
     def hms(sec):
         sec = int(sec); return f"{sec // 3600}h {sec % 3600 // 60}m {sec % 60}s"
 
+    def local_hms(iso_str):
+        # iso_str is _out_iso()'s naive-UTC isoformat + 'Z' — parse it back
+        # to a naive datetime and shift to local before slicing out HH:MM:SS,
+        # same fix as the /export endpoint's _to_local() (see its docstring).
+        dt = datetime.datetime.fromisoformat(iso_str.rstrip("Z"))
+        return _to_local(dt).strftime("%H:%M:%S")
+
     if fmt == "pdf":
         try:
             from reportlab.lib.pagesizes import A4
@@ -817,7 +994,7 @@ def daily_report(person_id: int, date: str = Query(...), fmt: str = Query("csv")
         for s in data["effective"]:
             if y < 20 * mm:
                 c.showPage(); y = H - 20 * mm; c.setFont("Helvetica", 9)
-            st = s["start"][11:19]; en = s["end"][11:19]
+            st = local_hms(s["start"]); en = local_hms(s["end"])
             tag = "MANUAL" if s.get("source") == "manual" else ""
             c.drawString(20 * mm, y, f"{st} – {en}   {s['verdict'].replace('_',' ').upper():<12} {s.get('note','')} {tag}")
             y -= 5.5 * mm
