@@ -24,6 +24,7 @@ in-memory dict, mirroring this codebase's own "durable over convenient"
 persistence choices elsewhere (RuntimeManager, config._runtime, etc).
 """
 import datetime
+import hashlib
 import os
 import secrets
 from typing import Optional
@@ -36,13 +37,27 @@ from ..models import AuthSession
 
 _SESSION_LIFETIME_HOURS = 12
 
+
+def _require_env(name: str) -> str:
+    """No hardcoded fallback — an unset credential env var fails backend
+    startup immediately instead of silently authenticating against a
+    weak, publicly-known default."""
+    value = os.getenv(name)
+    if not value:
+        raise RuntimeError(
+            f'{name} environment variable is not set. Refusing to start with a '
+            f'default credential — set {name} before starting the backend.'
+        )
+    return value
+
+
 _CREDENTIALS = {
-    os.getenv('SUPERADMIN_USERNAME', 'cyberjoar'): {
-        'password': os.getenv('SUPERADMIN_PASSWORD', 'cyberjoar'),
+    _require_env('SUPERADMIN_USERNAME'): {
+        'password': _require_env('SUPERADMIN_PASSWORD'),
         'role': 'superadmin',
     },
-    os.getenv('ADMIN_USERNAME', 'admin'): {
-        'password': os.getenv('ADMIN_PASSWORD', 'admin'),
+    _require_env('ADMIN_USERNAME'): {
+        'password': _require_env('ADMIN_PASSWORD'),
         'role': 'admin',
     },
 }
@@ -52,9 +67,18 @@ def authenticate(username: str, password: str) -> Optional[str]:
     """Verifies credentials server-side. Returns the role on success,
     None on failure — never raises, so callers control the HTTP response."""
     entry = _CREDENTIALS.get(username)
-    if entry is None or entry['password'] != password:
+    if entry is None or not secrets.compare_digest(entry['password'], password):
         return None
     return entry['role']
+
+
+def _hash_token(token: str) -> str:
+    """SHA-256 hex digest of a session token — only this hash is ever
+    persisted to AuthSession.token, so a database read/leak doesn't hand
+    out a directly-usable session token. The value returned to the client
+    (and the Authorization: Bearer header it sends back) is always the
+    original, unhashed token; callers hash it here only to look it up."""
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def create_session(username: str, role: str) -> str:
@@ -63,7 +87,7 @@ def create_session(username: str, role: str) -> str:
     db = SessionLocal()
     try:
         db.add(AuthSession(
-            token=token, username=username, role=role,
+            token=_hash_token(token), username=username, role=role,
             created_at=now, expires_at=now + datetime.timedelta(hours=_SESSION_LIFETIME_HOURS),
         ))
         db.commit()
@@ -77,7 +101,7 @@ def revoke_session(token: str) -> None:
         return
     db = SessionLocal()
     try:
-        row = db.query(AuthSession).filter(AuthSession.token == token).first()
+        row = db.query(AuthSession).filter(AuthSession.token == _hash_token(token)).first()
         if row is not None and row.revoked_at is None:
             row.revoked_at = datetime.datetime.utcnow()
             db.commit()
@@ -92,7 +116,7 @@ def get_session(token: str) -> Optional[dict]:
         return None
     db = SessionLocal()
     try:
-        row = db.query(AuthSession).filter(AuthSession.token == token).first()
+        row = db.query(AuthSession).filter(AuthSession.token == _hash_token(token)).first()
         if row is None:
             return None
         if row.revoked_at is not None:

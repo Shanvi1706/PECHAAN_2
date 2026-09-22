@@ -48,6 +48,22 @@ from . import telemetry
 # Let OpenCV use every available core for decode, resize, and color conversion
 cv2.setNumThreads(CPU_COUNT)
 cv2.setUseOptimized(True)
+
+# FFmpeg capture options for RTSP/HTTP streams (see _open_capture below for
+# why these specific values are safe). These are OS environment variables
+# that OpenCV's FFmpeg backend reads at VideoCapture-open time — previously
+# set inside _open_capture() itself, which runs on a per-camera thread and
+# is not thread-safe (concurrent cameras opening at once could race on the
+# same process-wide os.environ). The values are fixed literals, identical on
+# every call, so setting them once here at import time is equivalent and safe.
+os.environ['OPENCV_FFMPEG_LOGLEVEL'] = '8'   # fatal-only: silence the decode-error spam
+os.environ['OPENCV_FFMPEG_CAPTURE_OPTIONS'] = (
+    'rtsp_transport;tcp'          # TCP avoids UDP packet-loss stutters
+    '|timeout;5000000'            # 5 s socket timeout (µs): the current FFmpeg name
+    '|stimeout;5000000'           # legacy alias for older FFmpeg builds (<5.0)
+    '|rw_timeout;5000000'         # 5 s I/O timeout for the same reason
+)
+
 from .detection_service import FaceDetector
 from .recognition_service import get_recognizer, match_embedding, loaded_model_name
 from .byte_face_tracker import ByteTrackFaceTracker
@@ -774,14 +790,19 @@ class _FrameReader:
     when it stops; no one else touches it.
     """
 
-    __slots__ = ('_cap', '_latest', '_ready', '_running', '_done', 'frames_produced')
+    __slots__ = ('_cap', '_latest', '_ready', '_running', '_done', 'frames_produced', '_camera_id', '_crashed')
 
-    def __init__(self, cap: cv2.VideoCapture):
+    def __init__(self, cap: cv2.VideoCapture, camera_id=None):
         self._cap     = cap
         self._latest  = None          # latest frame ref; GIL makes assignment atomic
         self._ready   = threading.Event()
         self._done    = threading.Event()   # set once the read loop has fully exited
         self._running = True
+        self._camera_id = camera_id   # for log lines only — see _run's except clause
+        # Set True (from _run's own thread, GIL-atomic like _latest/
+        # frames_produced above) when the read loop dies from an unhandled
+        # exception — see read()'s own comment for why this exists.
+        self._crashed = False
         # LEVEL 17: total frames this reader has pulled off the camera —
         # compared against the inference loop's own consumed-frame count
         # to derive dropped_frames (see CameraSource._loop). A plain int,
@@ -794,20 +815,45 @@ class _FrameReader:
     def _run(self) -> None:
         try:
             while self._running:
-                ret, frame = self._cap.read()
-                if not ret:
-                    time.sleep(0.005)
-                    continue
-                self._latest = frame  # atomic ref swap — old frame GC'd automatically
-                self.frames_produced += 1
-                self._ready.set()
+                try:
+                    ret, frame = self._cap.read()
+                    if not ret:
+                        time.sleep(0.005)
+                        continue
+                    self._latest = frame  # atomic ref swap — old frame GC'd automatically
+                    self.frames_produced += 1
+                    self._ready.set()
+                except Exception as e:
+                    # Previously this exception propagated straight out of
+                    # the loop with no application-level log line — the
+                    # reader thread just died silently, making a camera
+                    # failure invisible. Now it's logged with which camera
+                    # was affected, then the loop is stopped: the
+                    # surrounding try/finally below still releases the
+                    # capture and sets _done exactly as on any other exit
+                    # path, so nothing else about shutdown changes.
+                    logger.exception(
+                        f'[cam-{self._camera_id}] frame reader crashed: {e!r}'
+                    )
+                    self._crashed = True
+                    break
         finally:
             # Sole owner releases the capture here — safe, single-threaded.
             _safe_release(self._cap)
             self._done.set()
 
     def read(self, timeout: float = 1.0):
-        """Return (True, frame_copy) or (False, None) on timeout."""
+        """Return (True, frame_copy) or (False, None) on timeout — or
+        immediately once this reader has crashed (self._crashed), rather
+        than continuing to return the same stale pre-crash frame forever
+        (self._ready, once set, stays set — it's never cleared — so
+        without this check a dead reader looked identical to a healthy
+        one returning the same frame twice in a row). Reporting False
+        here routes the caller (CameraSource._loop) into its existing
+        reconnect/backoff logic, exactly as a real 'stream lost' ret=False
+        already does — no separate recovery path needed."""
+        if self._crashed:
+            return False, None
         if not self._ready.wait(timeout):
             return False, None
         frame = self._latest
@@ -875,13 +921,8 @@ def _open_capture(url) -> cv2.VideoCapture:
         # backend. We now only force TCP + sane timeouts and let FFmpeg buffer
         # enough to assemble valid frames. Latency is still bounded by
         # CAP_PROP_BUFFERSIZE=1 (set in _open_cap).
-        os.environ['OPENCV_FFMPEG_LOGLEVEL'] = '8'   # fatal-only: silence the decode-error spam
-        os.environ['OPENCV_FFMPEG_CAPTURE_OPTIONS'] = (
-            'rtsp_transport;tcp'          # TCP avoids UDP packet-loss stutters
-            '|timeout;5000000'            # 5 s socket timeout (µs): the current FFmpeg name
-            '|stimeout;5000000'           # legacy alias for older FFmpeg builds (<5.0)
-            '|rw_timeout;5000000'         # 5 s I/O timeout for the same reason
-        )
+        # (OPENCV_FFMPEG_LOGLEVEL / OPENCV_FFMPEG_CAPTURE_OPTIONS are set once
+        # at module load time, above — not here; see that comment for why.)
         # Pass the interrupt-callback timeouts in the constructor params array so
         # OpenCV applies them AT OPEN TIME. The interrupt callback latches its
         # timeout when the stream opens; calling cap.set() afterwards is too late
@@ -1821,7 +1862,7 @@ class CameraSource:
 
     def _loop(self):
         cap           = self._open_cap()
-        reader        = _FrameReader(cap)
+        reader        = _FrameReader(cap, camera_id=self.source_id)
         self._reader  = reader   # stop() signals this reader to release its cap
         self.source_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
         self._last_reader_produced = 0
@@ -1864,7 +1905,7 @@ class CameraSource:
                         break    # stopped while waiting — exit cleanly
 
                     cap          = self._open_cap()
-                    reader       = _FrameReader(cap)
+                    reader       = _FrameReader(cap, camera_id=self.source_id)
                     self._reader = reader    # stop() now targets the fresh reader
                     self.source_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
                     self._last_reader_produced = 0
@@ -1885,7 +1926,7 @@ class CameraSource:
                         f'[cam-{self.source_id}] USB read failing, reopening capture')
                     reader.stop(join_timeout=3.0)
                     cap = self._open_cap()
-                    reader = _FrameReader(cap)
+                    reader = _FrameReader(cap, camera_id=self.source_id)
                     self._reader = reader
                     self.source_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
                     self._last_reader_produced = 0

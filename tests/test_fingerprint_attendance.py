@@ -16,6 +16,7 @@ test_level16_settings.py's own isolation-fixture convention. Never
 leaves real app state mutated after the run.
 """
 import datetime
+import os
 
 import pytest
 from fastapi.testclient import TestClient
@@ -110,9 +111,16 @@ def _cleanup_audit_rows_since(marker_id):
 # ── auth_service ─────────────────────────────────────────────────────────────
 
 def test_authenticate_success_and_failure():
-    assert auth_service.authenticate('cyberjoar', 'cyberjoar') == 'superadmin'
-    assert auth_service.authenticate('admin', 'admin') == 'admin'
-    assert auth_service.authenticate('admin', 'wrongpass') is None
+    # Credentials are required env vars (no hardcoded defaults — see
+    # auth_service._require_env), so the real values under test must be
+    # read from the environment rather than assumed literals.
+    superadmin_user = os.getenv('SUPERADMIN_USERNAME')
+    superadmin_pass = os.getenv('SUPERADMIN_PASSWORD')
+    admin_user = os.getenv('ADMIN_USERNAME')
+    admin_pass = os.getenv('ADMIN_PASSWORD')
+    assert auth_service.authenticate(superadmin_user, superadmin_pass) == 'superadmin'
+    assert auth_service.authenticate(admin_user, admin_pass) == 'admin'
+    assert auth_service.authenticate(admin_user, 'wrongpass') is None
     assert auth_service.authenticate('nobody', 'nobody') is None
 
 
@@ -137,7 +145,9 @@ def test_expired_session_is_rejected():
     token = auth_service.create_session('admin', 'admin')
     db = SessionLocal()
     try:
-        row = db.query(AuthSession).filter(AuthSession.token == token).first()
+        # AuthSession.token stores a SHA-256 hash, not the raw token (see
+        # auth_service._hash_token) — hash it the same way to look up the row.
+        row = db.query(AuthSession).filter(AuthSession.token == auth_service._hash_token(token)).first()
         row.expires_at = datetime.datetime.utcnow() - datetime.timedelta(seconds=1)
         db.commit()
     finally:
@@ -170,13 +180,19 @@ def test_require_role_200_correct_role(client, superadmin_token):
 
 
 def test_login_endpoint_success_and_failure(client):
-    r = client.post('/api/auth/login', json={'username': 'cyberjoar', 'password': 'cyberjoar'})
+    r = client.post('/api/auth/login', json={
+        'username': os.getenv('SUPERADMIN_USERNAME'),
+        'password': os.getenv('SUPERADMIN_PASSWORD'),
+    })
     assert r.status_code == 200
     body = r.json()
     assert body['role'] == 'superadmin'
     assert body['token']
 
-    r2 = client.post('/api/auth/login', json={'username': 'cyberjoar', 'password': 'wrong'})
+    r2 = client.post('/api/auth/login', json={
+        'username': os.getenv('SUPERADMIN_USERNAME'),
+        'password': 'wrong',
+    })
     assert r2.status_code == 401
 
 
