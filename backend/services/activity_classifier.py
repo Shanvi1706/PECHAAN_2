@@ -5,6 +5,7 @@ Phase 0: zero-training rule classifier per role (carpenter, welder, security, la
 Normalises all features by torso length so results are distance/zoom invariant.
 Outputs smoothed state transitions (working / idle) — not per-frame spam.
 """
+import threading
 import time
 import weakref
 import numpy as np
@@ -445,12 +446,31 @@ class ActivityManager:
     def __init__(self):
         self.tracks: Dict[int, Track] = {}  # track_id -> Track
         self.next_track_id = 1
+        # Guards every read/write/iteration of self.tracks. update() runs on
+        # this manager's own single camera thread; set_person_role() and
+        # reset_activity_manager() run on whatever thread called the
+        # /api/activity/roles endpoint — with no lock, one thread iterating
+        # self.tracks while the other adds/deletes a key ("dictionary
+        # changed size during iteration") or corrupts a Track's FSM state.
+        # Instance-level (one lock per camera's manager, not shared across
+        # managers) — set_person_role_global() calls each manager in turn
+        # via its own separate lock, so no manager's lock can block another.
+        self._lock = threading.Lock()
         _MANAGERS.add(self)
 
     def set_person_role(self, person_id: int, role: str):
         """Update the shared role cache and re-role this instance's live tracks."""
         _ROLE_CACHE[person_id] = role
-        for track in self.tracks.values():
+        # Snapshot the current tracks under the lock, then iterate the
+        # snapshot (a plain list, no longer tied to the live dict) outside
+        # it — force_state() is per-Track work unrelated to self.tracks
+        # itself, so there's no need to hold the lock for it. A track
+        # created microseconds after this snapshot already gets the
+        # updated role from get_person_role() at creation time (below),
+        # since _ROLE_CACHE was already updated above.
+        with self._lock:
+            tracks_snapshot = list(self.tracks.values())
+        for track in tracks_snapshot:
             if track.person_id == person_id:
                 track.role = role
                 track.fsm.force_state("unknown")  # reset on role change
@@ -486,24 +506,25 @@ class ActivityManager:
             centroid = kpts[[L_HIP, R_HIP, L_SH, R_SH]].mean(0)
             
             best_tid, best_dist = None, 1e9
-            for tid, track in self.tracks.items():
-                if tid in used_tracks:
-                    continue
-                if track.buf:
-                    last_kp = track.buf[-1][0]
-                    last_centroid = last_kp[[L_HIP, R_HIP, L_SH, R_SH]].mean(0)
-                    d = np.linalg.norm(centroid - last_centroid)
-                    if d < best_dist and d < 200:  # motion gate
-                        best_dist, best_tid = d, tid
-            
-            if best_tid is None:
-                # New track
-                best_tid = self.next_track_id
-                self.next_track_id += 1
-                self.tracks[best_tid] = Track(best_tid)
-            
-            used_tracks.add(best_tid)
-            track = self.tracks[best_tid]
+            with self._lock:
+                for tid, track in self.tracks.items():
+                    if tid in used_tracks:
+                        continue
+                    if track.buf:
+                        last_kp = track.buf[-1][0]
+                        last_centroid = last_kp[[L_HIP, R_HIP, L_SH, R_SH]].mean(0)
+                        d = np.linalg.norm(centroid - last_centroid)
+                        if d < best_dist and d < 200:  # motion gate
+                            best_dist, best_tid = d, tid
+
+                if best_tid is None:
+                    # New track
+                    best_tid = self.next_track_id
+                    self.next_track_id += 1
+                    self.tracks[best_tid] = Track(best_tid)
+
+                used_tracks.add(best_tid)
+                track = self.tracks[best_tid]
             
             # Update track with new keypoints
             track.add(kpts, sc, valid)
@@ -551,10 +572,11 @@ class ActivityManager:
             })
         
         # Cull stale tracks
-        stale = [tid for tid, tr in self.tracks.items() if now - tr.last_update > 2.0]
-        for tid in stale:
-            del self.tracks[tid]
-        
+        with self._lock:
+            stale = [tid for tid, tr in self.tracks.items() if now - tr.last_update > 2.0]
+            for tid in stale:
+                del self.tracks[tid]
+
         return results
 
 
@@ -587,5 +609,6 @@ def get_activity_manager() -> ActivityManager:
 def reset_activity_manager():
     global _activity_manager
     for mgr in list(_MANAGERS):
-        mgr.tracks.clear()
+        with mgr._lock:
+            mgr.tracks.clear()
     _activity_manager = None

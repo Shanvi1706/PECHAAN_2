@@ -70,6 +70,15 @@ class ObjectDetectorAdapter:
 
     _instance: Optional["ObjectDetectorAdapter"] = None
     _lock = threading.Lock()
+    # Separate from _lock (which only guards the singleton get()/reset()
+    # construction, held briefly and rarely). This one is held on every
+    # detect() call, for the duration of the actual model inference —
+    # ultralytics' own docs (Thread-Safe Inference guide) say sharing one
+    # YOLO instance across threads without synchronization is unsafe, and
+    # this class is a shared singleton reused by every camera thread via
+    # .get(). Reusing _lock here would serialize inference against the
+    # rare one-time construction path for no reason; kept separate.
+    _infer_lock = threading.Lock()
 
     def __init__(self, model_path: Optional[str] = None, confidence: Optional[float] = None):
         from ...config import OBJECT_DETECTOR_MODEL_PATH, OBJECT_DETECTOR_CONFIDENCE, get_object_detector_vocab
@@ -103,7 +112,8 @@ class ObjectDetectorAdapter:
         reset/reload this singleton, mirroring every other live-settable
         value's "no restart needed" convention."""
         conf = confidence if confidence is not None else self.confidence
-        results = self._model.predict(source=frame, conf=conf, verbose=False)
+        with self._infer_lock:
+            results = self._model.predict(source=frame, conf=conf, verbose=False)
         if not results:
             return []
         r = results[0]

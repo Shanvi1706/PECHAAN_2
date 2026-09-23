@@ -70,6 +70,12 @@ class ReIDExtractorAdapter:
 
     _instance: Optional["ReIDExtractorAdapter"] = None
     _lock = threading.Lock()
+    # Separate from _lock (singleton get()/reset() construction only).
+    # PyTorch documents no guarantee that concurrent forward passes on a
+    # shared nn.Module instance from multiple threads are safe, and this
+    # class is a shared singleton reused by every camera thread via .get()
+    # — held only around the actual model forward pass below.
+    _infer_lock = threading.Lock()
 
     def __init__(self, model_path: Optional[str] = None):
         from ...config import REID_MODEL_PATH
@@ -133,7 +139,8 @@ class ReIDExtractorAdapter:
         tensor = torch.from_numpy(batch).to(self._device)
 
         with torch.no_grad():
-            embeddings = self._model(tensor)
+            with self._infer_lock:
+                embeddings = self._model(tensor)
             embeddings = F.normalize(embeddings, p=2, dim=1)
 
         return embeddings.cpu().numpy()

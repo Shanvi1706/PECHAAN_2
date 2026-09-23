@@ -137,6 +137,17 @@ _DEBOUNCE_SECS = 10               # seconds between consecutive logs per person
 # seen on.
 _last_seen_by_person: dict  = {}   # {person_id: last_epoch, across every camera}
 _force_new_row_for_person: set = set()  # persons whose next detection must open a fresh row
+# Guards ONLY the two structures above. Written from every per-camera _loop
+# thread (as each person is detected) and read+written from
+# _scan_for_absent_persons, which any camera's _loop thread can trigger on
+# its own tick — with no lock, concurrent access could interleave a read
+# with a write mid-update, producing an inconsistent last-seen timestamp
+# and an incorrect ActivityLog closure. Deliberately a new, separate lock
+# rather than reusing _cache_lock (protects the unrelated embedding cache)
+# or CameraSource._lock (per-camera-instance; these two structures are
+# shared across ALL cameras, so a per-instance lock wouldn't actually
+# provide mutual exclusion between different cameras' threads).
+_last_seen_lock = threading.Lock()
 _last_absence_scan = 0.0
 _ABSENCE_SCAN_INTERVAL_SECS = 20   # how often the watchdog runs
 ABSENCE_THRESHOLD_SECONDS = 120    # the user's own "not detected for more than 2 minutes"
@@ -173,13 +184,15 @@ def _scan_for_absent_persons():
         try:
             open_rows = db.query(ActivityLog).filter(ActivityLog.ended_at.is_(None)).all()
             for row in open_rows:
-                last_seen_t = _last_seen_by_person.get(row.person_id)
+                with _last_seen_lock:
+                    last_seen_t = _last_seen_by_person.get(row.person_id)
                 if last_seen_t is None and row.started_at is not None:
                     last_seen_t = row.started_at.replace(tzinfo=datetime.timezone.utc).timestamp()
                 if last_seen_t is None or now_t - last_seen_t < ABSENCE_THRESHOLD_SECONDS:
                     continue
                 row.ended_at = now_utc - datetime.timedelta(seconds=max(0.0, now_t - last_seen_t))
-                _force_new_row_for_person.add(row.person_id)
+                with _last_seen_lock:
+                    _force_new_row_for_person.add(row.person_id)
             db.commit()
         finally:
             db.close()
@@ -2171,7 +2184,8 @@ class CameraSource:
 
                                     # Persist transitions for known people (posture stored lower-case)
                                     if pid:
-                                        _last_seen_by_person[pid] = now_t
+                                        with _last_seen_lock:
+                                            _last_seen_by_person[pid] = now_t
                                         prev_rec = self._prev_activity_states.get(pid, {})
                                         prev_state = prev_rec.get('state')
                                         self._log_activity_transition(
@@ -2487,9 +2501,10 @@ class CameraSource:
         # resumed the exact same state, or the closed row would never get a
         # successor and Daily Review would show a hole where the ongoing
         # activity should be.
-        forced_reopen = person_id in _force_new_row_for_person
-        if forced_reopen:
-            _force_new_row_for_person.discard(person_id)
+        with _last_seen_lock:
+            forced_reopen = person_id in _force_new_row_for_person
+            if forced_reopen:
+                _force_new_row_for_person.discard(person_id)
         state_changed = (state != prev_state) or forced_reopen
         posture_changed = (posture != prev_posture and state == "idle")
         long_idle_flipped = (bool(long_idle) != bool(prev_long_idle) and state == "idle")

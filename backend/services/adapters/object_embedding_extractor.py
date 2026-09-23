@@ -54,6 +54,12 @@ class ObjectEmbeddingExtractorAdapter:
 
     _instance: Optional["ObjectEmbeddingExtractorAdapter"] = None
     _lock = threading.Lock()
+    # Separate from _lock (singleton get()/reset() construction only).
+    # PyTorch documents no guarantee that concurrent forward passes on a
+    # shared nn.Module instance from multiple threads are safe, and this
+    # class is a shared singleton reused by every caller via .get() —
+    # held only around the actual backbone forward pass below.
+    _infer_lock = threading.Lock()
 
     def __init__(self):
         from ..runtime_service import get_runtime_manager
@@ -101,7 +107,8 @@ class ObjectEmbeddingExtractorAdapter:
         tensor = torch.from_numpy(batch).to(self._device)
 
         with torch.no_grad():
-            features = self._backbone(tensor)
+            with self._infer_lock:
+                features = self._backbone(tensor)
             pooled = self._pool(features).flatten(1)
             pooled = F.normalize(pooled, p=2, dim=1)
 

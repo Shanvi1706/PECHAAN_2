@@ -70,6 +70,12 @@ class HandObjectDetectorAdapter:
 
     _instance: Optional["HandObjectDetectorAdapter"] = None
     _lock = threading.Lock()
+    # Separate from _lock (singleton get()/reset() construction only).
+    # This vendored Faster-R-CNN-based detector documents no thread-safety
+    # guarantee for concurrent detect() calls on a shared instance, and
+    # this class is a shared singleton reused by every camera thread via
+    # .get() — held only around the actual inference call below.
+    _infer_lock = threading.Lock()
 
     def __init__(self, input_format: str = "BGR", thresh_obj: float = 0.5, thresh_hands: float = 0.5):
         if not is_available():
@@ -90,7 +96,8 @@ class HandObjectDetectorAdapter:
         return str(self._detector.device)
 
     def detect(self, frame_bgr: np.ndarray) -> HandObjectDetections:
-        hand_dets, obj_dets = self._detector.detect(frame_bgr)
+        with self._infer_lock:
+            hand_dets, obj_dets = self._detector.detect(frame_bgr)
         return HandObjectDetections(hands=hand_dets, objects=obj_dets, device=self.device)
 
     @classmethod
