@@ -477,6 +477,36 @@ def _windows_camera_names() -> list[str]:
         return names
 
 
+def _macos_camera_names() -> list[str]:
+    """Real camera device names on macOS via `system_profiler
+    SPCameraDataType` — a built-in command-line tool, no new dependency,
+    same "no extra Python packages" convention as the Linux/Windows
+    branches above. Critically, this is a device-*listing* query, not a
+    capture attempt, so it needs none of the camera-access (TCC) privacy
+    permission that actually opening the device does — it works even when
+    cv2.VideoCapture() is being refused by macOS.
+
+    Enumeration order is assumed to match AVFoundation's own device
+    order (both are backed by the same underlying media subsystem), the
+    same assumption _windows_camera_names() already makes about MF order
+    lining up with OpenCV's MSMF backend."""
+    try:
+        import subprocess, json
+        result = subprocess.run(
+            ['system_profiler', 'SPCameraDataType', '-json'],
+            capture_output=True, text=True, timeout=5,
+        )
+        data = json.loads(result.stdout or '{}')
+        return [
+            _clean_device_name(d.get('_name', '').strip())
+            for d in data.get('SPCameraDataType', [])
+            if d.get('_name', '').strip()
+        ]
+    except Exception as e:
+        logger.debug(f'[macOS] camera enumeration error: {e!r}')
+        return []
+
+
 def _linux_can_capture(index: int) -> bool:
     """True if /dev/video{index} is a real video-capture node.
 
@@ -519,6 +549,7 @@ def _scan_usb_devices() -> list[dict]:
 
     Linux   → human-readable names from sysfs (capture nodes only).
     Windows → DirectShow device names (pygrabber).
+    macOS   → system_profiler SPCameraDataType (real names, no permission needed).
     Other   → sequential fallback names.
     """
     if sys.platform.startswith('linux'):
@@ -549,7 +580,14 @@ def _scan_usb_devices() -> list[dict]:
             return [{'index': i, 'name': n} for i, n in enumerate(names)]
         return [{'index': i, 'name': f'Camera {i}'} for i in range(4)]
 
-    # Fallback for other platforms
+    if sys.platform == 'darwin':
+        names = _macos_camera_names()
+        if names:
+            return [{'index': i, 'name': n} for i, n in enumerate(names)]
+        # system_profiler failed/returned nothing — fall through to the
+        # same generic last-resort fallback every other platform uses below.
+
+    # Fallback for other platforms (and macOS if system_profiler failed)
     return [{'index': i, 'name': f'Camera {i}'} for i in range(4)]
 
 
@@ -591,6 +629,10 @@ def _get_video_device_name(index: int) -> str:
             pass
     elif sys.platform == 'win32':
         names = _windows_camera_names()
+        if 0 <= index < len(names):
+            return _clean_device_name(names[index])
+    elif sys.platform == 'darwin':
+        names = _macos_camera_names()
         if 0 <= index < len(names):
             return _clean_device_name(names[index])
     return f'Camera {index}'
