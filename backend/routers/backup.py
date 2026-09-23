@@ -19,6 +19,7 @@ from ..services.backup_service import (
     get_import_preview,
     validate_backup_zip,
     ImportResult,
+    MAX_BACKUP_ZIP_BYTES,
 )
 
 router = APIRouter(prefix="/api/backup", tags=["backup"])
@@ -99,6 +100,11 @@ async def import_backup(
 
     try:
         zip_bytes = await file.read()
+        if len(zip_bytes) > MAX_BACKUP_ZIP_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Backup file too large — maximum accepted size is {MAX_BACKUP_ZIP_BYTES // (1024 * 1024)} MB",
+            )
         if not zip_bytes:
             raise HTTPException(status_code=400, detail="Empty file uploaded")
 
@@ -144,11 +150,23 @@ async def preview_import(
 
     try:
         zip_bytes = await file.read()
+        if len(zip_bytes) > MAX_BACKUP_ZIP_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Backup file too large — maximum accepted size is {MAX_BACKUP_ZIP_BYTES // (1024 * 1024)} MB",
+            )
         if not zip_bytes:
             raise HTTPException(status_code=400, detail="Empty file uploaded")
 
         preview = get_import_preview(zip_bytes, db)
         return preview
+    except HTTPException:
+        # Without this, an HTTPException raised above (the size/empty-file
+        # checks — pre-existing "Empty file uploaded" check included) falls
+        # through to the generic `except Exception` below and gets
+        # re-wrapped into a 500, discarding its real status code. Mirrors
+        # import_backup's own existing `except HTTPException: raise` guard.
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"Invalid backup file: {str(e)}")
     except Exception as e:

@@ -37,6 +37,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from ..config import logger
 from ..database import get_session
@@ -1340,9 +1341,11 @@ async def download_premises(
     personnel_class: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
-    data = _query_premises(db, date, int(shift_start), int(shift_end),
-                           person_type, unit, section, group_hq, category,
-                           rank, arm_service, trade, appointment, personnel_class)
+    data = await run_in_threadpool(
+        _query_premises, db, date, int(shift_start), int(shift_end),
+        person_type, unit, section, group_hq, category,
+        rank, arm_service, trade, appointment, personnel_class,
+    )
     buf = io.StringIO()
     w = csv.writer(buf)
     active_filters = ', '.join(f'{k}: {v}' for k, v in [
@@ -1392,15 +1395,17 @@ async def download_premises_pdf(
     personnel_class: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
-    data = _query_premises(db, date, int(shift_start), int(shift_end),
-                           person_type, unit, section, group_hq, category,
-                           rank, arm_service, trade, appointment, personnel_class)
+    data = await run_in_threadpool(
+        _query_premises, db, date, int(shift_start), int(shift_end),
+        person_type, unit, section, group_hq, category,
+        rank, arm_service, trade, appointment, personnel_class,
+    )
     filters = {'Type': person_type, 'Unit': unit, 'Section': section,
                'Group/HQ': group_hq, 'Category': category, 'Rank': rank,
                'Arm/Svc': arm_service, 'Class': personnel_class, 'Trade': trade,
                'Appointment/Designation': appointment}
     try:
-        pdf_bytes = _build_premises_pdf(data, filters)
+        pdf_bytes = await run_in_threadpool(_build_premises_pdf, data, filters)
     except ImportError:
         raise HTTPException(503, 'PDF export unavailable: No module named reportlab')
     day = data['date']
@@ -1797,15 +1802,17 @@ async def download_attendance(
     db: Session = Depends(get_db),
 ):
     s, e = _parse_dates(date, start, end)
-    data = _calc_attendance(db, s, e, shift_start, shift_end, skip_weekends, person_id,
-                            person_type, unit, section, group_hq, rank, arm_service, category,
-                            trade, appointment, personnel_class)
+    data = await run_in_threadpool(
+        _calc_attendance, db, s, e, shift_start, shift_end, skip_weekends, person_id,
+        person_type, unit, section, group_hq, rank, arm_service, category,
+        trade, appointment, personnel_class,
+    )
     filters = {
         'Type': person_type, 'Unit': unit, 'Section': section,
         'Group/HQ': group_hq, 'Rank': rank, 'Arm/Svc': arm_service, 'Category': category,
         'Class': personnel_class, 'Trade': trade, 'Appointment/Designation': appointment,
     }
-    csv_bytes = _attendance_csv_bytes(data, s, e, filters)
+    csv_bytes = await run_in_threadpool(_attendance_csv_bytes, data, s, e, filters)
 
     filename = f'attendance_{s}_{e}.csv'
     return StreamingResponse(
@@ -2200,14 +2207,16 @@ async def download_attendance_pdf(
     db: Session = Depends(get_db),
 ):
     s, e = _parse_dates(date, start, end)
-    data = _calc_attendance(db, s, e, shift_start, shift_end, skip_weekends, person_id,
-                            person_type, unit, section, group_hq, rank, arm_service, category,
-                            trade, appointment, personnel_class)
+    data = await run_in_threadpool(
+        _calc_attendance, db, s, e, shift_start, shift_end, skip_weekends, person_id,
+        person_type, unit, section, group_hq, rank, arm_service, category,
+        trade, appointment, personnel_class,
+    )
     filters = {'Type': person_type, 'Unit': unit, 'Section': section,
                'Group/HQ': group_hq, 'Rank': rank, 'Arm/Svc': arm_service, 'Category': category,
                'Class': personnel_class, 'Trade': trade, 'Appointment/Designation': appointment}
     try:
-        pdf_bytes = _build_attendance_pdf(data, s, e, filters)
+        pdf_bytes = await run_in_threadpool(_build_attendance_pdf, data, s, e, filters)
     except ImportError:
         raise HTTPException(503, 'PDF export unavailable: No module named reportlab')
     filename = f'attendance_{s}_{e}.pdf'
@@ -2231,32 +2240,35 @@ async def person_detail_pdf(
     except ValueError:
         raise HTTPException(400, 'Invalid date format')
 
-    data = _calc_attendance(db, d, d, shift_start, shift_end, False, person_id)
+    data = await run_in_threadpool(_calc_attendance, db, d, d, shift_start, shift_end, False, person_id)
     if not data['records']:
         raise HTTPException(404, 'No attendance record found')
     rec = data['records'][0]
 
-    person = db.query(Person).filter(Person.id == person_id).first()
+    person = await run_in_threadpool(lambda: db.query(Person).filter(Person.id == person_id).first())
     if not person:
         raise HTTPException(404, 'Person not found')
 
     start_dt = datetime.datetime.combine(d, datetime.time.min) - datetime.timedelta(days=1)
     end_dt   = datetime.datetime.combine(d, datetime.time.max) + datetime.timedelta(days=1)
-    logs = (
-        db.query(DetectionLog)
-        .filter(
-            DetectionLog.person_id == person_id,
-            DetectionLog.detected_at >= start_dt,
-            DetectionLog.detected_at <= end_dt,
+
+    def _fetch_logs():
+        return (
+            db.query(DetectionLog)
+            .filter(
+                DetectionLog.person_id == person_id,
+                DetectionLog.detected_at >= start_dt,
+                DetectionLog.detected_at <= end_dt,
+            )
+            .order_by(DetectionLog.detected_at)
+            .all()
         )
-        .order_by(DetectionLog.detected_at)
-        .all()
-    )
+    logs = await run_in_threadpool(_fetch_logs)
     local_logs = [(l, _to_local(l.detected_at)) for l in logs
                   if _to_local(l.detected_at).date() == d]
 
     try:
-        pdf_bytes = _build_person_detail_pdf(rec, person.name, data['shift'], local_logs, d)
+        pdf_bytes = await run_in_threadpool(_build_person_detail_pdf, rec, person.name, data['shift'], local_logs, d)
     except ImportError:
         raise HTTPException(503, 'PDF export unavailable: No module named reportlab')
 
@@ -2394,8 +2406,10 @@ async def download_attendance_monthly(
     db: Session = Depends(get_db),
 ):
     """Download monthly attendance as CSV."""
-    monthly = _calc_monthly_attendance(db, year, month, person_type, unit,
-                                       section, group_hq, category)
+    monthly = await run_in_threadpool(
+        _calc_monthly_attendance, db, year, month, person_type, unit,
+        section, group_hq, category,
+    )
     pr = monthly['person_records']
     sorted_persons = sorted(pr.values(), key=lambda p: p['person_name'])
     calendar_days = monthly['calendar_days']

@@ -28,6 +28,15 @@ from ..database import SessionLocal
 BACKUP_VERSION = "2.0.0"
 PRODUCT_NAME = "PECHAAN"
 
+# Caps on an INCOMING (uploaded) backup ZIP — checked in validate_backup_zip,
+# the single choke point every import/preview path already goes through
+# first. Without these, a large or maliciously crafted ZIP (huge file, or a
+# zip-bomb-style flood of entries) could exhaust server memory before any
+# real validation even runs. Not applied to create_super_export — that ZIP
+# is server-generated from the live DB, not attacker-controlled input.
+MAX_BACKUP_ZIP_BYTES = 500 * 1024 * 1024   # 500 MB
+MAX_BACKUP_ZIP_ENTRIES = 100_000
+
 
 class BackupManifest:
     """Manifest describing the backup contents and version."""
@@ -350,9 +359,25 @@ def validate_backup_zip(zip_bytes: bytes) -> dict:
     """
     Validate a backup ZIP file and return its manifest.
 
-    Raises ValueError if the backup is invalid or incompatible.
+    Raises ValueError if the backup is invalid or incompatible, too large,
+    or contains too many entries — checked before any JSON parsing, DB
+    writes, or file writes are attempted (this function runs first on
+    every import/preview path).
     """
+    if len(zip_bytes) > MAX_BACKUP_ZIP_BYTES:
+        raise ValueError(
+            f"Backup file too large ({len(zip_bytes) / (1024 * 1024):.1f} MB) — "
+            f"maximum accepted size is {MAX_BACKUP_ZIP_BYTES // (1024 * 1024)} MB"
+        )
+
     with zipfile.ZipFile(io.BytesIO(zip_bytes), 'r') as zf:
+        namelist = zf.namelist()
+        if len(namelist) > MAX_BACKUP_ZIP_ENTRIES:
+            raise ValueError(
+                f"Backup contains too many entries ({len(namelist)}) — "
+                f"maximum accepted is {MAX_BACKUP_ZIP_ENTRIES}"
+            )
+
         # Check required files
         required = ["manifest.json", "metadata.json"]
         for req in required:
@@ -772,15 +797,31 @@ def import_worker_roles(db: Session, wr_data: list, worker_id_map: dict, result:
 
 def import_images(zip_file: zipfile.ZipFile, result: ImportResult):
     """Import worker face images from backup. Existing files are preserved —
-    a snapshot already on disk is never overwritten."""
+    a snapshot already on disk is never overwritten.
+
+    Every destination path is resolved and verified to stay inside
+    STORAGE_DIR before anything is written (ZipSlip protection). A crafted
+    entry name like "workers/images/../../instance/app.db" — or an
+    absolute-path entry name, which Python's own Path `/` operator would
+    otherwise silently substitute in place of STORAGE_DIR entirely — could
+    write arbitrary files on disk otherwise. A failing entry aborts the
+    WHOLE import (raises, outside the per-entry try/except below) rather
+    than being skipped with a warning — a backup containing even one such
+    entry is treated as fully untrustworthy, not partially importable."""
     imported = 0
+    storage_root = STORAGE_DIR.resolve()
     for name in zip_file.namelist():
         if name.startswith("workers/images/"):
+            rel_path = name[len("workers/images/"):]
+            if not rel_path:
+                continue
+            dest_path = (STORAGE_DIR / rel_path).resolve()
+            if not dest_path.is_relative_to(storage_root):
+                raise ValueError(
+                    f"Unsafe path in backup ZIP entry {name!r} — resolves outside "
+                    f"the storage directory; refusing to import this backup"
+                )
             try:
-                rel_path = name[len("workers/images/"):]
-                if not rel_path:
-                    continue
-                dest_path = STORAGE_DIR / rel_path
                 if dest_path.exists():
                     continue  # keep the current file
                 dest_path.parent.mkdir(parents=True, exist_ok=True)

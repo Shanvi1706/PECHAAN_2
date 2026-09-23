@@ -19,6 +19,7 @@ Endpoints:
 import numpy as np
 import cv2
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from ..services import named_object_registry
 from ..services.adapters.object_embedding_extractor import ObjectEmbeddingExtractorAdapter, is_available
@@ -58,9 +59,10 @@ async def create_named_object(
     content = await file.read()
     if len(content) == 0:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
-    frame = _decode_image(content)
-    embedding = _embed(frame)
-    result = named_object_registry.create_named_object(
+    frame = await run_in_threadpool(_decode_image, content)
+    embedding = await run_in_threadpool(_embed, frame)
+    result = await run_in_threadpool(
+        named_object_registry.create_named_object,
         name=name, embedding=embedding, notes=notes, source_image_path=None,
     )
     return result
@@ -71,9 +73,11 @@ async def add_named_object_embedding(named_object_id: int, file: UploadFile = Fi
     content = await file.read()
     if len(content) == 0:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
-    frame = _decode_image(content)
-    embedding = _embed(frame)
-    ok = named_object_registry.add_embedding(named_object_id, embedding, source_image_path=None)
+    frame = await run_in_threadpool(_decode_image, content)
+    embedding = await run_in_threadpool(_embed, frame)
+    ok = await run_in_threadpool(
+        named_object_registry.add_embedding, named_object_id, embedding, source_image_path=None
+    )
     if not ok:
         raise HTTPException(status_code=404, detail="Named object not found")
     return {"status": "ADDED", "named_object_id": named_object_id}

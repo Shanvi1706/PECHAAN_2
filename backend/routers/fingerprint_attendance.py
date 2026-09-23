@@ -24,6 +24,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from ..database import get_session
 from ..models import Person, FingerprintEnrollment
@@ -99,7 +100,7 @@ async def scanner_capture(body: dict = Body({})):
     adapter = biometric_service.get_adapter()
     simulate_person_id = body.get("simulate_person_id")
     try:
-        result = adapter.capture(simulate_person_id=simulate_person_id)
+        result = await run_in_threadpool(adapter.capture, simulate_person_id=simulate_person_id)
     except NotImplementedError as e:
         raise HTTPException(status_code=503, detail=str(e))
     except RuntimeError as e:
@@ -115,11 +116,11 @@ async def identify(body: dict = Body(...)):
     if template is None:
         raise HTTPException(status_code=400, detail="Unknown or expired scan_id")
 
-    person_id = biometric_service.identify_person(template)
+    person_id = await run_in_threadpool(biometric_service.identify_person, template)
     if person_id is None:
         return {"matched": False}
 
-    person = fingerprint_attendance_service.get_eligible_person(person_id)
+    person = await run_in_threadpool(fingerprint_attendance_service.get_eligible_person, person_id)
     if person is None:
         return {"matched": False}
 
@@ -163,20 +164,22 @@ async def roster(date: Optional[str] = None):
 
 @router.post("/enroll/{person_id}")
 async def enroll(person_id: int, body: dict = Body({}), db: Session = Depends(get_db)):
-    person = db.query(Person).filter(Person.id == person_id, Person.is_archived == 0).first()
+    person = await run_in_threadpool(
+        lambda: db.query(Person).filter(Person.id == person_id, Person.is_archived == 0).first()
+    )
     if person is None:
         raise HTTPException(status_code=404, detail="Person not found")
 
     adapter = biometric_service.get_adapter()
     simulate_person_id = body.get("simulate_person_id", person_id)
     try:
-        result = adapter.capture(simulate_person_id=simulate_person_id)
+        result = await run_in_threadpool(adapter.capture, simulate_person_id=simulate_person_id)
     except NotImplementedError as e:
         raise HTTPException(status_code=503, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
-    enrollment_id = biometric_service.enroll_template(person_id, result.template)
+    enrollment_id = await run_in_threadpool(biometric_service.enroll_template, person_id, result.template)
     return {"status": "ENROLLED", "person_id": person_id, "enrollment_id": enrollment_id}
 
 
