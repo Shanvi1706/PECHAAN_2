@@ -49,7 +49,6 @@ from .routers.activity  import router as activity_router
 from .routers.backup    import router as backup_router
 from .routers.logs      import router as logs_router
 from .routers.late_permissions import router as late_permissions_router
-from .routers.sam3     import router as sam3_router
 from .routers.stations import router as stations_router
 from .routers.intelligence import router as intelligence_router
 from .routers.named_objects import router as named_objects_router
@@ -77,7 +76,6 @@ app.include_router(late_permissions_router)
 app.include_router(activity_router)
 app.include_router(backup_router)
 app.include_router(logs_router)
-app.include_router(sam3_router)
 app.include_router(stations_router)
 app.include_router(intelligence_router)
 app.include_router(named_objects_router)

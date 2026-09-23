@@ -104,7 +104,7 @@ Thumbs.db
 *.crdownload
 *.part
 
-# Vendored / optional third-party models (SAM 3 etc. — clone locally, see README)
+# Vendored / optional third-party models (clone locally, see README)
 third_party/
 
 # 100DOH proof-of-concept: standalone third-party git clones (own .git dirs —

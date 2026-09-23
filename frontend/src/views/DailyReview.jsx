@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { CardRaised, Button3D, BtnTxt, Text3D } from '../components/Neumorph.jsx'
-import Sam3Panel, { drawSam3Overlay } from '../components/Sam3Panel.jsx'
-import { CalendarDays, Download, Trash2, Check, X, Images, Sparkles, ChevronDown } from 'lucide-react'
+import { CalendarDays, Download, Trash2, Check, X, Images, ChevronDown } from 'lucide-react'
 
 const API = ''
 const today = () => new Date().toISOString().split('T')[0]
@@ -146,21 +145,7 @@ export default function DailyReview({ role = 'public', initialPersonId = null })
   const [err, setErr] = useState('')
   const [expanded, setExpanded] = useState(() => new Set(initialPersonId != null ? [String(initialPersonId)] : []))
   const [lightbox, setLightbox] = useState(null)   // { url, ts, verdict, posture, camera } — shared across cards
-  const [sam3Open, setSam3Open] = useState(false)
-  const [sam3Result, setSam3Result] = useState(null)
   const lbImgRef = useRef(null)
-  const lbCanvasRef = useRef(null)
-
-  useEffect(() => {
-    if (!lightbox) { setSam3Open(false); setSam3Result(null) }
-  }, [lightbox])
-  useEffect(() => {
-    const redraw = () => drawSam3Overlay(lbCanvasRef.current, lbImgRef.current, sam3Result)
-    redraw()
-    window.addEventListener('resize', redraw)
-    const id = setInterval(redraw, 500)
-    return () => { window.removeEventListener('resize', redraw); clearInterval(id) }
-  }, [sam3Result, sam3Open])
 
   // "the flagged person should also come here" — who has any smoking/phone
   // time today, fetched independently so a flagged person is visible without
@@ -284,21 +269,14 @@ export default function DailyReview({ role = 'public', initialPersonId = null })
             <div style={{ position: 'relative', display: 'inline-block' }}>
               <img ref={lbImgRef} src={lightbox.url} alt=""
                 style={{ maxWidth: '80vw', maxHeight: '64vh', borderRadius: 8, display: 'block' }} />
-              <canvas ref={lbCanvasRef} style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }} />
             </div>
             <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', textTransform: 'capitalize' }}>
                 {clock(lightbox.ts)} · {(lightbox.verdict || '').replace('_', ' ')} · {(lightbox.posture || '').toLowerCase()} · {lightbox.camera}
               </span>
               <div style={{ flex: 1 }} />
-              <Button3D onClick={() => setSam3Open(v => !v)}><Sparkles size={13} /><BtnTxt>{sam3Open ? 'Hide SAM 3' : 'Ask SAM 3'}</BtnTxt></Button3D>
               <Button3D onClick={() => setLightbox(null)}><BtnTxt>Close</BtnTxt></Button3D>
             </div>
-            {sam3Open && (
-              <div style={{ marginTop: 10 }}>
-                <Sam3Panel mediaRef={lbImgRef} onResult={setSam3Result} compact />
-              </div>
-            )}
           </div>
         </div>
       )}
