@@ -37,6 +37,21 @@ const FACTORY_STATE_LABELS = {
   UNKNOWN: 'Unknown',
 }
 
+/* Phase 4 — the simpler WORKING/IDLE/WAITING taxonomy (machine-zone
+   presence + tool interaction), additive alongside BOTH systems above —
+   a separate table/endpoint, never merged with the 6-state one. */
+const WORK_ZONE_STATE_COLORS = {
+  WORKING: 'var(--success)',
+  IDLE: 'var(--warning)',
+  WAITING: 'var(--text-subtle)',
+}
+
+const WORK_ZONE_STATE_LABELS = {
+  WORKING: 'Working',
+  IDLE: 'Idle',
+  WAITING: 'Waiting',
+}
+
 function StatusBadge({ status, posture, longIdle }) {
   const color = statusColor(status)
   const isSmoking = status === 'smoking'
@@ -173,6 +188,11 @@ export default function ActivityDashboard({ role = 'public' }) {
   const [factoryStates, setFactoryStates] = useState([])
   const [factoryAnalytics, setFactoryAnalytics] = useState(null)
 
+  // Phase 4 — additive: the simpler WORKING/IDLE/WAITING taxonomy, a
+  // separate table/endpoint from the 6-state one above.
+  const [workZoneStates, setWorkZoneStates] = useState([])
+  const [workZoneAnalytics, setWorkZoneAnalytics] = useState(null)
+
   // Merged Daily Review — one page, two tabs (per the user's own "combine
   // these pages" ask). Clicking a person anywhere in Live Overview jumps
   // to Daily Review pre-selected to them + today.
@@ -272,6 +292,22 @@ export default function ActivityDashboard({ role = 'public' }) {
     } catch {}
   }
 
+  // Phase 4 — additive: current per-worker WORKING/IDLE/WAITING state +
+  // a recent analytics window, from its own dedicated intelligence
+  // endpoints (never merged with the 6-state ones above).
+  const fetchWorkZoneIntelligence = async () => {
+    try {
+      const r = await fetch(`${API}/api/intelligence/work-zone-states`)
+      if (r.ok) setWorkZoneStates(await r.json())
+    } catch {}
+    try {
+      const nowSec = Date.now() / 1000
+      const params = new URLSearchParams({ start_ts_from: String(nowSec - 3600), start_ts_to: String(nowSec) })
+      const r = await fetch(`${API}/api/intelligence/work-zone-analytics?${params}`)
+      if (r.ok) setWorkZoneAnalytics(await r.json())
+    } catch {}
+  }
+
   const fetchDayTimelines = async (people) => {
     const picks = (people || []).slice(0, 12)
     const out = {}
@@ -321,13 +357,16 @@ export default function ActivityDashboard({ role = 'public' }) {
 
   const loadAll = async () => {
     setLoading(true)
-    await Promise.all([fetchLive(), fetchSummary(), fetchToday(), fetchRoles(), fetchPersons(), fetchFactoryIntelligence()])
+    await Promise.all([
+      fetchLive(), fetchSummary(), fetchToday(), fetchRoles(), fetchPersons(),
+      fetchFactoryIntelligence(), fetchWorkZoneIntelligence(),
+    ])
     setLoading(false)
   }
 
   useEffect(() => {
     loadAll()
-    const interval = setInterval(() => { fetchLive(); fetchFactoryIntelligence() }, 3000)
+    const interval = setInterval(() => { fetchLive(); fetchFactoryIntelligence(); fetchWorkZoneIntelligence() }, 3000)
     return () => clearInterval(interval)
   }, [])
 
@@ -419,6 +458,22 @@ export default function ActivityDashboard({ role = 'public' }) {
   const unidentifiedTrackCount = useMemo(
     () => new Set(factoryStates.filter(s => !s.person_id).map(s => s.worker_track_id)).size,
     [factoryStates]
+  )
+
+  // Phase 4 — same collapse-by-person_id pattern, over the separate
+  // WORKING/IDLE/WAITING table.
+  const identifiedWorkZoneStates = useMemo(() => {
+    const byPerson = new Map()
+    for (const s of workZoneStates) {
+      if (!s.person_id) continue
+      const existing = byPerson.get(s.person_id)
+      if (!existing || (s.end_ts || 0) > (existing.end_ts || 0)) byPerson.set(s.person_id, s)
+    }
+    return [...byPerson.values()]
+  }, [workZoneStates])
+  const unidentifiedWorkZoneTrackCount = useMemo(
+    () => new Set(workZoneStates.filter(s => !s.person_id).map(s => s.worker_track_id)).size,
+    [workZoneStates]
   )
 
   const handleAssignRole = async (personId, roleValue) => {
@@ -567,6 +622,46 @@ export default function ActivityDashboard({ role = 'public' }) {
           {unidentifiedTrackCount > 0 && (
             <NeuBadge
               text={`${unidentifiedTrackCount} unidentified track${unidentifiedTrackCount === 1 ? '' : 's'}`}
+              color="var(--text-subtle)"
+            />
+          )}
+        </div>
+      </CardRaised>
+
+      {/* Phase 4 — additive: the simpler WORKING/IDLE/WAITING taxonomy
+          (machine-zone presence + tool interaction), a separate card and
+          data source from Factory Activity State above — never merged. */}
+      <CardRaised style={{ padding: '18px 20px' }}>
+        <Text3D as="h3" style={{ margin: '0 0 4px', fontSize: '0.95rem' }}>Zone Work State</Text3D>
+        <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginBottom: '14px' }}>
+          Working / idle / waiting — last hour, from machine-zone presence + detected-tool interaction.
+        </div>
+        {workZoneAnalytics && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '10px', marginBottom: '16px' }}>
+            {Object.entries(WORK_ZONE_STATE_LABELS).map(([key, label]) => {
+              const metricKey = `${key.toLowerCase()}_time`
+              const seconds = workZoneAnalytics.work_zone_time_breakdown?.[metricKey] ?? 0
+              return (
+                <DayStat key={key} label={label} value={fmtMinutes(seconds)} accent={WORK_ZONE_STATE_COLORS[key]} />
+              )
+            })}
+          </div>
+        )}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+          {workZoneStates.length === 0 && (
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-subtle)' }}>No worker states recorded yet — draw a machine zone on Live Feed to get started.</div>
+          )}
+          {identifiedWorkZoneStates.map(s => (
+            <span key={s.person_id} onClick={() => openDailyReview(s.person_id)} style={{ cursor: 'pointer' }} title="Open Daily Review for this person">
+              <NeuBadge
+                text={`${s.person_name} · ${WORK_ZONE_STATE_LABELS[s.state] || s.state}`}
+                color={WORK_ZONE_STATE_COLORS[s.state] || 'var(--text-subtle)'}
+              />
+            </span>
+          ))}
+          {unidentifiedWorkZoneTrackCount > 0 && (
+            <NeuBadge
+              text={`${unidentifiedWorkZoneTrackCount} unidentified track${unidentifiedWorkZoneTrackCount === 1 ? '' : 's'}`}
               color="var(--text-subtle)"
             />
           )}

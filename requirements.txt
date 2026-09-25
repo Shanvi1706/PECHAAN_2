@@ -20,4 +20,5 @@ ultralytics
 torch
 torchvision
 lapx
+transformers
 pytest

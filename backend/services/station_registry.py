@@ -77,6 +77,7 @@ def _bootstrap_from_yaml(db) -> None:
             camera_id=st.get("camera_id"),
             polygon_json=json.dumps(st.get("polygon", [])),
             expected_activities_json=json.dumps(st.get("expected_activities", [])),
+            relevant_prompts_json=json.dumps(st.get("relevant_prompts", [])),
             allowed_worker_occupancy=st.get("allowed_worker_occupancy"),
             cycle_seconds=st.get("cycle_seconds"),
             machine_state_source=st.get("machine_state_source", "manual"),
@@ -124,6 +125,7 @@ def _load(db) -> List[Dict[str, Any]]:
                 "camera_id": station.camera_id,
                 "polygon": json.loads(station.polygon_json),
                 "expected_activities": json.loads(station.expected_activities_json or "[]"),
+                "relevant_prompts": json.loads(station.relevant_prompts_json or "[]"),
                 "allowed_worker_occupancy": station.allowed_worker_occupancy,
                 "cycle_seconds": station.cycle_seconds,
                 "zones": [

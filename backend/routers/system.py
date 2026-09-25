@@ -73,6 +73,11 @@ from ..config import (
     # Ad-hoc, post-LEVEL 16: named-object re-identification
     get_object_naming_enabled, set_object_naming_enabled,
     get_object_naming_interval, set_object_naming_interval,
+    # Phase 1 (multi-model tool detection): shared open-vocab prompt list,
+    # exposed so the zone-drawing UI can render a "relevant tools" picker.
+    # Phase A: now also writable at runtime (free-text tool naming) — no
+    # dedicated new endpoint needed, folded into pipeline-settings below.
+    get_custom_detection_prompts, set_custom_detection_prompts,
 )
 
 router = APIRouter(prefix='/api/system', tags=['system'])
@@ -474,6 +479,7 @@ async def get_pipeline_settings():
         'object_detector_enabled': get_object_detector_enabled(),
         'reid_enabled': get_reid_enabled(),
         'object_naming_enabled': get_object_naming_enabled(),
+        'custom_detection_prompts': get_custom_detection_prompts(),
         'requires_restart': False,
     }
 
@@ -489,7 +495,55 @@ async def set_pipeline_settings(body: dict = Body({})):
         set_reid_enabled(bool(body['reid_enabled']))
     if body.get('object_naming_enabled') is not None:
         set_object_naming_enabled(bool(body['object_naming_enabled']))
+    if body.get('custom_detection_prompts') is not None:
+        # Phase A: free-text tool naming — de-dupe case-insensitively
+        # (preserving first-seen casing) since set_custom_detection_prompts()
+        # itself only trims/strips, so "wrench" typed twice (or once via a
+        # zone save and once already a preset) doesn't produce two entries
+        # the detector would treat as separate vocabulary classes.
+        seen = set()
+        deduped = []
+        for p in body['custom_detection_prompts']:
+            p = str(p).strip()
+            key = p.lower()
+            if key and key not in seen:
+                seen.add(key)
+                deduped.append(p)
+        set_custom_detection_prompts(deduped)
     return await get_pipeline_settings()
+
+
+# ── Phase B: Detector backends (multi-model management) ───────────────────────
+
+@router.get('/detector-backends')
+async def get_detector_backends():
+    """Static per-backend info (name/description/license/benchmarked
+    speed) plus which are currently active — the Settings page's
+    "Detection Models" section reads this. No restart needed either way:
+    toggling here only changes which backends get_active_detectors()
+    (open_vocab_detector.py) returns."""
+    from ..config import get_active_detector_backends
+    from ..services.adapters.open_vocab_detector import DETECTOR_BACKEND_INFO
+
+    active = set(get_active_detector_backends())
+    return {
+        'backends': [
+            {'key': key, 'active': key in active, **info}
+            for key, info in DETECTOR_BACKEND_INFO.items()
+        ],
+        'requires_restart': False,
+    }
+
+
+@router.post('/detector-backends')
+async def set_detector_backends(body: dict = Body({})):
+    """Update at runtime — no restart needed, read fresh via
+    get_active_detectors() whenever the detection cycle next calls it."""
+    from ..config import set_active_detector_backends
+
+    if body.get('active_backends') is not None:
+        set_active_detector_backends(body['active_backends'])
+    return await get_detector_backends()
 
 
 # ── LEVEL 16: Sampling settings ───────────────────────────────────────────────

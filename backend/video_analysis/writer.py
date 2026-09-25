@@ -85,11 +85,14 @@ class ArtifactWriter:
         hand_object: Optional[List[Dict[str, Any]]] = None,
         contact_events: Optional[List[Dict[str, Any]]] = None,
         object_detections: Optional[List[Dict[str, Any]]] = None,
+        interaction_events: Optional[List[Dict[str, Any]]] = None,
+        work_zone_states: Optional[List[Dict[str, Any]]] = None,
     ):
         """Saves summary.json, tracks.json, events.json, hand_object.json
         (LEVEL 4), contact_events.json (LEVEL 5), object_detections.json
-        (LEVEL 6, only when non-empty — an opted-out job's output directory
-        is unchanged), and report.md."""
+        (LEVEL 6), interaction_events.json (Phase 3), work_zone_states.json
+        (Phase 4, only when non-empty — an opted-out job's output
+        directory is unchanged), and report.md."""
         self.close_timeline()
 
         # 1. summary.json
@@ -127,7 +130,19 @@ class ArtifactWriter:
             with open(object_detections_path, "w", encoding="utf-8") as f:
                 json.dump(object_detections, f, indent=2)
 
-        # 7. report/report.md
+        # 7. interaction_events.json (Phase 3) — same only-when-non-empty rule.
+        if interaction_events:
+            interaction_events_path = self.data_dir / "interaction_events.json"
+            with open(interaction_events_path, "w", encoding="utf-8") as f:
+                json.dump(interaction_events, f, indent=2)
+
+        # 8. work_zone_states.json (Phase 4) — same only-when-non-empty rule.
+        if work_zone_states:
+            work_zone_states_path = self.data_dir / "work_zone_states.json"
+            with open(work_zone_states_path, "w", encoding="utf-8") as f:
+                json.dump(work_zone_states, f, indent=2)
+
+        # 9. report/report.md
         report_path = self.report_dir / "report.md"
         report_md = self.generate_markdown_report(summary, events)
         with open(report_path, "w", encoding="utf-8") as f:

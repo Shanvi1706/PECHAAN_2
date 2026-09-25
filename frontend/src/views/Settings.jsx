@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { CardRaised, Button3D, BtnTxt, Text3D, NeuInput, NeuToggle } from '../components/Neumorph.jsx'
+import { CardRaised, Button3D, BtnTxt, Text3D, NeuInput, NeuToggle, NeuBadge } from '../components/Neumorph.jsx'
 import SystemLogManager from '../components/SystemLogManager.jsx'
 
 /* ── Toggle switch ────────────────────────────────────────────────────────── */
@@ -115,7 +115,7 @@ function InfoCard({ label, value, accent }) {
       }}>
         {label}
       </div>
-      <div style={{ 
+      <div style={{
         fontSize: '1.1rem',
         fontWeight: 800,
         color: accent || 'var(--text)',
@@ -123,6 +123,42 @@ function InfoCard({ label, value, accent }) {
         letterSpacing: '-0.01em',
       }}>
         {value ?? '—'}
+      </div>
+    </div>
+  )
+}
+
+/* ── Phase B: Detection Model card ────────────────────────────────────────── */
+function ModelCard({ backend, onToggle }) {
+  const [hovering, setHovering] = useState(false)
+  const speedLabel = backend.benchmark_ms >= 1000
+    ? `~${(backend.benchmark_ms / 1000).toFixed(1)}s/frame`
+    : `~${backend.benchmark_ms}ms/frame`
+  const speedColor = backend.benchmark_ms < 150 ? 'var(--success)'
+    : backend.benchmark_ms < 500 ? 'var(--warning)' : 'var(--danger)'
+
+  return (
+    <div
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+      style={{
+        background: hovering
+          ? 'linear-gradient(135deg, var(--surface), var(--surface-2))'
+          : 'linear-gradient(135deg, var(--surface-2), var(--surface-3))',
+        border: `2px solid ${backend.active ? 'var(--accent)' : 'var(--border)'}`,
+        borderRadius: '12px', padding: '16px', transition: 'all 200ms ease',
+        display: 'flex', flexDirection: 'column', gap: '10px',
+      }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px' }}>
+        <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--text)' }}>{backend.name}</div>
+        <Toggle value={backend.active} onChange={v => onToggle(backend.key, v)} />
+      </div>
+      <div style={{ fontSize: '0.78rem', color: 'var(--text-subtle)', lineHeight: 1.4, minHeight: '2.8em' }}>
+        {backend.description}
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+        <NeuBadge text={backend.license} color="var(--secondary)" />
+        <NeuBadge text={speedLabel} color={speedColor} />
       </div>
     </div>
   )
@@ -316,6 +352,45 @@ export default function Settings() {
     } catch {}
   }
 
+  /* ── Phase B: Detection Models (multi-backend management) ───────────────── */
+  const [detectorBackends, setDetectorBackends] = useState(null)   // { backends: [...], requires_restart }
+  const [newPromptInput, setNewPromptInput] = useState('')
+
+  const loadDetectorBackends = useCallback(async () => {
+    try {
+      const r = await fetch('/api/system/detector-backends')
+      if (r.ok) setDetectorBackends(await r.json())
+    } catch {}
+  }, [])
+
+  const toggleDetectorBackend = async (key, active) => {
+    if (!detectorBackends) return
+    const current = detectorBackends.backends.filter(b => b.active).map(b => b.key)
+    const next = active ? [...new Set([...current, key])] : current.filter(k => k !== key)
+    try {
+      const r = await fetch('/api/system/detector-backends', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active_backends: next }),
+      })
+      if (r.ok) setDetectorBackends(await r.json())
+    } catch {}
+  }
+
+  const addCustomPrompt = () => {
+    const name = newPromptInput.trim().toLowerCase()
+    if (!name || !pipelineSettings) return
+    const current = pipelineSettings.custom_detection_prompts || []
+    if (current.some(p => p.toLowerCase() === name)) { setNewPromptInput(''); return }
+    postPipelineSettings({ custom_detection_prompts: [...current, name] })
+    setNewPromptInput('')
+  }
+
+  const removeCustomPrompt = (name) => {
+    if (!pipelineSettings) return
+    const current = pipelineSettings.custom_detection_prompts || []
+    postPipelineSettings({ custom_detection_prompts: current.filter(p => p !== name) })
+  }
+
   const loadSamplingSettings = useCallback(async () => {
     try {
       const r = await fetch('/api/system/sampling-settings')
@@ -455,6 +530,7 @@ export default function Settings() {
     loadAttendanceSettings()
     loadPoseSettings()
     loadPipelineSettings()
+    loadDetectorBackends()
     loadSamplingSettings()
     loadIntelligenceSettings()
     loadSchedulerSettings()
@@ -464,7 +540,7 @@ export default function Settings() {
     // Refresh hardware info (includes nvidia-smi / WMI) less often — every 30s
     const hwTimer = setInterval(loadHwInfo, 30000)
     return () => { clearInterval(rtTimer); clearInterval(hwTimer) }
-  }, [loadRuntime, loadHwInfo, loadRetention, loadPoseSettings, loadPipelineSettings, loadSamplingSettings, loadIntelligenceSettings, loadSchedulerSettings])
+  }, [loadRuntime, loadHwInfo, loadRetention, loadPoseSettings, loadPipelineSettings, loadDetectorBackends, loadSamplingSettings, loadIntelligenceSettings, loadSchedulerSettings])
 
   /* ── Admin page access (cyberjoar controls what admins can see) ────────────── */
   const handleFeatureToggle = async (id, val) => {
@@ -1109,6 +1185,62 @@ export default function Settings() {
               </Row>
             </>
           )}
+        </Section>
+
+        {/* ── Phase B: Detection Models ─────────────────────────────────── */}
+        <Section title="Detection Models" delay={0.162}>
+          <div style={{ padding: '16px 20px' }}>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-subtle)', marginBottom: '14px', lineHeight: 1.4 }}>
+              Open-vocabulary tool detectors — any combination can be marked active, no restart
+              needed. Faster models cost less per frame; slower ones can catch more unusual
+              phrasing. Grounding DINO is far slower than the other two (see speed badges) — a good
+              fit for offline video analysis, not necessarily for a live camera feed.
+            </div>
+            {detectorBackends ? (
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                gap: '12px',
+              }}>
+                {detectorBackends.backends.map(b => (
+                  <ModelCard key={b.key} backend={b} onToggle={toggleDetectorBackend} />
+                ))}
+              </div>
+            ) : (
+              <div style={{ fontSize: '0.85rem', color: 'var(--text-subtle)', textAlign: 'center', padding: '10px 0' }}>
+                Loading…
+              </div>
+            )}
+          </div>
+        </Section>
+
+        {/* ── Phase B: Custom Detection Prompts ─────────────────────────── */}
+        <Section title="Custom Detection Prompts" delay={0.163}>
+          <div style={{ padding: '16px 20px' }}>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-subtle)', marginBottom: '14px', lineHeight: 1.4 }}>
+              The shared vocabulary every active detection model looks for. Add any tool name —
+              it doesn't need to have been detected before. Changes take effect immediately.
+            </div>
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '14px' }}>
+              <NeuInput
+                type="text" placeholder="Type a tool name (e.g. pipe wrench) and press Enter"
+                value={newPromptInput} onChange={e => setNewPromptInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addCustomPrompt() } }}
+                style={{ flex: 1 }}
+              />
+              <Button3D onClick={addCustomPrompt} disabled={!newPromptInput.trim()} blue>+ Add</Button3D>
+            </div>
+            {pipelineSettings && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                {(pipelineSettings.custom_detection_prompts || []).map(p => (
+                  <NeuBadge key={p} text={`${p}  ×`} color="var(--accent)" onClick={() => removeCustomPrompt(p)} />
+                ))}
+                {(pipelineSettings.custom_detection_prompts || []).length === 0 && (
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-subtle)' }}>No custom prompts yet.</div>
+                )}
+              </div>
+            )}
+          </div>
         </Section>
 
         {/* ── LEVEL 16: Sampling ────────────────────────────────────────── */}

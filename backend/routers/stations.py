@@ -70,6 +70,9 @@ class StationCreate(BaseModel):
     camera_id: Optional[int] = None
     polygon: List[List[float]]
     expected_activities: Optional[List[str]] = None
+    # Phase 2: subset of CUSTOM_DETECTION_PROMPTS relevant to this machine —
+    # consumed by Phase 3's interaction flagging, not read anywhere yet.
+    relevant_prompts: Optional[List[str]] = None
     allowed_worker_occupancy: Optional[int] = None
     cycle_seconds: Optional[float] = None
     machine_state_source: str = "manual"
@@ -80,6 +83,7 @@ class StationUpdate(BaseModel):
     camera_id: Optional[int] = None
     polygon: Optional[List[List[float]]] = None
     expected_activities: Optional[List[str]] = None
+    relevant_prompts: Optional[List[str]] = None
     allowed_worker_occupancy: Optional[int] = None
     cycle_seconds: Optional[float] = None
 
@@ -90,6 +94,7 @@ class StationRead(BaseModel):
     camera_id: Optional[int]
     polygon: List[List[float]]
     expected_activities: List[str]
+    relevant_prompts: List[str]
     allowed_worker_occupancy: Optional[int]
     cycle_seconds: Optional[float]
     zones: List[ZoneRead] = []
@@ -105,6 +110,7 @@ def _to_station_read(station: Station, db: Session) -> StationRead:
         camera_id=station.camera_id,
         polygon=json.loads(station.polygon_json),
         expected_activities=json.loads(station.expected_activities_json or "[]"),
+        relevant_prompts=json.loads(station.relevant_prompts_json or "[]"),
         allowed_worker_occupancy=station.allowed_worker_occupancy,
         cycle_seconds=station.cycle_seconds,
         zones=[ZoneRead(id=z.id, name=z.name, polygon=json.loads(z.polygon_json), zone_type=z.zone_type) for z in zones],
@@ -151,6 +157,7 @@ def create_station(payload: StationCreate, db: Session = Depends(get_db)):
         camera_id=payload.camera_id,
         polygon_json=json.dumps(payload.polygon),
         expected_activities_json=json.dumps(payload.expected_activities or []),
+        relevant_prompts_json=json.dumps(payload.relevant_prompts or []),
         allowed_worker_occupancy=payload.allowed_worker_occupancy,
         cycle_seconds=payload.cycle_seconds,
         machine_state_source=payload.machine_state_source,
@@ -175,6 +182,8 @@ def update_station(station_id: int, payload: StationUpdate, db: Session = Depend
         station.polygon_json = json.dumps(payload.polygon)
     if payload.expected_activities is not None:
         station.expected_activities_json = json.dumps(payload.expected_activities)
+    if payload.relevant_prompts is not None:
+        station.relevant_prompts_json = json.dumps(payload.relevant_prompts)
     if payload.allowed_worker_occupancy is not None:
         station.allowed_worker_occupancy = payload.allowed_worker_occupancy
     if payload.cycle_seconds is not None:

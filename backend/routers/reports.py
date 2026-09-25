@@ -48,6 +48,10 @@ from ..services.person_status import has_required_details
 from ..services.export_service import (
     NA_MARKER, PENDING_MARKER, MIL_ONLY_FIELDS, CIV_ONLY_FIELDS, DETAIL_FIELDS,
 )
+from ..services.work_zone_report_data import (
+    get_work_zone_summary_by_person, get_current_work_zone_state_by_person,
+    build_work_zone_summary_sentence,
+)
 
 router = APIRouter(prefix='/api/reports', tags=['reports'])
 
@@ -705,6 +709,47 @@ def _apply_late_permissions(db, records, start_date, end_date) -> None:
             r['notes'] = 'Fine waived (permission)' if notes == '—' else notes + '; Fine waived (permission)'
 
 
+_ZERO_ZONE_SUMMARY = {
+    "working_seconds": 0.0, "idle_seconds": 0.0, "waiting_seconds": 0.0,
+    "tool_labels": [], "interaction_count": 0, "flags": [],
+}
+
+
+def _attach_work_zone_data(records, db, start_date: datetime.date, end_date: datetime.date) -> None:
+    """Phase 5: attach WORKING/IDLE/WAITING zone time + tool-interaction
+    flags to each attendance record, keyed by person_id, aggregated over
+    the whole [start_date, end_date] range (one query, not per-row).
+    Mutates `records` in place; every record gains
+    `zone_working_seconds`/`zone_idle_seconds`/`zone_waiting_seconds`/
+    `zone_flags`. A person with no zone-tracked activity in the range
+    gets all-zero values — expected (not camera-tracked at a station),
+    not an error."""
+    if not records:
+        return
+    person_ids = {r['person_id'] for r in records if r.get('person_id') is not None}
+    if not person_ids:
+        for r in records:
+            r.update({
+                'zone_working_seconds': 0.0, 'zone_idle_seconds': 0.0,
+                'zone_waiting_seconds': 0.0, 'zone_flags': [], 'zone_tool_labels': [],
+            })
+        return
+    range_start_local = datetime.datetime.combine(start_date, datetime.time.min)
+    range_end_local = datetime.datetime.combine(end_date + datetime.timedelta(days=1), datetime.time.min)
+    tz_delta = datetime.timedelta(minutes=_TZ_OFF)
+    epoch_from = (range_start_local - tz_delta).replace(tzinfo=datetime.timezone.utc).timestamp()
+    epoch_to = (range_end_local - tz_delta).replace(tzinfo=datetime.timezone.utc).timestamp()
+
+    summary_by_person = get_work_zone_summary_by_person(db, person_ids, epoch_from, epoch_to)
+    for r in records:
+        summary = summary_by_person.get(r.get('person_id'), _ZERO_ZONE_SUMMARY)
+        r['zone_working_seconds'] = summary['working_seconds']
+        r['zone_idle_seconds'] = summary['idle_seconds']
+        r['zone_waiting_seconds'] = summary['waiting_seconds']
+        r['zone_flags'] = summary['flags']
+        r['zone_tool_labels'] = summary['tool_labels']
+
+
 def _mil_civ_flags(records) -> tuple:
     """Whether the reported set includes any Military / Civilian personnel —
     used to drop columns that would otherwise be blank for every row (a
@@ -726,6 +771,20 @@ def _attn_val(r: dict, key: str, mixed: bool):
     if not v and key in DETAIL_FIELDS and r.get('_needs_details'):
         return PENDING_MARKER
     return v
+
+
+# Phase 5: shared (label, lambda) columns appended to both the attendance
+# and premises column lists — WORKING/IDLE/WAITING zone time (from
+# machine-zone presence, distinct from this file's own working/break
+# attendance concept) + tool-interaction flags, attached per-record by
+# `_attach_work_zone_data()`. Zone seconds are stored on the record in
+# seconds; `_fmt()` here takes minutes, hence the /60.
+_ZONE_COLUMNS = [
+    ('Zone Working', lambda r: _fmt(r.get('zone_working_seconds', 0) / 60)),
+    ('Zone Idle',     lambda r: _fmt(r.get('zone_idle_seconds', 0) / 60)),
+    ('Zone Waiting',  lambda r: _fmt(r.get('zone_waiting_seconds', 0) / 60)),
+    ('Zone Flags',    lambda r: ', '.join(r.get('zone_flags') or []) or '—'),
+]
 
 
 def _attn_rank(r: dict, mixed: bool):
@@ -765,6 +824,7 @@ def _attendance_columns(records) -> list:
             ('Trade',    lambda r: _attn_val(r, 'trade', mixed)),
         ]
     cols.append(('Section', lambda r: _attn_val(r, 'section', mixed)))
+    cols += _ZONE_COLUMNS
     return cols
 
 
@@ -890,6 +950,14 @@ def _calc_attendance(
             ))
         current += datetime.timedelta(days=1)
 
+    # Phase 5: WORKING/IDLE/WAITING zone time + tool-interaction flags, per
+    # person, aggregated over the WHOLE report range (item 2's own wording,
+    # not per-day) — same one-query-for-the-range shape as everywhere else
+    # this pattern is used, then repeated onto every day-row for that
+    # person, same convention as person-level facts (Rank, Category, ...)
+    # _attendance_columns() already repeats across every day-row.
+    _attach_work_zone_data(records, db, start_date, end_date)
+
     # ── Late-permission waivers ───────────────────────────────────────────────
     # An APPROVED late permission for (person, date) waives that day's fine
     # (fines are computed on the fly and never stored). We also attach the
@@ -1003,6 +1071,12 @@ async def late_fee_summary(
                 'number':      r['number'],
                 'total_fine':  0,
                 'late_days':   [],
+                # Phase 5: same whole-range zone totals _calc_attendance
+                # already attached to every day-row for this person.
+                'zone_working_seconds': r.get('zone_working_seconds', 0.0),
+                'zone_idle_seconds':    r.get('zone_idle_seconds', 0.0),
+                'zone_waiting_seconds': r.get('zone_waiting_seconds', 0.0),
+                'zone_flags':           r.get('zone_flags', []),
             }
         p['total_fine'] += amt
         p['late_days'].append({
@@ -1111,6 +1185,14 @@ async def inside_premises(db: Session = Depends(get_db)):
             'inside_mins':  round((now_local - entered).total_seconds() / 60.0),
             'inside_str':   _fmt(round((now_local - entered).total_seconds() / 60.0)),
         })
+
+    # Phase 5: live WORKING/IDLE/WAITING snapshot per person — a "current
+    # state" field, not a range total, since this endpoint has no date
+    # range at all. Absent (None) for anyone with no zone interval history.
+    zone_states = get_current_work_zone_state_by_person(db, [p['person_id'] for p in people])
+    for p in people:
+        p['current_zone_state'] = zone_states.get(p['person_id'])
+
     people.sort(key=lambda p: p['person_name'])
 
     return {
@@ -1263,6 +1345,8 @@ def _query_premises(db, date_str, shift_start, shift_end,
             'session_count':    len(sessions),
         })
 
+    _attach_work_zone_data(out_list, db, day, day)
+
     return {'date': day.isoformat(), 'shift': shift,
             'count_inside': count_inside, 'employees': out_list}
 
@@ -1321,6 +1405,7 @@ def _premises_columns(employees) -> list:
             ('Trade',    lambda e: _attn_val(e, 'trade', mixed)),
         ]
     cols.append(('Section', lambda e: _attn_val(e, 'section', mixed)))
+    cols += _ZONE_COLUMNS
     return cols
 
 
@@ -1553,15 +1638,15 @@ def _build_premises_pdf(data: dict, filters: dict = None) -> bytes:
     has_mil, has_civ = _mil_civ_flags(data['employees'])
     mixed = has_mil and has_civ
     if has_mil:
-        col_w = [w*mm for w in [10, 18, 42, 28, 17, 17, 22, 20, 16, 19, 68]]
+        col_w = [w*mm for w in [10, 18, 42, 28, 17, 17, 22, 20, 16, 19, 14, 54]]
         headers = ['Type', 'Rank', 'Personnel', 'Unit/Section',
                    'First In', 'Last Out', 'Inside Time', 'Break Time',
-                   'Sess.', 'Status', 'Details']
+                   'Sess.', 'Status', 'Zone Flags', 'Details']
     else:
-        col_w = [w*mm for w in [10, 52, 28, 17, 17, 22, 20, 16, 19, 76]]
+        col_w = [w*mm for w in [10, 52, 28, 17, 17, 22, 20, 16, 19, 14, 62]]
         headers = ['Type', 'Personnel', 'Unit/Section',
                    'First In', 'Last Out', 'Inside Time', 'Break Time',
-                   'Sess.', 'Status', 'Details']
+                   'Sess.', 'Status', 'Zone Flags', 'Details']
     rows = [headers]
     for e in data['employees']:
         is_civ = (e['person_type'] or '') == 'civilian'
@@ -1584,7 +1669,7 @@ def _build_premises_pdf(data: dict, filters: dict = None) -> bytes:
             _hhmm_to_12h(e['last_out']) if e['last_out'] else '—',
             e['inside_str'], e['total_break_str'],
             str(e['session_count']),
-            status, cell(details),
+            status, cell(', '.join(e.get('zone_flags') or []) or '—'), cell(details),
         ]
         rows.append(row)
 
@@ -1951,15 +2036,15 @@ def _build_attendance_pdf(data: dict, s, e, filters: dict = None) -> bytes:
     has_mil, has_civ = _mil_civ_flags(data['records'])
     mixed = has_mil and has_civ
     if has_mil:
-        col_w = [w*mm for w in [16, 10, 9, 15, 30, 23, 15, 15, 14, 13, 10, 8, 14, 23, 62]]
+        col_w = [w*mm for w in [16, 10, 9, 15, 30, 23, 15, 15, 14, 13, 10, 8, 14, 23, 15, 47]]
         headers = ['Date', 'Day', 'Type', 'Rank', 'Employee',
                    'Unit/Section', 'Entry', 'Exit',
-                   'Working', 'Break', 'Att%', 'Sess.', f'Fine ({_PDF_RUPEE})', 'Status', 'Notes']
+                   'Working', 'Break', 'Att%', 'Sess.', f'Fine ({_PDF_RUPEE})', 'Status', 'Zone Flags', 'Notes']
     else:
-        col_w = [w*mm for w in [16, 10, 9, 45, 23, 15, 15, 14, 13, 10, 8, 14, 23, 62]]
+        col_w = [w*mm for w in [16, 10, 9, 45, 23, 15, 15, 14, 13, 10, 8, 14, 23, 15, 47]]
         headers = ['Date', 'Day', 'Type', 'Employee',
                    'Unit/Section', 'Entry', 'Exit',
-                   'Working', 'Break', 'Att%', 'Sess.', f'Fine ({_PDF_RUPEE})', 'Status', 'Notes']
+                   'Working', 'Break', 'Att%', 'Sess.', f'Fine ({_PDF_RUPEE})', 'Status', 'Zone Flags', 'Notes']
 
     # Day names abbreviated to 3 letters (Mon/Tue/Wed…) to fit the narrow column
     DAY_ABBR = {'Monday':'Mon','Tuesday':'Tue','Wednesday':'Wed','Thursday':'Thu',
@@ -2008,6 +2093,7 @@ def _build_attendance_pdf(data: dict, s, e, filters: dict = None) -> bytes:
             str(r['session_count']),
             fine_text,
             P(status_text),
+            cell(', '.join(r.get('zone_flags') or []) or '—', wrap=True),
             P(notes_text),
         ]
         rows.append(row)
@@ -2117,7 +2203,19 @@ def _build_person_detail_pdf(rec: dict, person_name: str, shift: dict,
         ('LINEBELOW', (0, 0), (-1, 0), 1.5, gold),
     ]))
     story.append(hdr_tbl)
-    story.append(Spacer(1, 6*mm))
+    story.append(Spacer(1, 4*mm))
+
+    # ── Phase 5: natural-language summary line ──────────────────────────────
+    summary_text = build_work_zone_summary_sentence(
+        working_seconds=rec.get('working_mins', 0) * 60,
+        tracked_seconds=shift.get('expected_hours', 0) * 3600,
+        tool_labels=rec.get('zone_tool_labels') or [],
+        idle_seconds=rec.get('zone_idle_seconds', 0.0),
+        flags=rec.get('zone_flags') or [],
+        shift_seconds=shift.get('expected_hours', 0) * 3600,
+    )
+    story.append(Paragraph(f'<font size="9.5">{summary_text}</font>', styles['Normal']))
+    story.append(Spacer(1, 4*mm))
 
     # ── KPI summary table (9 columns across full width) ───────────────────────
     fine_amount = rec.get('late_fee', {}).get('late_amount', 0)
@@ -2144,6 +2242,28 @@ def _build_person_detail_pdf(rec: dict, person_name: str, shift: dict,
     if rec.get('notes') and rec['notes'] not in ('—', ''):
         note_text = rec['notes'].replace('₹', _PDF_RUPEE)
         story.append(Paragraph(f'<b>Note:</b> {note_text}', styles['Normal']))
+        story.append(Spacer(1, 4*mm))
+
+    # ── Phase 5: Zone Work State (machine-zone presence + tool interaction,
+    # additive alongside the attendance KPI row above) ─────────────────────
+    if any(rec.get(k) for k in ('zone_working_seconds', 'zone_idle_seconds', 'zone_waiting_seconds')):
+        story.append(Paragraph('<b>Zone Work State</b>', styles['Normal']))
+        story.append(Spacer(1, 2*mm))
+        z_w = avail_w / 3
+        z_data = [
+            ['Working', 'Idle', 'Waiting'],
+            [
+                _fmt(rec.get('zone_working_seconds', 0) / 60),
+                _fmt(rec.get('zone_idle_seconds', 0) / 60),
+                _fmt(rec.get('zone_waiting_seconds', 0) / 60),
+            ]
+        ]
+        z_tbl = Table(z_data, colWidths=[z_w] * 3)
+        z_tbl.setStyle(_tbl_style([('ALIGN', (0, 0), (-1, -1), 'CENTER')]))
+        story.append(z_tbl)
+        if rec.get('zone_flags'):
+            story.append(Spacer(1, 2*mm))
+            story.append(Paragraph(f'<font color="#B45309"><b>Flags:</b> {", ".join(rec["zone_flags"])}</font>', styles['Normal']))
         story.append(Spacer(1, 4*mm))
 
     if rec.get('sessions'):
@@ -2318,6 +2438,12 @@ def _calc_monthly_attendance(
         pr['arm_service'] = r['arm_service']
         pr['category'] = r['category']
         pr['number'] = r['number']
+        # Phase 5: same whole-month zone totals _calc_attendance already
+        # attached to every day-row for this person (repeated, not per-day).
+        pr['zone_working_seconds'] = r.get('zone_working_seconds', 0.0)
+        pr['zone_idle_seconds'] = r.get('zone_idle_seconds', 0.0)
+        pr['zone_waiting_seconds'] = r.get('zone_waiting_seconds', 0.0)
+        pr['zone_flags'] = r.get('zone_flags', [])
 
         status_abbr = {
             'present': 'P', 'late_arrival': 'L', 'late_cutoff': 'C',
@@ -2440,6 +2566,7 @@ async def download_attendance_monthly(
     writer.writerow([
         'Name', 'Type', 'Rank', 'Unit/Section',
         'Present', 'Absent', 'Late', 'Fine (₹)',
+        'Zone Working', 'Zone Idle', 'Zone Waiting', 'Zone Flags',
     ] + day_headers)
 
     for p in sorted_persons:
@@ -2452,6 +2579,10 @@ async def download_attendance_monthly(
             unit_sec,
             p['present_days'], p['absent_days'], p['late_days'],
             p['total_fine'],
+            _fmt(p.get('zone_working_seconds', 0) / 60),
+            _fmt(p.get('zone_idle_seconds', 0) / 60),
+            _fmt(p.get('zone_waiting_seconds', 0) / 60),
+            ', '.join(p.get('zone_flags') or []) or '—',
         ] + day_codes)
 
     buf.seek(0)

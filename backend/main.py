@@ -289,6 +289,7 @@ def _run_migrations():
                     camera_id INTEGER,
                     polygon_json TEXT NOT NULL,
                     expected_activities_json TEXT,
+                    relevant_prompts_json TEXT,
                     allowed_worker_occupancy INTEGER,
                     cycle_seconds REAL,
                     machine_state_source TEXT DEFAULT 'manual',
@@ -298,6 +299,16 @@ def _run_migrations():
             conn.execute(text('CREATE INDEX ix_stations_camera ON stations(camera_id)'))
             conn.commit()
         logger.info('Migration: created stations table')
+    else:
+        # Phase 2 (multi-model tool detection): relevant_prompts_json added
+        # to an already-existing stations table — same ALTER TABLE pattern
+        # used for persons/detection_logs/activity_logs/etc. above.
+        scols = {c['name'] for c in inspector.get_columns('stations')}
+        if 'relevant_prompts_json' not in scols:
+            with engine.connect() as conn:
+                conn.execute(text('ALTER TABLE stations ADD COLUMN relevant_prompts_json TEXT'))
+                conn.commit()
+            logger.info('Migration: added stations.relevant_prompts_json')
 
     if 'zones' not in inspector.get_table_names():
         with engine.connect() as conn:

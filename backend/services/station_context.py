@@ -101,9 +101,15 @@ def compute_worker_station_context(
     {"worker_track_id", "station" (name or None), "station_id",
     "dwell_seconds", "distance_to_nearest_station", "machine_name",
     "machine_state", "hand_contact_with_workpiece", "nearby_workpiece",
-    "nearby_tool"}. All perception inputs are optional/nullable — with
-    zero stations configured (the default), this reports station=None for
-    everyone, a correct, cheap no-op."""
+    "nearby_tool", "relevant_prompts"}. All perception inputs are
+    optional/nullable — with zero stations configured (the default), this
+    reports station=None for everyone, a correct, cheap no-op.
+
+    Phase 3: relevant_prompts is the station's own CUSTOM_DETECTION_PROMPTS
+    subset (Station.relevant_prompts_json) — passed through here so the
+    interaction-flagging cycle has everything it needs about "which
+    station is this worker in" from one call, rather than re-querying
+    station_registry a second time."""
     station = _find_station_for_point(worker_point, stations, camera_id)
     station_id = station["id"] if station else None
     dwell = dwell_tracker.update(worker_track_id, station_id, now)
@@ -145,4 +151,5 @@ def compute_worker_station_context(
         "hand_contact_with_workpiece": hand_contact_with_workpiece,
         "nearby_workpiece": nearby_workpiece,
         "nearby_tool": nearby_tool,
+        "relevant_prompts": list(station.get("relevant_prompts") or []) if station else [],
     }

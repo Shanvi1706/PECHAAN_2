@@ -17,7 +17,7 @@ optional associations). Nothing here writes to any working/idle state —
 that stays activity_classifier.py's/state_machine.py's job, untouched.
 """
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from .adapters.object_detector import RawDetection
@@ -38,6 +38,16 @@ class ObjectDetectionRecord:
     # additive, defaults None, no existing consumer breaks.
     matched_name: Optional[str] = None
     matched_confidence: Optional[float] = None
+    # Phase C: which open-vocab backend(s) (open_vocab_detector.py backend
+    # keys, e.g. "yolo_world") produced this detection. Set by the CALLER
+    # right after normalize() returns (not by normalize() itself, which
+    # stays single-backend-agnostic and unchanged) — see
+    # camera_service.py's _run_object_detector_cycle. A record surviving
+    # merge_multi_model_detections() below carries every backend that
+    # independently found it. Defaults to empty, not None, so existing
+    # single-backend callers (the offline pipeline, until Phase D) that
+    # never set this still serialize a valid (empty) list rather than null.
+    detected_by: List[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -51,6 +61,7 @@ class ObjectDetectionRecord:
             "hand_id": self.hand_id,
             "matched_name": self.matched_name,
             "matched_confidence": self.matched_confidence,
+            "detected_by": list(self.detected_by or []),
         }
 
 
@@ -141,3 +152,73 @@ def associate(
         rec.hand_id = best_hand
 
     return records
+
+
+def _iou(a: tuple, b: tuple) -> float:
+    ax1, ay1, ax2, ay2 = a
+    bx1, by1, bx2, by2 = b
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+    area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+    union = area_a + area_b - inter
+    return inter / union if union > 0 else 0.0
+
+
+def merge_multi_model_detections(
+    records: List[ObjectDetectionRecord],
+    iou_threshold: float = 0.5,
+) -> List[ObjectDetectionRecord]:
+    """Phase C: when more than one open-vocab backend is active live, each
+    produces its own independent detections for the same frame — this
+    collapses ones that are clearly the same physical object (same
+    REMAPPED class_label, overlapping boxes) into a single record rather
+    than showing duplicate boxes/chips. Not a general multi-object
+    tracker: a simple greedy single-pass grouping is enough for this
+    UI-legibility purpose (spec's own "not cluttered" requirement), not a
+    safety-critical association.
+
+    The merged record keeps the highest-confidence group member's
+    bbox/confidence, and detected_by becomes the union of the whole
+    group's — so "wrench, found by yolo_world and yoloe" reads as one
+    entry, not two. Records that don't overlap anything (the common case
+    with one active model) pass through unchanged, each still carrying
+    its own single-model detected_by from the caller."""
+    used = [False] * len(records)
+    merged: List[ObjectDetectionRecord] = []
+
+    for i, r in enumerate(records):
+        if used[i]:
+            continue
+        used[i] = True
+        group = [r]
+        for j in range(i + 1, len(records)):
+            if used[j]:
+                continue
+            other = records[j]
+            if other.class_label == r.class_label and _iou(r.bbox, other.bbox) >= iou_threshold:
+                group.append(other)
+                used[j] = True
+
+        if len(group) == 1:
+            merged.append(r)
+            continue
+
+        best = max(group, key=lambda g: g.confidence)
+        detected_by: List[str] = []
+        for g in group:
+            for backend in (g.detected_by or []):
+                if backend not in detected_by:
+                    detected_by.append(backend)
+        merged.append(ObjectDetectionRecord(
+            class_label=best.class_label,
+            raw_class_name=best.raw_class_name,
+            bbox=best.bbox,
+            confidence=best.confidence,
+            camera_id=best.camera_id,
+            timestamp=best.timestamp,
+            detected_by=detected_by,
+        ))
+
+    return merged

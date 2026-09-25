@@ -16,18 +16,22 @@ from .writer import ArtifactWriter
 from ..services.adapters.hand_object_detector import HandObjectDetectorAdapter, is_available as hand_object_available
 from ..services.hand_object_normalizer import normalize as normalize_hand_object
 from ..services.contact_event_tracker import ContactEventTracker
-from ..services.adapters.object_detector import ObjectDetectorAdapter, is_available as object_detector_available
+from ..services.adapters.open_vocab_detector import get_open_vocab_detector, open_vocab_detector_available
 from ..services.object_detection_normalizer import normalize as normalize_objects, associate as associate_objects
 from ..services.station_geometry import bbox_bottom_center
 from ..services.station_registry import get_stations as get_cached_stations
 from ..services.station_context import StationDwellTracker, compute_worker_station_context
+from ..services.interaction_tracker import InteractionTracker, classify_work_zone_state
 from ..services.feature_fusion import HandMotionTracker, compute_feature_vector
 from ..services import feature_cache
 from ..services.factory_state_engine import classify as classify_factory_state, FactoryStateTracker
 from ..services.factory_state_smoother import FactoryStateSmoother
 from ..services.factory_analytics import compute_analytics_snapshot
 from ..services import named_object_registry
-from ..config import get_object_naming_enabled, get_object_naming_interval, get_object_detector_confidence
+from ..config import (
+    get_object_naming_enabled, get_object_naming_interval, get_object_detector_confidence,
+    get_custom_detection_prompts,
+)
 
 logger = logging.getLogger("pechaan.video_analysis.pipeline")
 
@@ -110,6 +114,14 @@ class VideoAnalysisPipeline:
         # no config/stations.yaml) makes this a correct, cheap no-op.
         self._station_dwell_tracker = StationDwellTracker()
         self.latest_station_context: List[Dict[str, Any]] = []
+        # Phase 3: machine-zone tool interaction flagging — mirrors
+        # CameraSource._interaction_tracker's construction exactly.
+        self._interaction_tracker = InteractionTracker(source='offline')
+        # Phase 4: simple WORKING/IDLE/WAITING taxonomy — mirrors
+        # CameraSource's separate smoother instance/history exactly.
+        self._work_zone_state_smoother = FactoryStateSmoother()
+        self.latest_work_zone_state: List[Dict[str, Any]] = []
+        self._work_zone_state_interval_history: deque = deque(maxlen=500)
         # LEVEL 8: feature fusion — same shape as CameraSource's, keyed in
         # the global feature_cache by this job's own analysis_id rather
         # than None, so two concurrent offline jobs' same-numbered worker
@@ -274,6 +286,8 @@ class VideoAnalysisPipeline:
                     self._run_hand_object_cycle(frame, detections, current_time_s)
                     self._run_object_detector_cycle(frame, detections, current_time_s)
                     self._run_station_context_cycle(detections, current_time_s)
+                    self._run_interaction_cycle(current_time_s)
+                    self._run_work_zone_state_cycle(current_time_s)
                     self._run_feature_fusion_cycle(detections, current_active_tracks, current_time_s)
                     self._run_factory_state_cycle(current_time_s)
                     self._run_factory_state_smoothing_cycle(current_time_s)
@@ -330,6 +344,13 @@ class VideoAnalysisPipeline:
         final_ts = frame_idx / source_fps if source_fps > 0 else duration_s
         events_list = self.event_manager.finalize(final_ts)
         contact_events_list = self._contact_tracker.finalize(final_ts)
+        interaction_events_list = self._interaction_tracker.finalize(final_ts)
+        # Phase 4: no separate finalize() on the smoother itself — mirrors
+        # the existing 6-state system's own accepted limitation (the very
+        # last still-open interval, from the final frame to end-of-video,
+        # is never force-closed here either; not a new gap this phase
+        # introduces).
+        work_zone_states_list = list(self._work_zone_state_interval_history)
 
         summary, tracks_list = self._compile_results(
             total_frames=total_frames,
@@ -351,6 +372,8 @@ class VideoAnalysisPipeline:
             hand_object=self._hand_object_records,
             contact_events=contact_events_list,
             object_detections=self._object_detection_records,
+            interaction_events=interaction_events_list,
+            work_zone_states=work_zone_states_list,
         )
 
         if progress_callback:
@@ -442,11 +465,13 @@ class VideoAnalysisPipeline:
             return
         if timestamp - self._object_detector_last_run < cfg.interval_seconds:
             return
-        if not object_detector_available(cfg.model_path):
+        if not open_vocab_detector_available():
             return
         try:
             self._object_detector_last_run = timestamp
-            raw = ObjectDetectorAdapter.get().detect(frame, confidence=get_object_detector_confidence())
+            raw = get_open_vocab_detector().detect(
+                frame, prompts=get_custom_detection_prompts(), confidence=get_object_detector_confidence()
+            )
             records = normalize_objects(raw, camera_id=None, timestamp=timestamp, exclude_classes={'person'})
 
             worker_bboxes = {d["track_id"]: tuple(d["bbox"]) for d in detections}
@@ -497,6 +522,67 @@ class VideoAnalysisPipeline:
             self.latest_station_context = contexts
         except Exception as e:
             logger.warning("station context cycle error: %s", e)
+
+    def _run_interaction_cycle(self, timestamp: float) -> None:
+        """Phase 3: machine-zone tool interaction flagging. Mirrors
+        CameraSource._run_interaction_cycle. Unlike the live path, this
+        pipeline runs object detection BEFORE station context each frame
+        (see the call order above), so self._latest_object_detection_records
+        is already fresh by the time this runs — no cross-cycle staleness
+        here, an incidental improvement over the live path's own accepted
+        one-tick gap, not something to rely on. Never lets a failure abort
+        the analysis job."""
+        try:
+            station_by_worker = {c["worker_track_id"]: c for c in self.latest_station_context}
+            labels_by_worker: Dict[Any, set] = {}
+            for rec in self._latest_object_detection_records:
+                tid = rec.get("worker_track_id")
+                if tid is None:
+                    continue
+                labels_by_worker.setdefault(tid, set()).add(rec.get("class_label"))
+
+            worker_ids = set(station_by_worker.keys()) | set(labels_by_worker.keys())
+            for tid in worker_ids:
+                ctx = station_by_worker.get(tid)
+                station = None
+                relevant: set = set()
+                if ctx and ctx.get("station_id") is not None:
+                    station = {"id": ctx["station_id"], "name": ctx.get("station")}
+                    relevant = set(ctx.get("relevant_prompts") or [])
+                detected = labels_by_worker.get(tid, set())
+                matched = detected & relevant
+                self._interaction_tracker.update(tid, station, matched, timestamp, camera_id=None)
+        except Exception as e:
+            logger.warning("interaction cycle error: %s", e)
+
+    def _run_work_zone_state_cycle(self, timestamp: float) -> None:
+        """Phase 4: simple WORKING/IDLE/WAITING taxonomy. Mirrors
+        CameraSource._run_work_zone_state_cycle — see that method's
+        docstring for the full state definition. Runs after
+        _run_interaction_cycle so it sees this tick's freshest
+        InteractionTracker state. Never lets a failure abort the
+        analysis job."""
+        try:
+            station_by_worker = {c["worker_track_id"]: c for c in self.latest_station_context}
+            results = []
+            for tid, ctx in station_by_worker.items():
+                station_id = ctx.get("station_id")
+                raw_state = classify_work_zone_state(
+                    in_station=station_id is not None,
+                    is_interacting=self._interaction_tracker.is_interacting(tid),
+                    last_active_ts=self._interaction_tracker.last_active_ts(tid),
+                    now=timestamp,
+                )
+                smoothed = self._work_zone_state_smoother.update(tid, raw_state, 1.0, timestamp)
+                results.append({
+                    "worker_track_id": tid,
+                    "camera_id": None,
+                    "station_id": station_id,
+                    **smoothed,
+                })
+            self.latest_work_zone_state = results
+        except Exception as e:
+            logger.warning("work zone state cycle error: %s", e)
 
     def _run_feature_fusion_cycle(
         self, detections: List[Dict[str, Any]], active_tracks: List[PersonTrack], timestamp: float
@@ -607,6 +693,16 @@ class VideoAnalysisPipeline:
                 station = station_by_worker.get(entry["worker_track_id"])
                 closed = {**closed, "station_id": station.get("station_id") if station else None}
                 self._factory_state_interval_history.append(closed)
+
+            # Phase 4: same closed-interval capture, for the separate
+            # WORKING/IDLE/WAITING taxonomy — latest_work_zone_state
+            # entries already carry station_id from _run_work_zone_state_cycle.
+            for entry in self.latest_work_zone_state:
+                closed = entry.get("closed_interval")
+                if closed is None:
+                    continue
+                closed = {**closed, "station_id": entry.get("station_id")}
+                self._work_zone_state_interval_history.append(closed)
 
             for visit in self._station_dwell_tracker.pop_closed_visits():
                 self._station_visit_history.append(visit)

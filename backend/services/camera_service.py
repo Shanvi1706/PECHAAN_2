@@ -37,6 +37,7 @@ from ..config import (
     get_hand_object_enabled, get_hand_object_interval,
     get_contact_min_event_seconds, get_contact_merge_gap_seconds,
     get_object_detector_enabled, get_object_detector_interval, get_object_detector_confidence,
+    get_custom_detection_prompts,
     get_reid_enabled, get_reid_interval, get_handoff_min_confidence,
     get_factory_state_min_segment_seconds, get_factory_state_unknown_grace_seconds,
     get_factory_state_min_confidence,
@@ -70,11 +71,12 @@ from .byte_face_tracker import ByteTrackFaceTracker
 from .adapters.hand_object_detector import HandObjectDetectorAdapter, is_available as hand_object_available
 from .hand_object_normalizer import normalize as normalize_hand_object
 from .contact_event_tracker import ContactEventTracker
-from .adapters.object_detector import ObjectDetectorAdapter, is_available as object_detector_available
-from .object_detection_normalizer import normalize as normalize_objects, associate as associate_objects
+from .adapters.open_vocab_detector import get_active_live_detectors
+from .object_detection_normalizer import normalize as normalize_objects, associate as associate_objects, merge_multi_model_detections
 from .station_geometry import bbox_bottom_center, point_in_polygon
 from .station_registry import get_stations as get_cached_stations
 from .station_context import StationDwellTracker, compute_worker_station_context
+from .interaction_tracker import InteractionTracker, classify_work_zone_state
 from .feature_fusion import HandMotionTracker, compute_feature_vector
 from . import feature_cache
 from .factory_state_engine import classify as classify_factory_state, FactoryStateTracker
@@ -155,6 +157,13 @@ ABSENCE_THRESHOLD_SECONDS = 120    # the user's own "not detected for more than 
 # How long a live object-detection box may go un-refreshed before it's
 # cleared rather than left drawn on screen — see _run_object_detector_cycle.
 _OBJECT_DETECTIONS_STALE_SECONDS = 2.0
+
+# Phase C: short codes for the burned-in box label's model tag — kept
+# terse since it's drawn on the video frame itself, not a UI panel with
+# room for full names (the Settings page and Detected Objects panel use
+# open_vocab_detector.DETECTOR_BACKEND_INFO's full names instead).
+_DETECTOR_SHORT_NAME = {'yolo_world': 'YW', 'yoloe': 'YE', 'grounding_dino': 'GD'}
+
 
 
 def _scan_for_absent_persons():
@@ -1236,6 +1245,22 @@ class CameraSource:
         # no config/stations.yaml) makes this a correct, cheap no-op.
         self._station_dwell_tracker = StationDwellTracker()
         self.live_station_context: list = []
+        # Phase 3: machine-zone tool interaction flagging — cheap (pure
+        # set intersection over already-computed station membership +
+        # object-detection associations), no interval gating needed, same
+        # reasoning as the station-context cycle above.
+        self._interaction_tracker = InteractionTracker(source=f'camera:{source_id}')
+        # Phase 4: WORKING/IDLE/WAITING — a SEPARATE FactoryStateSmoother
+        # instance from the Level 10 one above, so this simpler taxonomy's
+        # debounce state never mixes with the 6-state system's. Reuses the
+        # same min_segment_seconds config value for consistency of "how
+        # long before a change is trusted" across both smoothers, rather
+        # than introducing a second, near-duplicate setting.
+        self._work_zone_state_smoother = FactoryStateSmoother(
+            min_segment_seconds=get_factory_state_min_segment_seconds(),
+        )
+        self.live_work_zone_state: list = []
+        self._work_zone_state_interval_history: deque = deque(maxlen=500)
         # LEVEL 8: feature fusion — consolidates everything above into one
         # stable, cached, per-worker feature vector. Cheap, no interval
         # gating, same reasoning as the station-context cycle.
@@ -1423,23 +1448,36 @@ class CameraSource:
             telemetry.record_error('hand_object', str(e))
 
     def _run_object_detector_cycle(self, frame, activity_results, now_t) -> None:
-        """LEVEL 6: at most one object-detector call per
+        """LEVEL 6 / Phase C: at most one object-detector PASS per
         OBJECT_DETECTOR_INTERVAL, on the FULL frame — not a worker crop, and
         no round-robin, since an industrial object isn't necessarily near
-        any worker. Independent gating/interval from the hand/object cycle
-        above; one being disabled never affects the other. Association uses
-        whatever worker/hand bboxes happen to be available this tick
+        any worker. A "pass" now means every LIVE-ELIGIBLE backend
+        currently active in Settings (get_active_live_detectors() —
+        Grounding DINO is never included here: it's ~25-30x slower than
+        the other two and this whole cycle runs synchronously inside this
+        camera's own tick thread, so a multi-second call would freeze
+        face/pose/annotation for this camera too, not just object
+        detection — confirmed with the user, its Settings toggle instead
+        controls offline Analyse Video). Each active backend is called
+        independently (one's failure doesn't drop the others), then their
+        results are merged (merge_multi_model_detections — same physical
+        object seen by 2 models becomes one record tagged with both,
+        not a duplicate box) before the existing association step, which
+        is purely geometric and doesn't care which model(s) produced a box.
+        Independent gating/interval from the hand/object cycle above; one
+        being disabled never affects the other. Association uses whatever
+        worker/hand bboxes happen to be available this tick
         (self.live_hand_object may be a tick or two stale — its own
         interval is independent — that's an acceptable approximation for
         evidence, not a correctness requirement). Never lets a failure take
         down the camera's main loop.
 
         Staleness guard: whatever gate below ends up skipping this cycle
-        (disabled, model unavailable, or resource_scheduler deferring the
-        'optional' tier), `self.live_object_detections` must not just sit
-        at its last value forever — a paused/stalled detector would
-        otherwise leave a box frozen on screen long after the object (or
-        the camera itself) has moved, which reads as "the box doesn't
+        (disabled, no live-eligible backend active, or resource_scheduler
+        deferring the 'optional' tier), `self.live_object_detections` must
+        not just sit at its last value forever — a paused/stalled detector
+        would otherwise leave a box frozen on screen long after the object
+        (or the camera itself) has moved, which reads as "the box doesn't
         follow the object." Once refreshes have stopped for longer than a
         few detection intervals, clear it — no data beats stale data."""
         stale_for = now_t - self._object_detector_last_run
@@ -1450,7 +1488,8 @@ class CameraSource:
             return
         if stale_for < get_object_detector_interval():
             return
-        if not object_detector_available():
+        active_live = get_active_live_detectors()
+        if not active_live:
             return
         if not resource_scheduler.should_run('optional', now_t):  # LEVEL 13
             logger.debug(f'[cam-{self.source_id}] object detector cycle skipped — resource pressure: '
@@ -1458,10 +1497,23 @@ class CameraSource:
             return
         try:
             self._object_detector_last_run = now_t
-            _t0 = time.time()
-            raw = ObjectDetectorAdapter.get().detect(frame, confidence=get_object_detector_confidence())
-            telemetry.record_latency('object_detector', time.time() - _t0)
-            records = normalize_objects(raw, camera_id=self.source_id, timestamp=now_t, exclude_classes={'person'})
+            prompts = get_custom_detection_prompts()
+            confidence = get_object_detector_confidence()
+            all_records = []
+            for backend_key, detector in active_live:
+                try:
+                    _t0 = time.time()
+                    raw = detector.detect(frame, prompts=prompts, confidence=confidence)
+                    telemetry.record_latency('object_detector', time.time() - _t0)
+                except Exception as model_exc:
+                    logger.debug(f'[cam-{self.source_id}] {backend_key} detect() failed: {model_exc!r}')
+                    telemetry.record_error('object_detector', str(model_exc))
+                    continue
+                backend_records = normalize_objects(raw, camera_id=self.source_id, timestamp=now_t, exclude_classes={'person'})
+                for r in backend_records:
+                    r.detected_by = [backend_key]
+                all_records.extend(backend_records)
+            records = merge_multi_model_detections(all_records)
 
             worker_bboxes = {
                 act['track_id']: tuple(act['bbox'])
@@ -1482,6 +1534,99 @@ class CameraSource:
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] object detector cycle error: {e!r}')
             telemetry.record_error('object_detector', str(e))
+
+    def _run_interaction_cycle(self, now_t) -> None:
+        """Phase 3: machine-zone tool interaction flagging. An interaction
+        is active for a worker when they're in a station (this tick's
+        self.live_station_context, from _run_station_context_cycle earlier
+        in this same tick) AND at least one object detection already
+        associated with them (this tick's self.live_object_detections,
+        just refreshed by _run_object_detector_cycle above — hence this
+        cycle runs after it) has a class_label in that station's
+        relevant_prompts. No new proximity threshold: "associated with
+        them" is exactly what object_detection_normalizer.associate()
+        already decided, gated by OBJECT_ASSOCIATION_MAX_DISTANCE.
+
+        self.live_station_context itself is one tick "ahead" relative to
+        self.live_object_detections (station context is computed before
+        object detection refreshes each tick) — the same accepted
+        staleness _run_object_detector_cycle's own docstring already
+        documents for its object/hand association inputs, not a new
+        problem introduced here. Never lets a failure take down the
+        camera's main loop."""
+        try:
+            station_by_worker = {c['worker_track_id']: c for c in self.live_station_context}
+            labels_by_worker: dict = {}
+            for rec in self.live_object_detections:
+                tid = rec.get('worker_track_id')
+                if tid is None:
+                    continue
+                labels_by_worker.setdefault(tid, set()).add(rec.get('class_label'))
+
+            # Every worker who's either currently in a station OR has a
+            # nearby detection needs an update() call this tick — a worker
+            # who leaves their zone (or whose tool disappears) must still
+            # get their open interval closed, not left open forever.
+            worker_ids = set(station_by_worker.keys()) | set(labels_by_worker.keys())
+            for tid in worker_ids:
+                ctx = station_by_worker.get(tid)
+                station = None
+                relevant = set()
+                if ctx and ctx.get('station_id') is not None:
+                    station = {'id': ctx['station_id'], 'name': ctx.get('station')}
+                    relevant = set(ctx.get('relevant_prompts') or [])
+                detected = labels_by_worker.get(tid, set())
+                matched = detected & relevant
+                person_id, person_name = self._latest_person_by_track.get(tid, (None, None))
+                self._interaction_tracker.update(
+                    tid, station, matched, now_t,
+                    camera_id=self.source_id, person_id=person_id, person_name=person_name,
+                )
+        except Exception as e:
+            logger.warning(f'[cam-{self.source_id}] interaction cycle error: {e!r}')
+
+    def _run_work_zone_state_cycle(self, now_t) -> None:
+        """Phase 4: classifies each worker into a simple WORKING/IDLE/
+        WAITING taxonomy — distinct from and additive alongside LEVEL 9's
+        richer 6-state factory_state_engine classification (the Activity
+        Dashboard's existing "Factory Activity State" card stays on that
+        system, untouched, confirmed with the user). WORKING = in a
+        station and either currently interacting (Phase 3) or was within
+        the last WORK_ZONE_INTERACTION_GRACE_SECONDS; IDLE = in a station
+        without that; WAITING = not in any station. Runs after
+        _run_interaction_cycle so it reads the freshest available
+        InteractionTracker state (still one tick behind
+        live_station_context — the same accepted lag already documented
+        on _run_interaction_cycle itself, not a new problem). Debounced
+        via a separate FactoryStateSmoother instance — its ABSENT/UNKNOWN
+        special-casing never triggers for these three state names, leaving
+        pure MIN_SEGMENT_SECONDS-style debounce so a momentary zone-
+        boundary or detection blip doesn't flap the reported state. Never
+        lets a failure take down the camera's main loop."""
+        try:
+            station_by_worker = {c['worker_track_id']: c for c in self.live_station_context}
+            results = []
+            for tid, ctx in station_by_worker.items():
+                station_id = ctx.get('station_id')
+                raw_state = classify_work_zone_state(
+                    in_station=station_id is not None,
+                    is_interacting=self._interaction_tracker.is_interacting(tid),
+                    last_active_ts=self._interaction_tracker.last_active_ts(tid),
+                    now=now_t,
+                )
+                smoothed = self._work_zone_state_smoother.update(tid, raw_state, 1.0, now_t)
+                person_id, person_name = self._latest_person_by_track.get(tid, (None, None))
+                results.append({
+                    'worker_track_id': tid,
+                    'camera_id': self.source_id,
+                    'person_id': person_id,
+                    'person_name': person_name,
+                    'station_id': station_id,
+                    **smoothed,
+                })
+            self.live_work_zone_state = results
+        except Exception as e:
+            logger.warning(f'[cam-{self.source_id}] work zone state cycle error: {e!r}')
 
     def _run_station_context_cycle(self, activity_results, now_t) -> None:
         """LEVEL 7: composes station/zone/machine data with this tick's
@@ -1707,6 +1852,7 @@ class CameraSource:
         keep working exactly as before — this is a second, additive
         copy). Never lets a failure take down the camera's main loop."""
         new_intervals = []
+        new_work_zone_intervals = []
         try:
             station_by_worker = {c['worker_track_id']: c for c in self.live_station_context}
             for entry in self.live_factory_state_smoothed:
@@ -1725,6 +1871,24 @@ class CameraSource:
                 self._factory_state_interval_history.append(closed)
                 new_intervals.append(closed)
 
+            # Phase 4: same closed-interval capture, for the separate
+            # WORKING/IDLE/WAITING taxonomy — live_work_zone_state entries
+            # already carry camera_id/station_id/person_id/person_name
+            # from _run_work_zone_state_cycle, so no extra lookup needed.
+            for entry in self.live_work_zone_state:
+                closed = entry.get('closed_interval')
+                if closed is None:
+                    continue
+                closed = {
+                    **closed,
+                    'camera_id': entry.get('camera_id'),
+                    'station_id': entry.get('station_id'),
+                    'person_id': entry.get('person_id'),
+                    'person_name': entry.get('person_name'),
+                }
+                self._work_zone_state_interval_history.append(closed)
+                new_work_zone_intervals.append(closed)
+
             for visit in self._station_dwell_tracker.pop_closed_visits():
                 self._station_visit_history.append(visit)
 
@@ -1739,20 +1903,27 @@ class CameraSource:
 
         try:
             new_contact_events = self._contact_tracker.pop_undrained()
-            self._persist_intelligence_records(new_intervals, new_contact_events)
+            new_interaction_events = self._interaction_tracker.pop_undrained()
+            self._persist_intelligence_records(
+                new_intervals, new_contact_events, new_interaction_events, new_work_zone_intervals,
+            )
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] intelligence persistence error: {e!r}')
 
     @staticmethod
-    def _persist_intelligence_records(intervals: list, contact_events: list) -> None:
+    def _persist_intelligence_records(
+        intervals: list, contact_events: list, interaction_events: list = (), work_zone_intervals: list = (),
+    ) -> None:
         """LEVEL 14: durable copy of newly-closed factory-state intervals
-        + contact events — a short-lived DB session, only opened when
-        there's actually something new to write (the common per-tick
-        case is nothing closed this tick)."""
-        if not intervals and not contact_events:
+        + contact events (+ Phase 3's interaction events, + Phase 4's
+        work-zone-state intervals) — a short-lived DB session, only
+        opened when there's actually something new to write (the common
+        per-tick case is nothing closed this tick)."""
+        if not intervals and not contact_events and not interaction_events and not work_zone_intervals:
             return
         from ..database import SessionLocal
-        from ..models import ContactEventRecord, FactoryStateIntervalRecord
+        from ..models import ContactEventRecord, FactoryStateIntervalRecord, InteractionEventRecord, WorkZoneStateIntervalRecord
+        import json
 
         db = SessionLocal()
         try:
@@ -1784,6 +1955,33 @@ class CameraSource:
                     confidence=ev.confidence,
                     contact_state=ev.contact_state,
                     source=ev.source,
+                ))
+            for ev in interaction_events:
+                db.add(InteractionEventRecord(
+                    event_id=ev.event_id,
+                    camera_id=ev.camera_id,
+                    worker_track_id=ev.worker_track_id,
+                    person_id=ev.person_id,
+                    person_name=ev.person_name,
+                    station_id=ev.station_id,
+                    station_name=ev.station_name,
+                    tool_labels_json=json.dumps(ev.tool_labels),
+                    start_ts=ev.start_ts,
+                    end_ts=ev.end_ts,
+                    duration=ev.duration,
+                    source=ev.source,
+                ))
+            for iv in work_zone_intervals:
+                db.add(WorkZoneStateIntervalRecord(
+                    worker_track_id=iv['worker_track_id'],
+                    camera_id=iv.get('camera_id'),
+                    person_id=iv.get('person_id'),
+                    person_name=iv.get('person_name'),
+                    state=iv['state'],
+                    station_id=iv.get('station_id'),
+                    start_ts=iv['start_ts'],
+                    end_ts=iv['end_ts'],
+                    duration=iv['duration'],
                 ))
             db.commit()
         finally:
@@ -2208,6 +2406,13 @@ class CameraSource:
                                         else:
                                             l2 = f'NOT WORKING {still_s}s' if still_s else 'NOT WORKING'
                                         lines = [f'#{tid} {pname} - {posture}', l2, f'move {move_pct:02d}%']
+                                        # Phase 3: previous tick's interaction result (this tick's
+                                        # _run_interaction_cycle hasn't run yet at badge-draw time —
+                                        # the same one-tick lag already accepted elsewhere for
+                                        # object-detection-derived overlays in this codebase).
+                                        active_tools = self._interaction_tracker.active_tool_labels(tid)
+                                        if active_tools:
+                                            lines.append(f'⚡ {", ".join(active_tools)}')
                                         self._draw_activity_badge(annotated, bx1, by1, bx2, lines, col)
                                     except Exception as de:
                                         logger.warning(f'[cam-{self.source_id}] activity draw error: {de!r}')
@@ -2333,10 +2538,37 @@ class CameraSource:
                 for o in self.live_object_detections:
                     named = o.get('matched_name')
                     label = named or o.get('class_label', 'object')
+                    # Phase C: tag the burned-in box with which model(s)
+                    # produced it — always shown, not just when 2+ models
+                    # are active, so the label's shape doesn't change
+                    # depending on how many backends happen to be toggled on.
+                    model_tag = '+'.join(_DETECTOR_SHORT_NAME.get(b, b) for b in (o.get('detected_by') or []))
+                    if model_tag:
+                        label = f'{label} [{model_tag}]'
                     color = _COL_NAMED_OBJECT if named else _COL_OBJECT
                     self._draw_object_box(annotated, o['bbox'], label, o.get('confidence'), color)
             except Exception as ode:
                 logger.debug(f'[cam-{self.source_id}] object detection cycle error: {ode!r}')
+
+            # Phase 3: runs after object detection so it sees this tick's
+            # freshest live_object_detections (see _run_interaction_cycle's
+            # own docstring for the accepted one-tick staleness on the
+            # station-context side).
+            self._run_interaction_cycle(now_t)
+            # Annotate this tick's live_activity (already finalized above,
+            # before the interaction tracker had run) with the result —
+            # additive fields only, so anything already reading
+            # live_activity/`/stream/status` for name/state/posture is
+            # unaffected. Powers the Live Feed person badge.
+            for act in self.live_activity:
+                tid = act.get('track_id')
+                tools = self._interaction_tracker.active_tool_labels(tid) if tid is not None else []
+                act['interacting'] = bool(tools)
+                act['interacting_tools'] = tools
+
+            # Phase 4: runs after the interaction cycle above so it reads
+            # the freshest available InteractionTracker state.
+            self._run_work_zone_state_cycle(now_t)
 
             ok, buf = cv2.imencode('.jpg', annotated, [cv2.IMWRITE_JPEG_QUALITY, 82])
             if ok:

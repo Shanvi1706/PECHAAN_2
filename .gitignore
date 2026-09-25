@@ -43,6 +43,11 @@ backend/models/
 *.safetensors
 *.ckpt
 *.bin
+# ultralytics' own asset cache (weights_dir in its settings.json) — CLIP/
+# MobileCLIP text-encoder TorchScript assets (e.g. YOLOE's mobileclip_blt.ts,
+# ~600MB) land here on first use. Scoped to weights/ rather than a bare
+# *.ts rule so this can never shadow a real TypeScript source file.
+weights/*.ts
 # InsightFace face-recognition packs (downloaded on first run)
 buffalo_l/
 buffalo_sc/

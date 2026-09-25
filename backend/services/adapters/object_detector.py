@@ -81,7 +81,7 @@ class ObjectDetectorAdapter:
     _infer_lock = threading.Lock()
 
     def __init__(self, model_path: Optional[str] = None, confidence: Optional[float] = None):
-        from ...config import OBJECT_DETECTOR_MODEL_PATH, OBJECT_DETECTOR_CONFIDENCE, get_object_detector_vocab
+        from ...config import OBJECT_DETECTOR_MODEL_PATH, OBJECT_DETECTOR_CONFIDENCE, get_custom_detection_prompts
 
         path = model_path or OBJECT_DETECTOR_MODEL_PATH
         if not is_available(path):
@@ -91,12 +91,23 @@ class ObjectDetectorAdapter:
         if 'world' in Path(path).name.lower():
             from ultralytics import YOLOWorld
             self._model = YOLOWorld(path)
-            vocab = get_object_detector_vocab()
+            vocab = get_custom_detection_prompts()
             if vocab:
                 self._model.set_classes(vocab)
         else:
             from ultralytics import YOLO
             self._model = YOLO(path)
+
+    def set_vocab(self, prompts: list) -> bool:
+        """Re-run set_classes() with a new prompt list on a YOLO-World
+        checkpoint. No-op (returns False) on a plain YOLO checkpoint,
+        which has no set_classes() method — mirrors __init__'s own
+        'world' in filename gating, but checked via hasattr so this
+        stays correct even if that naming convention changes."""
+        if hasattr(self._model, 'set_classes'):
+            self._model.set_classes(list(prompts))
+            return True
+        return False
 
     @property
     def class_names(self) -> dict:

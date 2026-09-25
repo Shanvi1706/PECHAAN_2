@@ -378,10 +378,12 @@ def activity_log_to_pdf(headers, rows, title='Activity Log', filters: dict | Non
     T_MARGIN = B_MARGIN = 10 * mm
     avail_w = PAGE_W - L_MARGIN - R_MARGIN  # ≈ 277 mm
 
-    # col widths (mm): # Person Role Activity Posture Flags Conf Camera Started Ended Duration → sum 277
-    COL_W = [8, 53, 16, 20, 16, 26, 18, 30, 36, 36, 18]
+    # col widths (mm): # Person Role Activity Posture ZoneState Flags Conf Camera Started Ended Duration → sum 277
+    # (Zone State/Flags — Phase 5 — inserted before Confidence; widths shifted
+    # from the original 11-column layout, still summing to 277mm.)
+    COL_W = [8, 46, 16, 20, 16, 13, 20, 18, 30, 36, 36, 18]
     col_widths = [c * mm for c in COL_W]
-    WRAP_COLS = {1, 7}  # Person, Camera
+    WRAP_COLS = {1, 6, 8}  # Person, Flags, Camera
 
     CS = ParagraphStyle('al', fontName='Helvetica', fontSize=8, leading=10, wordWrap='LTR')
     CS_HDR = ParagraphStyle('alh', fontName='Helvetica-Bold', fontSize=8, leading=10, wordWrap='LTR',
@@ -463,7 +465,8 @@ def _fmt_hms(seconds) -> str:
     return f'{s}s'
 
 
-def person_activity_report_pdf(person: dict, date_range: dict, totals: dict, interactions: list) -> bytes:
+def person_activity_report_pdf(person: dict, date_range: dict, totals: dict, interactions: list, tool_interactions: list = (),
+                                work_zone_totals: dict = None, summary_text: str = None) -> bytes:
     """Portrait branded PDF for one worker's activity over a date range —
     working/not-working/posture breakdown plus object & machine
     interaction time (from the hand/object contact pipeline), so a
@@ -536,7 +539,12 @@ def person_activity_report_pdf(person: dict, date_range: dict, totals: dict, int
         ('LINEBELOW', (0, 0), (-1, 0), 1.5, gold),
     ]))
     story.append(hdr_tbl)
-    story.append(Spacer(1, 6 * mm))
+    story.append(Spacer(1, 4 * mm))
+
+    # ── Phase 5: natural-language summary line ──────────────────────────────
+    if summary_text:
+        story.append(Paragraph(f'<font size="9.5">{summary_text}</font>', styles['Normal']))
+        story.append(Spacer(1, 4 * mm))
 
     # ── KPI summary row ─────────────────────────────────────────────────────
     kpi_w = avail_w / 6
@@ -574,6 +582,35 @@ def person_activity_report_pdf(person: dict, date_range: dict, totals: dict, int
     story.append(posture_tbl)
     story.append(Spacer(1, 5 * mm))
 
+    # ── Phase 5: Zone Work State (WORKING/IDLE/WAITING, from machine-zone
+    # presence + tool interaction — additive alongside the ActivityLog-
+    # based Working/Not-Working KPI row above, not a replacement) ──────────
+    if work_zone_totals:
+        story.append(Paragraph('<b>Zone Work State</b>', styles['Normal']))
+        story.append(Spacer(1, 1.5 * mm))
+        story.append(Paragraph(
+            '<font size="8.5" color="#6B7280">From machine-zone presence + detected-tool interaction — a '
+            'separate signal from the Working/Not-Working row above.</font>', styles['Normal']))
+        story.append(Spacer(1, 2 * mm))
+        z_w = avail_w / 3
+        z_data = [
+            ['Working', 'Idle', 'Waiting'],
+            [
+                _fmt_hms(work_zone_totals.get('working_seconds')),
+                _fmt_hms(work_zone_totals.get('idle_seconds')),
+                _fmt_hms(work_zone_totals.get('waiting_seconds')),
+            ]
+        ]
+        z_tbl = Table(z_data, colWidths=[z_w] * 3)
+        z_tbl.setStyle(_tbl_style())
+        story.append(z_tbl)
+        if work_zone_totals.get('flags'):
+            story.append(Spacer(1, 2 * mm))
+            story.append(Paragraph(
+                f'<font size="8.5" color="#B45309"><b>Flags:</b> {", ".join(work_zone_totals["flags"])}</font>',
+                styles['Normal']))
+        story.append(Spacer(1, 5 * mm))
+
     # ── Hand-contact interactions (people / objects) ────────────────────────
     story.append(Paragraph(f'<b>Hand-Contact Interactions</b> ({len(interactions)})', styles['Normal']))
     story.append(Spacer(1, 1.5 * mm))
@@ -596,6 +633,28 @@ def person_activity_report_pdf(person: dict, date_range: dict, totals: dict, int
             '(requires the hand/object detector to be enabled on the camera).</font>',
             styles['Normal']))
 
+    # ── Tool interactions (Phase 3 — machine-zone + relevant-tool flagging) ──
+    story.append(Spacer(1, 5 * mm))
+    story.append(Paragraph(f'<b>Tool Interactions</b> ({len(tool_interactions)})', styles['Normal']))
+    story.append(Spacer(1, 1.5 * mm))
+    story.append(Paragraph(
+        '<font size="8.5" color="#6B7280">A specific detected tool class, near this worker, while they were '
+        'standing inside a marked machine zone that lists that tool as relevant.</font>', styles['Normal']))
+    story.append(Spacer(1, 2 * mm))
+    if tool_interactions:
+        t_cols = [w * mm for w in [95, 30, 40]]
+        t_data = [['Tool', 'Episodes', 'Total Duration']]
+        for it in tool_interactions:
+            t_data.append([it['label'], str(it['episodes']), _fmt_hms(it['duration_seconds'])])
+        t_tbl = Table(t_data, colWidths=t_cols, repeatRows=1)
+        t_tbl.setStyle(_tbl_style([('ALIGN', (0, 1), (0, -1), 'LEFT')]))
+        story.append(t_tbl)
+    else:
+        story.append(Paragraph(
+            '<font color="#6B7280">No tool interactions recorded for this range '
+            '(requires a marked machine zone with relevant tools configured).</font>',
+            styles['Normal']))
+
     story.append(Spacer(1, 8 * mm))
     story.append(Paragraph(
         f'<font size="8.5" color="#6B7280">{_generated_line()}  ·  CyberJoar PEHCHAAN</font>',
@@ -605,13 +664,17 @@ def person_activity_report_pdf(person: dict, date_range: dict, totals: dict, int
     return out.getvalue()
 
 
-def person_activity_report_csv(person: dict, date_range: dict, totals: dict, interactions: list) -> bytes:
+def person_activity_report_csv(person: dict, date_range: dict, totals: dict, interactions: list, tool_interactions: list = (),
+                                work_zone_totals: dict = None, summary_text: str = None) -> bytes:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(['CyberJoar PEHCHAAN — Worker Activity Report'])
     w.writerow(['Worker', person.get('name', ''), 'PEHCHAAN ID', person.get('pehchaan_id', '')])
     w.writerow(['Role', person.get('role', ''), 'Date range', f'{date_range["start"]} to {date_range["end"]}'])
     w.writerow([_generated_line()])
+    if summary_text:
+        w.writerow([])
+        w.writerow(['Summary', summary_text])
     w.writerow([])
     w.writerow(['Working', _fmt_hms(totals.get('working_seconds')),
                 'Not Working', _fmt_hms(totals.get('not_working_seconds')),
@@ -623,16 +686,30 @@ def person_activity_report_csv(person: dict, date_range: dict, totals: dict, int
                 'Phone (est.)', _fmt_hms(totals.get('phone_seconds')),
                 'Long-Idle Spells', totals.get('long_idle_count', 0)])
     w.writerow(['Manually Reviewed', _fmt_hms(totals.get('manual_override_seconds'))])
+    if work_zone_totals:
+        w.writerow([])
+        w.writerow(['Zone Work State', '— from machine-zone presence + detected-tool interaction'])
+        w.writerow(['Working', _fmt_hms(work_zone_totals.get('working_seconds')),
+                    'Idle', _fmt_hms(work_zone_totals.get('idle_seconds')),
+                    'Waiting', _fmt_hms(work_zone_totals.get('waiting_seconds'))])
+        w.writerow(['Flags', ', '.join(work_zone_totals.get('flags') or []) or '—'])
     w.writerow([])
     w.writerow([f'Hand-Contact Interactions ({len(interactions)})',
                 '— what the hand was doing, not a specific object class; see docs'])
     w.writerow(['Contact Type', 'Episodes', 'Total Duration (s)', 'Total Duration'])
     for it in interactions:
         w.writerow([it['label'], it['episodes'], round(it['duration_seconds'], 1), _fmt_hms(it['duration_seconds'])])
+    w.writerow([])
+    w.writerow([f'Tool Interactions ({len(tool_interactions)})',
+                '— detected tool near this worker inside a marked machine zone listing it as relevant'])
+    w.writerow(['Tool', 'Episodes', 'Total Duration (s)', 'Total Duration'])
+    for it in tool_interactions:
+        w.writerow([it['label'], it['episodes'], round(it['duration_seconds'], 1), _fmt_hms(it['duration_seconds'])])
     return buf.getvalue().encode('utf-8')
 
 
-def person_activity_report_xlsx(person: dict, date_range: dict, totals: dict, interactions: list) -> bytes:
+def person_activity_report_xlsx(person: dict, date_range: dict, totals: dict, interactions: list, tool_interactions: list = (),
+                                 work_zone_totals: dict = None, summary_text: str = None) -> bytes:
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
 
@@ -648,6 +725,10 @@ def person_activity_report_xlsx(person: dict, date_range: dict, totals: dict, in
     ws.append([f'Worker: {person.get("name", "")}   PEHCHAAN ID: {person.get("pehchaan_id", "")}'])
     ws.append([f'Role: {person.get("role", "")}   Date range: {date_range["start"]} to {date_range["end"]}'])
     ws.append([_generated_line()])
+    if summary_text:
+        ws.append([])
+        ws.append([f'Summary: {summary_text}'])
+        ws.cell(row=ws.max_row, column=1).font = Font(italic=True)
     ws.append([])
 
     kpi_hdr_row = ws.max_row + 1
@@ -667,6 +748,23 @@ def person_activity_report_xlsx(person: dict, date_range: dict, totals: dict, in
     ])
     ws.append([])
 
+    if work_zone_totals:
+        ws.append(['Zone Work State'])
+        ws.cell(row=ws.max_row, column=1).font = bold
+        zone_hdr_row = ws.max_row + 1
+        ws.append(['Working', 'Idle', 'Waiting'])
+        for c in range(1, 4):
+            cell = ws.cell(row=zone_hdr_row, column=c)
+            cell.font = white_bold
+            cell.fill = fill
+        ws.append([
+            _fmt_hms(work_zone_totals.get('working_seconds')),
+            _fmt_hms(work_zone_totals.get('idle_seconds')),
+            _fmt_hms(work_zone_totals.get('waiting_seconds')),
+        ])
+        ws.append([f'Flags: {", ".join(work_zone_totals.get("flags") or []) or "—"}'])
+        ws.append([])
+
     ws.append([f'Hand-Contact Interactions ({len(interactions)})'])
     ws.cell(row=ws.max_row, column=1).font = bold
     int_hdr_row = ws.max_row + 1
@@ -676,6 +774,18 @@ def person_activity_report_xlsx(person: dict, date_range: dict, totals: dict, in
         cell.font = white_bold
         cell.fill = fill
     for it in interactions:
+        ws.append([it['label'], it['episodes'], _fmt_hms(it['duration_seconds'])])
+    ws.append([])
+
+    ws.append([f'Tool Interactions ({len(tool_interactions)})'])
+    ws.cell(row=ws.max_row, column=1).font = bold
+    tool_hdr_row = ws.max_row + 1
+    ws.append(['Tool', 'Episodes', 'Total Duration'])
+    for c in range(1, 4):
+        cell = ws.cell(row=tool_hdr_row, column=c)
+        cell.font = white_bold
+        cell.fill = fill
+    for it in tool_interactions:
         ws.append([it['label'], it['episodes'], _fmt_hms(it['duration_seconds'])])
 
     for col_cells in ws.columns:

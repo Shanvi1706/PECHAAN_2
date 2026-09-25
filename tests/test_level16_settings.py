@@ -101,6 +101,44 @@ def test_pipeline_setting_defaults_and_roundtrip():
 
 
 @pytest.mark.smoke
+def test_custom_detection_prompts_roundtrip():
+    """Phase A: free-text tool naming — the runtime store itself, not
+    just the endpoint that wraps it (that's covered separately below)."""
+    assert cfg.get_custom_detection_prompts() == cfg.OBJECT_DETECTOR_VOCAB
+    cfg.set_custom_detection_prompts(['wrench', 'pipe wrench', '  soldering iron  '])
+    assert cfg.get_custom_detection_prompts() == ['wrench', 'pipe wrench', 'soldering iron']
+
+
+@pytest.mark.smoke
+def test_active_detector_backends_defaults_to_single_configured_backend():
+    """Phase B: an untouched deployment must keep running exactly the one
+    backend it already ran before this setting existed — no silent
+    behavior change on upgrade."""
+    assert cfg.get_active_detector_backends() == [cfg.get_open_vocab_detector_backend()]
+    cfg.set_open_vocab_detector_backend('yoloe')
+    assert cfg.get_active_detector_backends() == ['yoloe']
+
+
+@pytest.mark.smoke
+def test_active_detector_backends_roundtrip_validates_and_dedupes():
+    cfg.set_active_detector_backends(['yolo_world', 'yoloe', 'grounding_dino'])
+    assert cfg.get_active_detector_backends() == ['yolo_world', 'yoloe', 'grounding_dino']
+
+    # Unknown backend names are dropped, not stored verbatim or raised on.
+    cfg.set_active_detector_backends(['yolo_world', 'not_a_real_backend'])
+    assert cfg.get_active_detector_backends() == ['yolo_world']
+
+    # Duplicates collapse to one entry, order preserved.
+    cfg.set_active_detector_backends(['yoloe', 'yolo_world', 'yoloe'])
+    assert cfg.get_active_detector_backends() == ['yoloe', 'yolo_world']
+
+    # Empty/invalid list falls back to the single-backend default, not an
+    # empty active set (which would silently disable all detection).
+    cfg.set_active_detector_backends([])
+    assert cfg.get_active_detector_backends() == [cfg.get_open_vocab_detector_backend()]
+
+
+@pytest.mark.smoke
 def test_sampling_setting_defaults_and_roundtrip():
     assert cfg.get_hand_object_interval() == cfg.HAND_OBJECT_INTERVAL
     cfg.set_hand_object_interval(2.5)
@@ -207,6 +245,52 @@ def test_pipeline_settings_endpoint_roundtrip(client):
 
     r3 = client.get('/api/system/pipeline-settings')
     assert r3.json()['object_detector_enabled'] is True
+
+
+@pytest.mark.smoke
+def test_pipeline_settings_endpoint_custom_prompts_roundtrip_and_dedupe(client):
+    """Phase A: the endpoint that lets the zone-creation UI push a
+    newly-typed tool name into the global detector vocabulary at
+    runtime — confirms both the round-trip through the real route AND
+    the case-insensitive de-dupe (typing "Wrench" when "wrench" is
+    already a preset must not create two vocabulary entries)."""
+    r = client.post('/api/system/pipeline-settings', json={
+        'custom_detection_prompts': ['wrench', 'Wrench', 'pipe wrench', ' screwdriver '],
+    })
+    assert r.status_code == 200
+    assert r.json()['custom_detection_prompts'] == ['wrench', 'pipe wrench', 'screwdriver']
+
+    r2 = client.get('/api/system/pipeline-settings')
+    assert r2.json()['custom_detection_prompts'] == ['wrench', 'pipe wrench', 'screwdriver']
+
+    # Confirms the runtime store itself changed, not just the response echo.
+    assert cfg.get_custom_detection_prompts() == ['wrench', 'pipe wrench', 'screwdriver']
+
+
+@pytest.mark.smoke
+def test_detector_backends_endpoint_roundtrip(client):
+    """Phase B: the endpoint the Settings 'Detection Models' cards read
+    from and toggle through. Confirms the GET shape (info + active flag
+    per backend) and that a POST changes the runtime store itself, not
+    just the response echo."""
+    r = client.get('/api/system/detector-backends')
+    assert r.status_code == 200
+    body = r.json()
+    assert body['requires_restart'] is False
+    keys = {b['key'] for b in body['backends']}
+    assert keys == {'yolo_world', 'yoloe', 'grounding_dino'}
+    # Default: only the single configured backend is active.
+    active_keys = {b['key'] for b in body['backends'] if b['active']}
+    assert active_keys == {'yolo_world'}
+    yolo_world_card = next(b for b in body['backends'] if b['key'] == 'yolo_world')
+    assert yolo_world_card['license'] == 'GPL-3.0'
+    assert yolo_world_card['benchmark_ms'] == 85
+
+    r2 = client.post('/api/system/detector-backends', json={'active_backends': ['yolo_world', 'yoloe']})
+    assert r2.status_code == 200
+    active_keys2 = {b['key'] for b in r2.json()['backends'] if b['active']}
+    assert active_keys2 == {'yolo_world', 'yoloe'}
+    assert cfg.get_active_detector_backends() == ['yolo_world', 'yoloe']
 
 
 @pytest.mark.smoke

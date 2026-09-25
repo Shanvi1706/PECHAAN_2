@@ -211,6 +211,22 @@ OBJECT_CLASS_MAP = {
     'person': 'person',
 }
 
+# ── Multi-model open-vocabulary detection (Phase 1) ──────────────────────────
+# Selects which OpenVocabDetector backend (adapters/open_vocab_detector.py)
+# camera_service.py's detection cycle uses. All three produce the same
+# RawDetection shape, so this is purely a swap of what runs inference —
+# nothing downstream (normalizer, live_object_detections, the frontend
+# panel) needs to know which one is active. Restart-only, like
+# OBJECT_DETECTOR_MODEL_PATH — swapping model families is heavy (a
+# different multi-hundred-MB model into memory), not a live toggle.
+OPEN_VOCAB_DETECTOR_BACKENDS = ('yoloe', 'yolo_world', 'grounding_dino')
+OPEN_VOCAB_DETECTOR = os.getenv('OPEN_VOCAB_DETECTOR', 'yolo_world')  # yoloe | yolo_world | grounding_dino
+# Pre-staged local checkpoint for the yoloe backend (see yoloe_adapter.py) —
+# same require-a-local-file convention as OBJECT_DETECTOR_MODEL_PATH, kept
+# offline-friendly rather than falling back to ultralytics' own
+# auto-download-on-first-use behavior.
+OPEN_VOCAB_YOLOE_MODEL_PATH = os.getenv('OPEN_VOCAB_YOLOE_MODEL_PATH', str(MODEL_DIR / 'object_detector' / 'yoloe-11s-seg.pt'))
+
 # ── Named-object re-identification (ad-hoc, post-LEVEL 16) ───────────────────
 # Off by default, same convention as HAND_OBJECT_ENABLED/OBJECT_DETECTOR_ENABLED.
 # When enabled, a detected object's crop is embedded (see
@@ -402,19 +418,65 @@ def set_object_detector_enabled(v: bool) -> None:
     _runtime['object_detector_enabled'] = bool(v)
     _save_runtime()
 
-def get_object_detector_vocab() -> list:
-    """Only meaningful for a YOLO-World checkpoint (see
-    adapters/object_detector.py) — a plain YOLO model ignores this
-    entirely. Unlike most `get_*`/`set_*` pairs here, this is NOT read
-    fresh every tick: it's consulted once, when the ObjectDetectorAdapter
-    singleton is constructed (set_classes() has real cost — re-running it
-    every detection call would be wasteful). Call
-    ObjectDetectorAdapter.reset() after set_object_detector_vocab() for a
-    change to actually take effect on the next detection."""
+def get_custom_detection_prompts() -> list:
+    """Shared open-vocabulary prompt list used by ALL THREE open-vocab
+    detector backends (YOLOE, YOLO-World, Grounding DINO — see
+    adapters/open_vocab_detector.py), generalized from the YOLO-World-only
+    get_object_detector_vocab() below (kept as a thin alias so existing
+    callers and any already-persisted runtime_config.json keep working).
+    Re-embedding a prompt list has real cost, so each adapter only
+    re-runs its own set_classes()-equivalent step when this list actually
+    changes between detect() calls — no manual reset() needed here,
+    unlike the old vocab setter's YOLO-World-only caveat."""
+    if 'custom_detection_prompts' in _runtime:
+        return list(_runtime['custom_detection_prompts'])
     return list(_runtime.get('object_detector_vocab', OBJECT_DETECTOR_VOCAB))
 
+def set_custom_detection_prompts(v: list) -> None:
+    _runtime['custom_detection_prompts'] = [str(c).strip() for c in v if str(c).strip()]
+    _save_runtime()
+
+def get_object_detector_vocab() -> list:
+    """Deprecated alias for get_custom_detection_prompts() — kept only so
+    existing callers don't break; new code should call
+    get_custom_detection_prompts() directly."""
+    return get_custom_detection_prompts()
+
 def set_object_detector_vocab(v: list) -> None:
-    _runtime['object_detector_vocab'] = [str(c).strip() for c in v if str(c).strip()]
+    set_custom_detection_prompts(v)
+
+def get_open_vocab_detector_backend() -> str:
+    b = _runtime.get('open_vocab_detector_backend', OPEN_VOCAB_DETECTOR)
+    return b if b in OPEN_VOCAB_DETECTOR_BACKENDS else 'yolo_world'
+
+def set_open_vocab_detector_backend(v: str) -> None:
+    v = (v or '').lower()
+    if v in OPEN_VOCAB_DETECTOR_BACKENDS:
+        _runtime['open_vocab_detector_backend'] = v
+        _save_runtime()
+
+def get_active_detector_backends() -> list:
+    """Phase B: WHICH open-vocab backend(s) are active — plural, unlike
+    get_open_vocab_detector_backend() above (that single-backend setting
+    predates this one and is left untouched; Phase C's live-cycle rewrite
+    is what switches call sites over to this list-based setting instead).
+    Defaults to just the single backend already configured today, so an
+    existing deployment's behavior never silently changes until someone
+    opens Settings and actively toggles more backends on."""
+    v = _runtime.get('active_detector_backends')
+    if not isinstance(v, list) or not v:
+        return [get_open_vocab_detector_backend()]
+    valid = [b for b in v if b in OPEN_VOCAB_DETECTOR_BACKENDS]
+    return valid or [get_open_vocab_detector_backend()]
+
+def set_active_detector_backends(v: list) -> None:
+    valid = [b for b in (v or []) if isinstance(b, str) and b.lower() in OPEN_VOCAB_DETECTOR_BACKENDS]
+    valid = [b.lower() for b in valid]
+    # De-dupe, preserve order — a repeated backend in the request body
+    # should not somehow make that model "more active."
+    seen = set()
+    deduped = [b for b in valid if not (b in seen or seen.add(b))]
+    _runtime['active_detector_backends'] = deduped
     _save_runtime()
 
 def get_reid_enabled() -> bool:

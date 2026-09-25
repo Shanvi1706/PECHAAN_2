@@ -233,6 +233,12 @@ class Station(Base):
     camera_id                = Column(Integer, nullable=True, index=True)
     polygon_json             = Column(Text, nullable=False)          # [[x,y], ...] in frame coords
     expected_activities_json = Column(Text, nullable=True)           # ["welding", ...]
+    # Phase 2 (multi-model tool detection): subset of CUSTOM_DETECTION_PROMPTS
+    # (config.py) relevant to this machine — which detected tool classes
+    # count as "in use" here. Consumed by Phase 3's interaction flagging,
+    # not read anywhere yet in this phase. Same JSON-in-Text convention as
+    # expected_activities_json above.
+    relevant_prompts_json    = Column(Text, nullable=True)           # ["wrench", ...]
     allowed_worker_occupancy = Column(Integer, nullable=True)
     cycle_seconds            = Column(Float, nullable=True)          # optional cycle definition
     machine_state_source     = Column(String, nullable=True, default='manual')
@@ -352,6 +358,33 @@ class ContactEventRecord(Base):
     created_at       = Column(DateTime, default=datetime.datetime.utcnow)
 
 
+class InteractionEventRecord(Base):
+    """Durable copy of a closed InteractionEvent (Phase 3 — machine-zone
+    tool interaction flagging). Mirrors InteractionEvent's own field list
+    exactly. Written additively by InteractionTracker.pop_undrained()
+    draining into CameraSource._run_analytics_cycle, the same LEVEL 14
+    pattern ContactEventRecord already established."""
+    __tablename__ = 'interaction_event_records'
+    id               = Column(Integer, primary_key=True, index=True)
+    event_id         = Column(String, nullable=False, unique=True)
+    camera_id        = Column(Integer, nullable=True, index=True)
+    worker_track_id  = Column(Integer, nullable=False, index=True)
+    person_id        = Column(Integer, nullable=True, index=True)
+    person_name      = Column(String, nullable=True)
+    # Loose ref (no FK, matches Station.camera_id's own convention) —
+    # the station may since have been edited/deleted; station_name is a
+    # snapshot taken at interval-open time so history stays readable
+    # regardless.
+    station_id       = Column(Integer, nullable=True, index=True)
+    station_name     = Column(String, nullable=True)
+    tool_labels_json = Column(Text, nullable=False)  # ["wrench", ...]
+    start_ts         = Column(Float, nullable=False, index=True)
+    end_ts           = Column(Float, nullable=False)
+    duration         = Column(Float, nullable=False)
+    source           = Column(String, nullable=False)
+    created_at       = Column(DateTime, default=datetime.datetime.utcnow)
+
+
 class FactoryStateIntervalRecord(Base):
     """Durable copy of a closed factory-state interval (LEVELs 9-11's
     FactoryStateSmoother.closed_interval, persisted here for LEVEL 14).
@@ -368,6 +401,30 @@ class FactoryStateIntervalRecord(Base):
     person_id        = Column(Integer, nullable=True, index=True)
     person_name      = Column(String, nullable=True)
     state            = Column(String, nullable=False, index=True)
+    station_id       = Column(Integer, nullable=True, index=True)
+    start_ts         = Column(Float, nullable=False, index=True)
+    end_ts           = Column(Float, nullable=False)
+    duration         = Column(Float, nullable=False)
+    created_at       = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class WorkZoneStateIntervalRecord(Base):
+    """Durable copy of a closed WORKING/IDLE/WAITING interval (Phase 4).
+    Mirrors FactoryStateIntervalRecord's exact shape but a SEPARATE table
+    — that record's `state` column is the older, richer 6-state taxonomy
+    (VALUE_ADDED/NECESSARY_NVA/WAITING/IDLE/ABSENT/UNKNOWN); mixing this
+    phase's simpler 3-state values into the same column/table would make
+    every future query on it ambiguous about which system produced a row,
+    the same reasoning Phase 3 used to give InteractionEventRecord its
+    own table rather than overload ContactEventRecord. Written
+    additively, same LEVEL 14 pattern as every other *IntervalRecord."""
+    __tablename__ = 'work_zone_state_interval_records'
+    id               = Column(Integer, primary_key=True, index=True)
+    worker_track_id  = Column(Integer, nullable=False, index=True)
+    camera_id        = Column(Integer, nullable=True, index=True)
+    person_id        = Column(Integer, nullable=True, index=True)
+    person_name      = Column(String, nullable=True)
+    state            = Column(String, nullable=False, index=True)  # WORKING | IDLE | WAITING
     station_id       = Column(Integer, nullable=True, index=True)
     start_ts         = Column(Float, nullable=False, index=True)
     end_ts           = Column(Float, nullable=False)

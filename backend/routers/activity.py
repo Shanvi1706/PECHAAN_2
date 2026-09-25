@@ -12,8 +12,9 @@ Endpoints:
 """
 import datetime
 import io
+import json
 import os
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 
 from fastapi import APIRouter, Query, Body, HTTPException, Depends
 from fastapi.responses import StreamingResponse
@@ -23,7 +24,8 @@ from sqlalchemy import func, and_, or_
 
 from ..config import LONG_IDLE_THRESHOLD_SECONDS, logger
 from ..database import get_session
-from ..models import Person, WorkerRole, ActivityLog, ActivityOverride, ActivitySnapshot, ContactEventRecord
+from ..models import Person, WorkerRole, ActivityLog, ActivityOverride, ActivitySnapshot, ContactEventRecord, InteractionEventRecord, WorkZoneStateIntervalRecord
+from ..services.work_zone_report_data import get_work_zone_summary_by_person, build_work_zone_summary_sentence
 
 
 def _tz_offset_minutes() -> int:
@@ -439,6 +441,68 @@ def export(
     
     logs = query.order_by(ActivityLog.started_at).all()
 
+    # Phase 3: layer tool-interaction flags onto each row the same way
+    # Smoking/Phone/Long Idle already are — one query for the whole date
+    # range (not per-row) to avoid an N+1, keyed by person_id, then an
+    # in-Python interval-overlap check per log row below. Same UTC-epoch
+    # conversion convention as person_report()'s ContactEventRecord query.
+    epoch_from = start_dt.replace(tzinfo=datetime.timezone.utc).timestamp()
+    epoch_to = end_dt.replace(tzinfo=datetime.timezone.utc).timestamp()
+    interaction_rows = db.query(InteractionEventRecord).filter(
+        InteractionEventRecord.person_id.isnot(None),
+        InteractionEventRecord.start_ts >= epoch_from,
+        InteractionEventRecord.start_ts < epoch_to,
+    ).all()
+    interactions_by_person: Dict[int, list] = {}
+    for ev in interaction_rows:
+        try:
+            labels = json.loads(ev.tool_labels_json) or []
+        except (TypeError, ValueError):
+            labels = []
+        interactions_by_person.setdefault(ev.person_id, []).append((ev.start_ts, ev.end_ts, labels))
+
+    def _tool_flags_for(log) -> List[str]:
+        if log.person_id is None or log.person_id not in interactions_by_person:
+            return []
+        log_start = log.started_at.replace(tzinfo=datetime.timezone.utc).timestamp()
+        log_end = (log.ended_at or datetime.datetime.utcnow()).replace(tzinfo=datetime.timezone.utc).timestamp()
+        labels_seen = []
+        for ev_start, ev_end, labels in interactions_by_person[log.person_id]:
+            if ev_start < log_end and ev_end > log_start:  # interval overlap
+                for label in labels:
+                    if label not in labels_seen:
+                        labels_seen.append(label)
+        return [f"Tool: {label}" for label in labels_seen]
+
+    # Phase 5: this export is per-activity-log-SEGMENT (one row per state
+    # transition), not per-person-aggregated — so a "Zone State" column
+    # showing whichever WORKING/IDLE/WAITING interval overlaps that
+    # segment's own time window is the natural fit (same interval-overlap
+    # technique as _tool_flags_for above), rather than a totals column.
+    # "Extended Idle"/"No Interaction" ARE period-level judgments, so
+    # those append to _flags() from one whole-range summary query instead.
+    person_ids_in_range = {log.person_id for log in logs if log.person_id is not None}
+    zone_summary_by_person = get_work_zone_summary_by_person(db, person_ids_in_range, epoch_from, epoch_to)
+
+    zone_state_rows = db.query(WorkZoneStateIntervalRecord).filter(
+        WorkZoneStateIntervalRecord.person_id.in_(person_ids_in_range) if person_ids_in_range else False,
+        WorkZoneStateIntervalRecord.start_ts >= epoch_from,
+        WorkZoneStateIntervalRecord.start_ts < epoch_to,
+    ).all() if person_ids_in_range else []
+    zone_states_by_person: Dict[int, list] = {}
+    for iv in zone_state_rows:
+        zone_states_by_person.setdefault(iv.person_id, []).append((iv.start_ts, iv.end_ts, iv.state))
+
+    def _zone_state_for(log) -> str:
+        if log.person_id is None or log.person_id not in zone_states_by_person:
+            return "—"
+        log_start = log.started_at.replace(tzinfo=datetime.timezone.utc).timestamp()
+        log_end = (log.ended_at or datetime.datetime.utcnow()).replace(tzinfo=datetime.timezone.utc).timestamp()
+        for iv_start, iv_end, state in zone_states_by_person[log.person_id]:
+            if iv_start < log_end and iv_end > log_start:  # interval overlap
+                return state
+        return "—"
+
     def _flags(log) -> str:
         parts = []
         if log.activity == "smoking" or log.state == "smoking":
@@ -447,6 +511,9 @@ def export(
             parts.append("Phone")
         if log.long_idle:
             parts.append("Long Idle")
+        parts.extend(_tool_flags_for(log))
+        if log.person_id is not None and log.person_id in zone_summary_by_person:
+            parts.extend(zone_summary_by_person[log.person_id]["flags"])
         return ", ".join(parts) if parts else "—"
 
     # headers/rows are a plain list-of-lists (not the Person-record-shaped
@@ -456,13 +523,13 @@ def export(
     # silently produced a table of entirely blank columns. generic_to_csv/
     # xlsx/activity_log_to_pdf render exactly the headers/rows given, and
     # the PDF path gets the same CyberJoar-branded header as Detection Log.
-    headers = ["#", "Person", "Role", "Activity", "Posture", "Flags",
+    headers = ["#", "Person", "Role", "Activity", "Posture", "Zone State", "Flags",
                "Confidence", "Camera", "Started", "Ended", "Duration (min)"]
     rows = []
     for i, log in enumerate(logs, 1):
         rows.append([
             i, log.person_name or "", log.role or "", log.activity or "",
-            log.posture or "unclear", _flags(log),
+            log.posture or "unclear", _zone_state_for(log), _flags(log),
             f"{round((log.confidence or 0) * 100)}%",
             log.camera_source or "",
             _to_local(log.started_at).strftime("%d-%m-%Y %I:%M %p") if log.started_at else "",
@@ -613,6 +680,50 @@ def person_report(
         bucket["duration_seconds"] += max(0.0, ev.duration or 0.0)
     interactions = sorted(by_state.values(), key=lambda x: -x["duration_seconds"])
 
+    # Phase 3: tool-class interactions (person in a machine zone + a
+    # relevant tool detected nearby) — a separate, additive section from
+    # the hand-contact one above, since that table has no tool/class
+    # identity at all (confirmed via contact_event_tracker.py's own
+    # docstring, quoted above). InteractionEventRecord.start_ts/end_ts are
+    # the same real UTC epoch-seconds convention as ContactEventRecord.
+    interaction_rows = db.query(InteractionEventRecord).filter(
+        InteractionEventRecord.person_id == person_id,
+        InteractionEventRecord.start_ts >= epoch_from,
+        InteractionEventRecord.start_ts < epoch_to,
+    ).all()
+    by_tool: Dict[str, Dict[str, Any]] = {}
+    for ev in interaction_rows:
+        try:
+            labels = json.loads(ev.tool_labels_json) or []
+        except (TypeError, ValueError):
+            labels = []
+        # An event can carry more than one simultaneous tool label; each
+        # gets the full episode/duration credit for that event (the same
+        # "good enough evidence" simplicity contact_state grouping above
+        # already accepts, not a new precision claim).
+        for label in (labels or ["(unspecified)"]):
+            bucket = by_tool.setdefault(label, {"label": label, "episodes": 0, "duration_seconds": 0.0})
+            bucket["episodes"] += 1
+            bucket["duration_seconds"] += max(0.0, ev.duration or 0.0)
+    tool_interactions = sorted(by_tool.values(), key=lambda x: -x["duration_seconds"])
+
+    # Phase 5: WORKING/IDLE/WAITING zone totals + a natural-language
+    # summary line, from the same shared aggregator export() uses. No
+    # shift_seconds here — person_report() is an arbitrary date range
+    # with no shift concept, so the sentence's denominator falls back to
+    # this person's own tracked (working+idle) total from ActivityLog.
+    work_zone_totals = get_work_zone_summary_by_person(db, [person_id], epoch_from, epoch_to).get(person_id, {
+        "working_seconds": 0.0, "idle_seconds": 0.0, "waiting_seconds": 0.0,
+        "tool_labels": [], "interaction_count": 0, "flags": [],
+    })
+    summary_text = build_work_zone_summary_sentence(
+        working_seconds=totals["working_seconds"],
+        tracked_seconds=totals["working_seconds"] + totals["not_working_seconds"],
+        tool_labels=work_zone_totals["tool_labels"],
+        idle_seconds=work_zone_totals["idle_seconds"],
+        flags=work_zone_totals["flags"],
+    )
+
     person_info = {"name": person.name, "pehchaan_id": getattr(person, "pehchaan_id", "") or "", "role": role}
     date_range = {"start": start, "end": end}
     fmt = fmt.lower()
@@ -620,15 +731,18 @@ def person_report(
 
     try:
         if fmt == "xlsx":
-            data = person_activity_report_xlsx(person_info, date_range, totals, interactions)
+            data = person_activity_report_xlsx(person_info, date_range, totals, interactions, tool_interactions,
+                                                work_zone_totals=work_zone_totals, summary_text=summary_text)
             media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             ext = "xlsx"
         elif fmt == "csv":
-            data = person_activity_report_csv(person_info, date_range, totals, interactions)
+            data = person_activity_report_csv(person_info, date_range, totals, interactions, tool_interactions,
+                                               work_zone_totals=work_zone_totals, summary_text=summary_text)
             media = "text/csv"
             ext = "csv"
         else:
-            data = person_activity_report_pdf(person_info, date_range, totals, interactions)
+            data = person_activity_report_pdf(person_info, date_range, totals, interactions, tool_interactions,
+                                               work_zone_totals=work_zone_totals, summary_text=summary_text)
             media = "application/pdf"
             ext = "pdf"
     except ImportError as exc:

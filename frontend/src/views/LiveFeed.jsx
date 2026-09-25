@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import LoadingSplash from '../components/LoadingSplash.jsx'
 import { CardRaised, SunkenTray, Button3D, BtnTxt, PulseDot, Text3D, NeuBadge } from '../components/Neumorph.jsx'
@@ -9,6 +9,13 @@ import SuspectAlertModal from '../components/SuspectAlertModal.jsx'
 // breaks when the page is opened as localhost vs 127.0.0.1 (different origins),
 // which silently blocks the cross-origin MJPEG <img>.
 const API = ''
+
+// Phase C: display names for detector backend keys — mirrors
+// backend/services/adapters/open_vocab_detector.py's DETECTOR_BACKEND_INFO
+// names (Settings' "Detection Models" cards, Phase B). Kept as a small
+// local constant rather than an extra fetch, since it's presentational
+// only and there are just three possible values.
+const BACKEND_LABELS = { yolo_world: 'YOLO-World', yoloe: 'YOLOE', grounding_dino: 'Grounding DINO' }
 
 /* ── helpers ──────────────────────────────────────────────────────────────── */
 function relativeTime(iso) {
@@ -528,12 +535,44 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
   )
 }
 
+/* ── Read-only machine-zone overlay, shared by GridTile/FullscreenCamera
+    (the interactive draw/edit version lives inline in the main LiveFeed
+    component, since it needs page-level draw-mode state). Pure display —
+    no click handlers, no pointer-events, so it never blocks the
+    Fullscreen/nav buttons layered above it. ─────────────────────────── */
+function ZoneOverlay({ stations, naturalSize, objectFit = 'cover', showLabels = false }) {
+  if (!naturalSize || !naturalSize.w || !stations.length) return null
+  return (
+    <svg
+      viewBox={`0 0 ${naturalSize.w} ${naturalSize.h}`}
+      preserveAspectRatio={objectFit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet'}
+      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 5 }}
+    >
+      {stations.map(s => (
+        <g key={s.id}>
+          <polygon points={s.polygon.map(p => p.join(',')).join(' ')}
+            fill="rgba(14,165,233,0.16)" stroke="#0ea5e9" strokeWidth={Math.max(1.5, naturalSize.w / 500)} />
+          {showLabels && s.polygon.length > 0 && (
+            <text x={s.polygon[0][0]} y={Math.max(14, s.polygon[0][1] - 8)}
+              fill="#0ea5e9" fontSize={Math.max(14, naturalSize.w / 45)} fontWeight="700"
+              style={{ paintOrder: 'stroke', stroke: 'rgba(0,0,0,0.6)', strokeWidth: 3 }}>
+              {s.name}
+            </text>
+          )}
+        </g>
+      ))}
+    </svg>
+  )
+}
+
 /* ── Single tile in the multi-camera grid ─────────────────────────────────── */
-function GridTile({ cam, onFullscreen }) {
+function GridTile({ cam, onFullscreen, allStations = [] }) {
   const [loaded, setLoaded] = useState(false)
   const [error,  setError]  = useState(false)
   const [retry,  setRetry]  = useState(0)
+  const [naturalSize, setNaturalSize] = useState(null)
   const stopped = cam.state === 'stopped' || cam.active === false
+  const camZones = allStations.filter(s => s.camera_id === cam.id)
 
   return (
     <div style={{
@@ -546,7 +585,7 @@ function GridTile({ cam, onFullscreen }) {
           key={`g-${cam.id}-${retry}`}
           src={`${API}/stream/${cam.id}`}
           alt={cam.label}
-          onLoad={() => setLoaded(true)}
+          onLoad={(e) => { setLoaded(true); setNaturalSize({ w: e.target.naturalWidth, h: e.target.naturalHeight }) }}
           onError={() => { setError(true); setLoaded(false); setTimeout(() => { setError(false); setRetry(n => n + 1) }, 4000) }}
           style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: loaded ? 1 : 0, transition: 'opacity 0.4s ease' }}
         />
@@ -558,6 +597,10 @@ function GridTile({ cam, onFullscreen }) {
       )}
       {!loaded && !stopped && !error && (
         <div style={{ position: 'absolute', color: 'var(--text-subtle)', fontSize: '0.78rem', fontWeight: 600 }}>Connecting…</div>
+      )}
+
+      {loaded && !stopped && !error && (
+        <ZoneOverlay stations={camZones} naturalSize={naturalSize} objectFit="cover" />
       )}
 
       {/* Label */}
@@ -577,12 +620,25 @@ function GridTile({ cam, onFullscreen }) {
         border: '1px solid rgba(255,255,255,0.18)', borderRadius: '8px', padding: '5px 9px',
         cursor: 'pointer', fontSize: '0.85rem', lineHeight: 1, backdropFilter: 'blur(6px)', fontFamily: 'inherit',
       }}>⤢</button>
+
+      {/* Zone-count badge — shown regardless of stream/loaded state, so a
+          stopped camera or one that hasn't connected yet never LOOKS like
+          its zones were lost; they're a DB fact, independent of the feed. */}
+      {camZones.length > 0 && (
+        <div title={camZones.map(z => z.name).join(', ')} style={{
+          position: 'absolute', bottom: '8px', left: '8px', zIndex: 6,
+          background: 'rgba(14,165,233,0.9)', color: '#fff', padding: '3px 9px', borderRadius: '999px',
+          fontSize: '0.65rem', fontWeight: 800, backdropFilter: 'blur(6px)',
+        }}>
+          ⬛ {camZones.length} zone{camZones.length !== 1 ? 's' : ''}
+        </div>
+      )}
     </div>
   )
 }
 
 /* ── 2×2 multi-camera grid with paging (4 feeds per page) ─────────────────── */
-function CameraGrid({ cameras, page, setPage, onFullscreen }) {
+function CameraGrid({ cameras, page, setPage, onFullscreen, allStations = [] }) {
   const PER   = 4
   const pages = Math.max(1, Math.ceil(cameras.length / PER))
   const safe  = Math.min(page, pages - 1)
@@ -610,7 +666,7 @@ function CameraGrid({ cameras, page, setPage, onFullscreen }) {
     >
       <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '1fr 1fr', gridTemplateRows: '1fr 1fr', gap: '10px' }}>
         {shown.map(cam => (
-          <GridTile key={cam.id} cam={cam} onFullscreen={() => onFullscreen(cam)} />
+          <GridTile key={cam.id} cam={cam} onFullscreen={() => onFullscreen(cam)} allStations={allStations} />
         ))}
         {Array.from({ length: PER - shown.length }).map((_, i) => (
           <div key={`empty-${i}`} style={{
@@ -635,13 +691,15 @@ function CameraGrid({ cameras, page, setPage, onFullscreen }) {
 }
 
 /* ── Fullscreen single-camera portal ──────────────────────────────────────── */
-function FullscreenCamera({ cam, cameras, onNavigate, onClose }) {
+function FullscreenCamera({ cam, cameras, onNavigate, onClose, allStations = [] }) {
   const [loaded, setLoaded] = useState(false)
   const [retry,  setRetry]  = useState(0)
+  const [naturalSize, setNaturalSize] = useState(null)
   const containerRef = useRef(null)
   const keyHandlerRef = useRef(null)
 
   const camIdx = (cameras || []).findIndex(c => c.id === cam?.id)
+  const camZones = allStations.filter(s => s.camera_id === cam?.id)
 
   // Keep a mutable ref so the global listener never has stale closures
   keyHandlerRef.current = (e) => {
@@ -708,7 +766,7 @@ function FullscreenCamera({ cam, cameras, onNavigate, onClose }) {
           key={`fs-${cam?.id}-${retry}`}
           src={`${API}/stream/${cam?.id}`}
           alt={cam?.label}
-          onLoad={() => setLoaded(true)}
+          onLoad={(e) => { setLoaded(true); setNaturalSize({ w: e.target.naturalWidth, h: e.target.naturalHeight }) }}
           onError={() => { setLoaded(false); setTimeout(() => setRetry(n => n + 1), 3000) }}
           style={{ width: '100%', height: '100%', objectFit: 'contain', opacity: loaded ? 1 : 0, transition: 'opacity 0.4s ease' }}
         />
@@ -716,6 +774,9 @@ function FullscreenCamera({ cam, cameras, onNavigate, onClose }) {
           <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.7)', fontSize: '0.9rem' }}>
             Connecting…
           </div>
+        )}
+        {loaded && (
+          <ZoneOverlay stations={camZones} naturalSize={naturalSize} objectFit="contain" showLabels />
         )}
 
         {/* ← prev camera */}
@@ -788,6 +849,24 @@ export default function LiveFeed({ role = 'public' }) {
   const [objectDetectionBusy, setObjectDetectionBusy] = useState(false)
   const [namingBusyKey, setNamingBusyKey] = useState(null)
 
+  /* ── Phase 2: machine-zone drawing (Station polygons) ────────────────────── */
+  const [zoneMode,        setZoneMode]        = useState(false)   // draw-a-new-zone mode on/off
+  const [zonePoints,      setZonePoints]      = useState([])      // [[x,y], ...] in native frame coords
+  const [zoneClosed,      setZoneClosed]      = useState(false)   // polygon finished, naming form open
+  const [zoneName,        setZoneName]        = useState('')
+  const [zoneRelevantPrompts, setZoneRelevantPrompts] = useState([])
+  const [availablePrompts, setAvailablePrompts] = useState([])    // CUSTOM_DETECTION_PROMPTS, for the picker
+  const [zonePromptInput, setZonePromptInput] = useState('')      // Phase A: free-text "add a tool" field
+  // Phase A: the picker list as it was when this zone form was opened —
+  // saveZone diffs against this (not the live availablePrompts state,
+  // which this same form may have already appended to) to know exactly
+  // which typed names are actually new to the global vocabulary.
+  const startingAvailablePromptsRef = useRef([])
+  const [allStations,     setAllStations]     = useState([])      // every camera's stations, unfiltered — Grid/Fullscreen views need other cameras' zones too, not just selectedCam's
+  const [zoneSaving,      setZoneSaving]      = useState(false)
+  const [zoneNaturalSize, setZoneNaturalSize] = useState(null)    // {w,h} — the live img's native resolution
+  const svgRef = useRef(null)
+
   const showCamCtrl = role === 'superadmin'
   const imgKey      = `${selectedCam}-${retryCount}`
 
@@ -841,7 +920,11 @@ export default function LiveFeed({ role = 'public' }) {
     let alive = true
     fetch(`${API}/api/system/pipeline-settings`)
       .then(r => r.ok ? r.json() : null)
-      .then(d => { if (alive && d) setObjectDetectionOn(!!d.object_detector_enabled) })
+      .then(d => {
+        if (!alive || !d) return
+        setObjectDetectionOn(!!d.object_detector_enabled)
+        setAvailablePrompts(Array.isArray(d.custom_detection_prompts) ? d.custom_detection_prompts : [])
+      })
       .catch(() => {})
     return () => { alive = false }
   }, [])
@@ -1047,6 +1130,133 @@ export default function LiveFeed({ role = 'public' }) {
     } catch {}
     finally { setSnapLoading(false) }
   }, [selectedCam])
+
+  /* ── Phase 2: machine-zone drawing ─────────────────────────────────────── */
+  const fetchZones = useCallback(async () => {
+    try {
+      const r = await fetch(`${API}/api/stations`)
+      if (!r.ok) return
+      const all = await r.json()
+      setAllStations(Array.isArray(all) ? all : [])
+    } catch {}
+  }, [])
+
+  useEffect(() => { fetchZones() }, [fetchZones])
+
+  // Zones for whichever camera is currently selected (single view) — Grid
+  // and Fullscreen views read allStations directly and filter per-tile.
+  const zones = useMemo(
+    () => allStations.filter(s => s.camera_id === selectedCam),
+    [allStations, selectedCam]
+  )
+
+  const resetZoneDraw = useCallback(() => {
+    setZoneMode(false)
+    setZonePoints([])
+    setZoneClosed(false)
+    setZoneName('')
+    setZoneRelevantPrompts([])
+    setZonePromptInput('')
+  }, [])
+
+  // The SVG's own getScreenCTM()/matrixTransform handle the screen-pixel ->
+  // native-frame-pixel conversion (the overlay's viewBox is set to the live
+  // img's naturalWidth/naturalHeight) — no manual scale-factor math to
+  // maintain as the responsive layout resizes the displayed image.
+  const handleZoneSvgClick = useCallback((e) => {
+    if (!zoneMode || zoneClosed || !svgRef.current) return
+    const svg = svgRef.current
+    const pt = svg.createSVGPoint()
+    pt.x = e.clientX
+    pt.y = e.clientY
+    const native = pt.matrixTransform(svg.getScreenCTM().inverse())
+    setZonePoints(prev => [...prev, [Math.round(native.x), Math.round(native.y)]])
+  }, [zoneMode, zoneClosed])
+
+  const undoZonePoint = useCallback(() => setZonePoints(prev => prev.slice(0, -1)), [])
+  const finishZonePolygon = useCallback(() => {
+    if (zonePoints.length >= 3) {
+      // Snapshot the picker as it stood before this form's own additions,
+      // so saveZone can tell "typed just now" apart from "already a preset".
+      startingAvailablePromptsRef.current = availablePrompts
+      setZoneClosed(true)
+    }
+  }, [zonePoints, availablePrompts])
+
+  const toggleZonePrompt = useCallback((p) => {
+    setZoneRelevantPrompts(prev => prev.includes(p) ? prev.filter(x => x !== p) : [...prev, p])
+  }, [])
+
+  // Phase A: free-text tool naming — typing a name not already offered by
+  // the pill picker adds it to this zone's selection AND (optimistically,
+  // for immediate pill feedback) to the local picker list. The GLOBAL
+  // detector vocabulary only gets updated when the zone is actually saved
+  // (see saveZone) — typing here and cancelling the form must not mutate
+  // shared config.
+  const addZonePrompt = useCallback(() => {
+    const name = zonePromptInput.trim().toLowerCase()
+    if (!name) return
+    setZoneRelevantPrompts(prev =>
+      prev.some(p => p.toLowerCase() === name) ? prev : [...prev, name])
+    setAvailablePrompts(prev =>
+      prev.some(p => p.toLowerCase() === name) ? prev : [...prev, name])
+    setZonePromptInput('')
+  }, [zonePromptInput])
+
+  const saveZone = useCallback(async () => {
+    if (!zoneName.trim() || zonePoints.length < 3) return
+    setZoneSaving(true)
+    // Phase A: any typed-in tool name not already in the picker as it
+    // stood when this form opened is new to the global detector
+    // vocabulary — push it there first. Best-effort: a failure here
+    // (e.g. offline) never blocks saving the zone itself, matching this
+    // file's existing fire-and-forget style for secondary side effects.
+    const starting = startingAvailablePromptsRef.current
+    const newPrompts = zoneRelevantPrompts.filter(
+      p => !starting.some(existing => existing.toLowerCase() === p.toLowerCase())
+    )
+    if (newPrompts.length > 0) {
+      try {
+        await fetch(`${API}/api/system/pipeline-settings`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ custom_detection_prompts: [...starting, ...newPrompts] }),
+        })
+      } catch {}
+    }
+    try {
+      const r = await fetch(`${API}/api/stations`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: zoneName.trim(), camera_id: selectedCam,
+          polygon: zonePoints, relevant_prompts: zoneRelevantPrompts,
+        }),
+      })
+      if (r.ok) {
+        resetZoneDraw()
+        fetchZones()
+      }
+    } catch {}
+    setZoneSaving(false)
+  }, [zoneName, zonePoints, zoneRelevantPrompts, selectedCam, resetZoneDraw, fetchZones])
+
+  // Two-click in-app confirm instead of window.confirm() — native confirm()
+  // dialogs are silently suppressed (no dialog, no error, the call just
+  // returns falsy) in some embedding contexts, e.g. an iframe or a desktop
+  // webview without a "modals" allowance, which made the delete button
+  // appear to do nothing at all. This never depends on that.
+  const [zoneDeleteArmedId, setZoneDeleteArmedId] = useState(null)
+
+  const requestDeleteZone = useCallback((id) => {
+    setZoneDeleteArmedId(prev => (prev === id ? prev : id))
+  }, [])
+
+  const confirmDeleteZone = useCallback(async (id) => {
+    setZoneDeleteArmedId(null)
+    try {
+      await fetch(`${API}/api/stations/${id}`, { method: 'DELETE' })
+      fetchZones()
+    } catch {}
+  }, [fetchZones])
 
   return (
     <>
@@ -1324,9 +1534,17 @@ export default function LiveFeed({ role = 'public' }) {
                 <button type="button" className={`lf-ctl${objectDetectionOn ? ' lf-ctl-on' : ''}`}
                   onClick={toggleObjectDetection} disabled={objectDetectionBusy}
                   title={objectDetectionOn
-                    ? 'Object detection ON (phone, bottle, etc — no industrial tools) — some extra processing lag. Click to turn off.'
+                    ? 'Object detection ON (configurable tool/PPE vocabulary — see backend settings) — some extra processing lag. Click to turn off.'
                     : 'Object detection OFF — click to turn on (adds some lag)'}>
                   {objectDetectionBusy ? '…' : objectDetectionOn ? '◉ Object Detection' : '○ Object Detection'}
+                </button>
+              )}
+
+              {showCamCtrl && viewMode === 'single' && (
+                <button type="button" className={`lf-ctl${zoneMode ? ' lf-ctl-on' : ''}`}
+                  onClick={() => (zoneMode ? resetZoneDraw() : setZoneMode(true))}
+                  title={zoneMode ? 'Cancel drawing this machine zone' : 'Draw a new machine zone on this camera'}>
+                  {zoneMode ? '✕ Cancel Zone' : '⬛ Draw Zone'}
                 </button>
               )}
 
@@ -1409,6 +1627,7 @@ export default function LiveFeed({ role = 'public' }) {
               page={gridPage}
               setPage={setGridPage}
               onFullscreen={setFullscreenCam}
+              allStations={allStations}
             />
           )}
 
@@ -1491,7 +1710,10 @@ export default function LiveFeed({ role = 'public' }) {
                 key={imgKey}
                 src={`${API}/stream/${selectedCam}`}
                 alt="Live camera feed"
-                onLoad={() => setStreamLoaded(true)}
+                onLoad={(e) => {
+                  setStreamLoaded(true)
+                  setZoneNaturalSize({ w: e.target.naturalWidth, h: e.target.naturalHeight })
+                }}
                 onError={() => {
                   setStreamError(true)
                   setStreamLoaded(false)
@@ -1506,6 +1728,178 @@ export default function LiveFeed({ role = 'public' }) {
                   willChange: 'opacity'
                 }}
               />
+            )}
+
+            {/* ── Phase 2: machine-zone overlay (draw new + show existing) ──── */}
+            {viewMode === 'single' && !isStopped && !streamError && zoneNaturalSize && zoneNaturalSize.w > 0 && (
+              <svg
+                ref={svgRef}
+                viewBox={`0 0 ${zoneNaturalSize.w} ${zoneNaturalSize.h}`}
+                preserveAspectRatio={objectFit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet'}
+                onClick={handleZoneSvgClick}
+                style={{
+                  position: 'absolute', inset: 0, width: '100%', height: '100%',
+                  pointerEvents: zoneMode && !zoneClosed ? 'auto' : 'none',
+                  cursor: zoneMode && !zoneClosed ? 'crosshair' : 'default',
+                  zIndex: 15,
+                }}
+              >
+                {!zoneMode && zones.map(z => (
+                  <polygon key={z.id}
+                    points={z.polygon.map(p => p.join(',')).join(' ')}
+                    fill="rgba(14,165,233,0.14)" stroke="#0ea5e9" strokeWidth={Math.max(1.5, zoneNaturalSize.w / 500)}
+                  />
+                ))}
+                {zoneMode && zonePoints.length > 0 && (
+                  <polyline
+                    points={zonePoints.map(p => p.join(',')).join(' ') + (zoneClosed ? ' ' + zonePoints[0].join(',') : '')}
+                    fill={zoneClosed ? 'rgba(14,165,233,0.18)' : 'none'}
+                    stroke="#0ea5e9" strokeWidth={Math.max(2, zoneNaturalSize.w / 400)}
+                  />
+                )}
+                {zoneMode && zonePoints.map((p, i) => (
+                  <circle key={i} cx={p[0]} cy={p[1]} r={Math.max(4, zoneNaturalSize.w / 160)}
+                    fill="#0ea5e9" stroke="#fff" strokeWidth={2} />
+                ))}
+              </svg>
+            )}
+
+            {/* Draw-mode toolbar (point count, undo, finish) — offset below
+                the LIVE badge (also top:12/left:12) so neither hides the
+                other; a fixed offset rather than a conditional one since
+                this must stay correct across every streamLoaded/isStopped
+                combination, not just the common case. */}
+            {zoneMode && !zoneClosed && (
+              <div style={{
+                position: 'absolute', top: '56px', left: '12px', zIndex: 20,
+                display: 'flex', alignItems: 'center', gap: '8px',
+              }}>
+                <div style={{
+                  background: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(8px)', color: '#fff',
+                  border: '1px solid rgba(255,255,255,0.15)', padding: '6px 11px',
+                  borderRadius: '7px', fontSize: '0.78rem', lineHeight: 1,
+                }}>
+                  Click to place points ({zonePoints.length}) — need at least 3
+                </div>
+                <button type="button" className="lf-ctl" style={{ minWidth: 0, height: 32, padding: '0 12px' }}
+                  onClick={undoZonePoint} disabled={zonePoints.length === 0}>
+                  ↩ Undo
+                </button>
+                <button type="button" className="lf-ctl lf-ctl-go" style={{ minWidth: 0, height: 32, padding: '0 12px' }}
+                  onClick={finishZonePolygon} disabled={zonePoints.length < 3}>
+                  ✓ Finish
+                </button>
+              </div>
+            )}
+
+            {/* Naming form, shown once the polygon is closed — raised
+                above the Fullscreen (bottom-left) and aspect-ratio Fit
+                (bottom-right) buttons, which share this same bottom:12px
+                row, so the form never sits on top of either. */}
+            {zoneMode && zoneClosed && (
+              <CardRaised style={{
+                position: 'absolute', bottom: '56px', left: '12px', right: '12px', zIndex: 20,
+                maxWidth: '420px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px',
+              }}>
+                <input
+                  type="text" placeholder="Machine / zone name (e.g. CNC Machine #3)"
+                  value={zoneName} onChange={e => setZoneName(e.target.value)} autoFocus
+                  style={{
+                    width: '100%', boxSizing: 'border-box', padding: '8px 12px', borderRadius: '8px',
+                    border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)',
+                    fontSize: '0.85rem', fontFamily: 'inherit',
+                  }}
+                />
+                <div>
+                  <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-subtle)', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    Relevant tools (optional)
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px', marginBottom: availablePrompts.length > 0 ? '8px' : 0 }}>
+                    <input
+                      type="text" placeholder="Type a tool name (e.g. pipe wrench) and press Enter"
+                      value={zonePromptInput} onChange={e => setZonePromptInput(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addZonePrompt() } }}
+                      style={{
+                        flex: 1, minWidth: 0, boxSizing: 'border-box', padding: '6px 10px', borderRadius: '8px',
+                        border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)',
+                        fontSize: '0.8rem', fontFamily: 'inherit',
+                      }}
+                    />
+                    <button type="button" className="lf-ctl" style={{ minWidth: 0, height: 'auto', padding: '0 12px' }}
+                      onClick={addZonePrompt} disabled={!zonePromptInput.trim()}>
+                      + Add
+                    </button>
+                  </div>
+                  {availablePrompts.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {availablePrompts.map(p => {
+                        const on = zoneRelevantPrompts.includes(p)
+                        return (
+                          <button key={p} type="button"
+                            onClick={() => toggleZonePrompt(p)}
+                            style={{
+                              padding: '4px 10px', borderRadius: '999px', fontSize: '0.72rem', fontWeight: 700,
+                              cursor: 'pointer', fontFamily: 'inherit',
+                              border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`,
+                              background: on ? 'var(--accent-soft)' : 'var(--surface-2)',
+                              color: on ? 'var(--accent)' : 'var(--text-subtle)',
+                            }}>
+                            {p}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                  <button type="button" className="lf-ctl" onClick={resetZoneDraw} disabled={zoneSaving}>
+                    Cancel
+                  </button>
+                  <button type="button" className="lf-ctl lf-ctl-go" onClick={saveZone} disabled={zoneSaving || !zoneName.trim()}>
+                    {zoneSaving ? 'Saving…' : '✓ Save Zone'}
+                  </button>
+                </div>
+              </CardRaised>
+            )}
+
+            {/* Existing-zones list (read/delete) — offset below the Faces
+                badge (also top:12/right:12) for the same reason as the
+                draw-mode toolbar above. Hidden when the camera is stopped
+                (nothing to overlay it on, and its own persistence doesn't
+                depend on this list being visible — see the Grid view's
+                always-on "N zones" badge for that). */}
+            {!zoneMode && !isStopped && zones.length > 0 && (
+              <div style={{
+                position: 'absolute', top: '56px', right: '12px', zIndex: 15,
+                display: 'flex', flexDirection: 'column', gap: '6px', maxWidth: '220px',
+              }}>
+                {zones.map(z => {
+                  const armed = zoneDeleteArmedId === z.id
+                  return (
+                    <div key={z.id} style={{
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px',
+                      background: armed ? 'rgba(220,38,38,0.85)' : 'rgba(0,0,0,0.65)', backdropFilter: 'blur(8px)', color: '#fff',
+                      border: '1px solid rgba(255,255,255,0.15)', padding: '5px 8px 5px 10px',
+                      borderRadius: '7px', fontSize: '0.72rem',
+                    }}>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{z.name}</span>
+                      {showCamCtrl && (
+                        <button type="button"
+                          onClick={() => (armed ? confirmDeleteZone(z.id) : requestDeleteZone(z.id))}
+                          onBlur={() => setZoneDeleteArmedId(prev => (prev === z.id ? null : prev))}
+                          title={armed ? 'Click again to confirm delete' : 'Delete this zone'}
+                          style={{
+                            flexShrink: 0, background: 'transparent', border: 'none', color: '#fff',
+                            cursor: 'pointer', fontSize: armed ? '0.68rem' : '0.85rem', fontWeight: armed ? 800 : 400,
+                            lineHeight: 1, padding: '2px', whiteSpace: 'nowrap', fontFamily: 'inherit',
+                          }}>
+                          {armed ? 'Confirm?' : '✕'}
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
             )}
 
             {/* Connecting spinner */}
@@ -1960,18 +2354,30 @@ export default function LiveFeed({ role = 'public' }) {
               {(status?.live_objects?.length > 0) ? status.live_objects.map((o, i) => {
                 const key = `${o.camera_id}-${i}`
                 const label = o.matched_name || o.class_label
+                const modelTag = (o.detected_by || []).map(b => BACKEND_LABELS[b] || b).join(' + ')
                 return (
                   <div key={key} style={{
                     display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                     marginBottom: i < status.live_objects.length - 1 ? '6px' : 0,
                   }}>
-                    <span style={{
-                      fontSize: '0.78rem', fontWeight: 800,
-                      color: o.matched_name ? 'var(--secondary)' : 'var(--accent)',
-                      whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '120px',
-                    }}>
-                      {label}
-                    </span>
+                    <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, maxWidth: '120px' }}>
+                      <span style={{
+                        fontSize: '0.78rem', fontWeight: 800,
+                        color: o.matched_name ? 'var(--secondary)' : 'var(--accent)',
+                        whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                      }}>
+                        {label}
+                      </span>
+                      {modelTag && (
+                        <span style={{
+                          fontSize: '0.58rem', fontWeight: 700, color: 'var(--text-subtle)',
+                          textTransform: 'uppercase', letterSpacing: '0.04em',
+                          whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                        }}>
+                          {modelTag}
+                        </span>
+                      )}
+                    </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <span style={{
                         fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-subtle)',
@@ -1998,7 +2404,7 @@ export default function LiveFeed({ role = 'public' }) {
                 )
               }) : (
                 <p style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', margin: 0 }}>
-                  No objects detected right now (only COCO's general classes are recognized — phone, bottle, laptop, etc — not industrial tools/workpieces).
+                  No objects detected right now — detection uses a configurable, swappable open-vocabulary model (see backend settings for the active tool/PPE vocabulary), not a fixed class list.
                 </p>
               )}
             </div>
@@ -2042,12 +2448,25 @@ export default function LiveFeed({ role = 'public' }) {
                         {pretty ? `${pretty} · ` : ''}move {Math.round((a.move_score || 0) * 100)}%
                       </span>
                     </span>
-                    <span style={{
-                      fontSize: '0.64rem', fontWeight: 800, color: c, background: 'var(--surface)',
-                      borderRadius: '5px', padding: '2px 7px', flexShrink: 0,
-                      boxShadow: '0 1px 3px rgba(0,0,0,0.08)', textTransform: 'uppercase', letterSpacing: '0.3px',
-                    }}>
-                      {label}
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+                      {/* Phase 3: machine-zone tool interaction flag */}
+                      {a.interacting && a.interacting_tools?.length > 0 && (
+                        <span title={`Interacting with: ${a.interacting_tools.join(', ')}`} style={{
+                          fontSize: '0.64rem', fontWeight: 800, color: 'var(--accent)',
+                          background: 'var(--accent-soft)', border: '1px solid var(--accent)',
+                          borderRadius: '5px', padding: '2px 7px',
+                          textTransform: 'none', letterSpacing: '0.1px', whiteSpace: 'nowrap',
+                        }}>
+                          ⚡ {a.interacting_tools[0]}{a.interacting_tools.length > 1 ? ` +${a.interacting_tools.length - 1}` : ''}
+                        </span>
+                      )}
+                      <span style={{
+                        fontSize: '0.64rem', fontWeight: 800, color: c, background: 'var(--surface)',
+                        borderRadius: '5px', padding: '2px 7px',
+                        boxShadow: '0 1px 3px rgba(0,0,0,0.08)', textTransform: 'uppercase', letterSpacing: '0.3px',
+                      }}>
+                        {label}
+                      </span>
                     </span>
                   </div>
                 )
@@ -2298,6 +2717,7 @@ export default function LiveFeed({ role = 'public' }) {
           cameras={cameras}
           onNavigate={setFullscreenCam}
           onClose={() => setFullscreenCam(null)}
+          allStations={allStations}
         />
       )}
     </>
