@@ -391,6 +391,16 @@ export default function Settings() {
     postPipelineSettings({ custom_detection_prompts: current.filter(p => p !== name) })
   }
 
+  // Bug fix: every prompt (built-in default or user-typed) used an
+  // identical remove button with no way back — someone tidying up could
+  // silently wipe out "wrench", "screwdriver", etc. and then wonder why
+  // real footage of those tools shows zero detections. This restores the
+  // exact built-in list wholesale.
+  const resetPromptsToDefaults = () => {
+    if (!pipelineSettings) return
+    postPipelineSettings({ custom_detection_prompts: pipelineSettings.default_detection_prompts || [] })
+  }
+
   const loadSamplingSettings = useCallback(async () => {
     try {
       const r = await fetch('/api/system/sampling-settings')
@@ -1196,6 +1206,23 @@ export default function Settings() {
               phrasing. Grounding DINO is far slower than the other two (see speed badges) — a good
               fit for offline video analysis, not necessarily for a live camera feed.
             </div>
+            {pipelineSettings && (
+              <div style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px',
+                padding: '10px 14px', marginBottom: '14px', borderRadius: '10px', background: 'var(--surface-2)',
+              }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>Also Detect Common Objects</div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-subtle)', lineHeight: 1.4, marginTop: '2px' }}>
+                    Adds ~80 everyday objects (phone, chair, cup, laptop, bottle, etc) alongside your
+                    tool list above, on every active model. Off by default — Grounding DINO re-encodes
+                    prompts on every frame, so a longer list slows it down further; the faster models
+                    barely notice. Takes effect immediately.
+                  </div>
+                </div>
+                <Toggle value={pipelineSettings.general_objects_enabled} onChange={v => postPipelineSettings({ general_objects_enabled: v })} />
+              </div>
+            )}
             {detectorBackends ? (
               <div style={{
                 display: 'grid',
@@ -1219,7 +1246,9 @@ export default function Settings() {
           <div style={{ padding: '16px 20px' }}>
             <div style={{ fontSize: '0.78rem', color: 'var(--text-subtle)', marginBottom: '14px', lineHeight: 1.4 }}>
               The shared vocabulary every active detection model looks for. Add any tool name —
-              it doesn't need to have been detected before. Changes take effect immediately.
+              it doesn't need to have been detected before. <b>Removing a default tool (shown in a
+              muted color below) means it stops being detected</b> — use Reset if you remove one by
+              mistake. Changes take effect immediately.
             </div>
             <div style={{ display: 'flex', gap: '8px', marginBottom: '14px' }}>
               <NeuInput
@@ -1229,12 +1258,20 @@ export default function Settings() {
                 style={{ flex: 1 }}
               />
               <Button3D onClick={addCustomPrompt} disabled={!newPromptInput.trim()} blue>+ Add</Button3D>
+              <Button3D onClick={resetPromptsToDefaults} title="Restore the built-in tool list">Reset</Button3D>
             </div>
             {pipelineSettings && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                {(pipelineSettings.custom_detection_prompts || []).map(p => (
-                  <NeuBadge key={p} text={`${p}  ×`} color="var(--accent)" onClick={() => removeCustomPrompt(p)} />
-                ))}
+                {(pipelineSettings.custom_detection_prompts || []).map(p => {
+                  const isDefault = (pipelineSettings.default_detection_prompts || []).includes(p)
+                  return (
+                    <NeuBadge
+                      key={p} text={`${p}  ×`}
+                      color={isDefault ? 'var(--text-subtle)' : 'var(--accent)'}
+                      onClick={() => removeCustomPrompt(p)}
+                    />
+                  )
+                })}
                 {(pipelineSettings.custom_detection_prompts || []).length === 0 && (
                   <div style={{ fontSize: '0.8rem', color: 'var(--text-subtle)' }}>No custom prompts yet.</div>
                 )}

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
-  CardRaised, Button3D, BtnTxt, Text3D, PulseDot
+  CardRaised, Button3D, BtnTxt, Text3D, PulseDot, NeuModal
 } from '../components/Neumorph.jsx'
 import {
   Upload, FileVideo, Play, Pause, X, RotateCcw, Clock, Users, Activity,
@@ -57,6 +57,65 @@ function formatTrackName(id) {
 // this constant reproduces the old all-true default exactly.
 const ALL_STAGES = { pose: true, hand_object: true, object_detector: true }
 
+// Phase H: a row of toggle-able chips for picking which open-vocabulary
+// detector backend(s) run — reused for both "pick models before uploading"
+// and "re-run with different models," so the two pickers always look and
+// behave identically.
+function BackendChips({ backends, selected, onToggle }) {
+  if (!backends || !backends.length) return null
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+      {backends.map(b => {
+        const active = (selected || []).includes(b.key)
+        return (
+          <button
+            key={b.key}
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onToggle(b.key) }}
+            title={b.description}
+            style={{
+              padding: '6px 14px', borderRadius: '999px', fontSize: '0.78rem', fontWeight: 600,
+              border: `1px solid ${active ? 'var(--accent)' : 'var(--glass-border)'}`,
+              background: active ? 'var(--accent-soft)' : 'var(--surface-2)',
+              color: active ? 'var(--accent)' : 'var(--text-subtle)',
+              cursor: 'pointer', transition: 'all 0.15s ease',
+            }}
+          >
+            {b.name}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+// Phase J: a small confidence-threshold override, reused for both the
+// upload picker and the re-run modal — `value` is a string ('' = inherit
+// Settings), `placeholder` shows the current global default so a blank
+// field reads as "inherit," not "broken."
+function ConfidenceField({ value, onChange, placeholder }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '10px' }}>
+      <label style={{ fontSize: '0.76rem', color: 'var(--text-subtle)', fontWeight: 600 }}>
+        Confidence
+      </label>
+      <input
+        type="number" min="0.05" max="0.95" step="0.05"
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        placeholder={placeholder != null ? `Settings: ${placeholder}` : '0.05–0.95'}
+        style={{
+          width: '120px', padding: '5px 8px', borderRadius: '8px', fontSize: '0.78rem',
+          border: '1px solid var(--glass-border)', background: 'var(--surface-2)', color: 'var(--text)',
+        }}
+      />
+      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+        Lower finds more (with more false positives) — blank inherits Settings.
+      </span>
+    </div>
+  )
+}
+
 export default function VideoAnalyze() {
   const [currentAnalysisId, setCurrentAnalysisId] = useState(null)
   const [activeView, setActiveView] = useState('upload') // 'upload' | 'processing' | 'results' | 'history'
@@ -76,27 +135,146 @@ export default function VideoAnalyze() {
   const [contactEvents, setContactEvents] = useState([])
   // Ad-hoc, post-LEVEL 16 — object detections (LEVEL 6's data; Level 15
   // exposed the endpoint but nothing ever rendered it until now).
-  const [objectDetections, setObjectDetections] = useState([])
+  // Phase K: keyed by backend key (e.g. 'yolo_world') so every active
+  // backend's results show side-by-side instead of one at a time behind a
+  // tab switcher — a job with just one backend still gets a single entry.
+  const [objectDetectionsByBackend, setObjectDetectionsByBackend] = useState({})
   const [historyList, setHistoryList] = useState([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [selectedIds, setSelectedIds] = useState(() => new Set())
 
   const [namingBusyKey, setNamingBusyKey] = useState(null)
 
-  // "Recent Analyses" / History list — one date-sorted entry per video job.
-  const combinedHistory = useMemo(() => (
-    historyList
-      .map(job => ({
-        kind: 'video',
-        id: job.analysis_id,
-        label: job.display_name || job.source_filename,
-        date: job.started_at,
-        job,
-      }))
-      .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
-  ), [historyList])
+  // Bug fix: image analysis (POST /analyze-image) already existed
+  // backend-side, fully tested — the frontend upload/results UI for it was
+  // accidentally deleted in an earlier rebrand rewrite. Restored here as a
+  // single unified upload flow (same dropzone as video) rather than the
+  // old separate always-visible panel. Synchronous — no job queue, so no
+  // 'processing' polling step is needed for images.
+  const [imageAnalyzing, setImageAnalyzing] = useState(false)
+  const [imageResult, setImageResult] = useState(null)
+  const [imageHistoryList, setImageHistoryList] = useState([])
 
-  const openHistoryItem = (item) => loadAnalysisDetails(item.id)
+  // Phase H: per-job detector-backend selection — lets a specific upload
+  // (or re-run) pick e.g. just one model, instead of always inheriting
+  // whatever's toggled active in Settings. `uploadBackends` starts null
+  // until the Settings-active set loads, then seeds to exactly that set
+  // (so an untouched upload behaves identically to before this phase);
+  // the user can then adjust the chips for that one upload.
+  const [detectorBackendsInfo, setDetectorBackendsInfo] = useState(null)
+  const [uploadBackends, setUploadBackends] = useState(null)
+  // Which "re-run with different models" modal is open ('video' | 'image' | null)
+  // and the chip selection inside it — seeded from the job being re-run.
+  const [rerunPickerFor, setRerunPickerFor] = useState(null)
+  const [rerunSelected, setRerunSelected] = useState([])
+  const [rerunning, setRerunning] = useState(false)
+
+  // Phase J: per-job confidence override, same "null = inherit Settings"
+  // convention as uploadBackends/rerunSelected above. `defaultConfidence`
+  // is the global value (loaded once, used to seed both fields and shown
+  // as a placeholder) — real footage often needs well below it to find
+  // anything with these zero-shot models.
+  const [defaultConfidence, setDefaultConfidence] = useState(null)
+  const [uploadConfidence, setUploadConfidence] = useState('')
+  const [rerunConfidence, setRerunConfidence] = useState('')
+
+  // "Recent Analyses" / History list — one date-sorted entry per video OR
+  // image analysis, so images aren't invisible in a separate section
+  // nobody looks at (restores dfcb0d3's original merged-history behavior).
+  const combinedHistory = useMemo(() => {
+    const videos = historyList.map(job => ({
+      kind: 'video',
+      id: job.analysis_id,
+      label: job.display_name || job.source_filename,
+      date: job.started_at,
+      job,
+    }))
+    const images = imageHistoryList.map(img => ({
+      kind: 'image',
+      id: img.analysis_id,
+      label: img.source_filename,
+      date: img.created_at,
+      img,
+    }))
+    return [...videos, ...images].sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
+  }, [historyList, imageHistoryList])
+
+  const loadImageHistory = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/images`)
+      if (res.ok) setImageHistoryList(await res.json())
+    } catch (e) {
+      console.error('Failed to load image history:', e)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadImageHistory()
+  }, [loadImageHistory])
+
+  // Phase H: load once — the static per-backend info (name/description)
+  // plus which are currently active in Settings, to seed the upload picker.
+  useEffect(() => {
+    fetch('/api/system/detector-backends')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => { if (data) setDetectorBackendsInfo(data) })
+      .catch(() => {})
+  }, [])
+
+  // Phase J: load once — the current global confidence, shown as a
+  // placeholder ("Settings: 0.4") so the per-job field's blank/inherit
+  // state is legible rather than looking like an empty required input.
+  useEffect(() => {
+    fetch('/api/system/sampling-settings')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => { if (data && typeof data.object_detector_confidence === 'number') {
+        setDefaultConfidence(data.object_detector_confidence)
+      } })
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (detectorBackendsInfo && uploadBackends === null) {
+      setUploadBackends(detectorBackendsInfo.backends.filter(b => b.active).map(b => b.key))
+    }
+  }, [detectorBackendsInfo, uploadBackends])
+
+  const toggleUploadBackend = (key) => {
+    setUploadBackends(prev => {
+      const cur = prev || []
+      return cur.includes(key) ? cur.filter(k => k !== key) : [...cur, key]
+    })
+  }
+
+  const toggleRerunBackend = (key) => {
+    setRerunSelected(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]))
+  }
+
+  const loadImageAnalysisDetail = async (analysisId) => {
+    try {
+      const res = await fetch(`${API_BASE}/images/${analysisId}`)
+      if (!res.ok) throw new Error('Could not load image analysis')
+      setImageResult(await res.json())
+      setAnalysisDetails(null)
+      setActiveView('results')
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
+  const handleDeleteImageAnalysis = async (analysisId) => {
+    try {
+      await fetch(`${API_BASE}/images/${analysisId}`, { method: 'DELETE' })
+      loadImageHistory()
+    } catch (e) {
+      console.error('Delete failed:', e)
+    }
+  }
+
+  const openHistoryItem = (item) => {
+    if (item.kind === 'image') loadImageAnalysisDetail(item.id)
+    else loadAnalysisDetails(item.id)
+  }
 
   // Video Player State
   const [isPlaying, setIsPlaying] = useState(false)
@@ -193,17 +371,34 @@ export default function VideoAnalyze() {
       } catch {}
 
       // Ad-hoc, post-LEVEL 16 — object detections (same "only-when-non-empty
-      // artifact" ambiguity as contact events above).
-      let objects = []
-      try {
-        const objectsRes = await fetch(`${API_BASE}/${id}/object-detections`)
-        if (objectsRes.ok) objects = (await objectsRes.json()).items || []
-      } catch {}
+      // artifact" ambiguity as contact events above). Phase K: fetch every
+      // active backend's own list up front (instead of one at a time behind
+      // a tab click) so all of them can render side-by-side immediately.
+      const backends = data.detector_backends || []
+      const objectsByBackend = {}
+      if (backends.length > 0) {
+        await Promise.all(backends.map(async (b) => {
+          try {
+            const qs = b.primary ? '' : `?backend=${encodeURIComponent(b.key)}`
+            const r = await fetch(`${API_BASE}/${id}/object-detections${qs}`)
+            objectsByBackend[b.key] = r.ok ? (await r.json()).items || [] : []
+          } catch { objectsByBackend[b.key] = [] }
+        }))
+      } else {
+        // Pre-Phase-D job, or this job's object-detector stage never ran at
+        // all — no per-backend list exists; keyed under '_legacy' so the
+        // single-video rendering path below still has something to read.
+        try {
+          const r = await fetch(`${API_BASE}/${id}/object-detections`)
+          objectsByBackend['_legacy'] = r.ok ? (await r.json()).items || [] : []
+        } catch { objectsByBackend['_legacy'] = [] }
+      }
 
       setAnalysisDetails(data)
+      setImageResult(null)
       setTimelineRows(rows)
       setContactEvents(contacts)
-      setObjectDetections(objects)
+      setObjectDetectionsByBackend(objectsByBackend)
       setCurrentAnalysisId(id)
       setVideoError(false)
       setActiveView('results')
@@ -213,24 +408,137 @@ export default function VideoAnalyze() {
     }
   }
 
+  // Phase H: open the "re-run with different models" modal, seeded from
+  // whichever backend(s) the job actually ran (video: detector_backends.json
+  // via analysisDetails; image: only recorded when an explicit selection
+  // was made) — falling back to Settings' currently-active set otherwise.
+  const openRerunPicker = (kind) => {
+    let seed = []
+    if (kind === 'video' && analysisDetails?.detector_backends?.length) {
+      seed = analysisDetails.detector_backends.map(b => b.key)
+    } else if (kind === 'image' && imageResult?.detector_backends?.length) {
+      seed = imageResult.detector_backends
+    } else if (detectorBackendsInfo) {
+      seed = detectorBackendsInfo.backends.filter(b => b.active).map(b => b.key)
+    }
+    setRerunSelected(seed)
+    // Phase J: seed the confidence field from whatever this job actually
+    // used, if it was an explicit override — otherwise blank (inherit).
+    const priorConfidence = kind === 'video' ? analysisDetails?.meta?.detector_confidence
+      : imageResult?.detector_confidence
+    setRerunConfidence(priorConfidence != null ? String(priorConfidence) : '')
+    setRerunPickerFor(kind)
+  }
+
+  const confirmRerun = async () => {
+    setRerunning(true)
+    setError(null)
+    try {
+      if (rerunPickerFor === 'video') {
+        // Same as a fresh upload: explicitly run every stage. Without this,
+        // a re-run falls back to the pipeline's own config default (object
+        // detection OFF), silently producing a "0 detections" result no
+        // matter which backend was picked.
+        const res = await fetch(`${API_BASE}/${currentAnalysisId}/rerun`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            backends: rerunSelected, enabled_stages: ALL_STAGES,
+            ...(rerunConfidence !== '' ? { confidence: parseFloat(rerunConfidence) } : {}),
+          }),
+        })
+        if (!res.ok) {
+          const j = await res.json().catch(() => ({}))
+          throw new Error(j.detail || 'Re-run failed')
+        }
+        const data = await res.json()
+        setRerunPickerFor(null)
+        setCurrentAnalysisId(data.analysis_id)
+        setStatusData({ status: 'PROCESSING', stage: 'Initializing analysis...', progress: 0.02 })
+        setActiveView('processing')
+      } else if (rerunPickerFor === 'image') {
+        const sourceId = imageResult.analysis_id
+        const res = await fetch(`${API_BASE}/images/${sourceId}/rerun`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            backends: rerunSelected,
+            ...(rerunConfidence !== '' ? { confidence: parseFloat(rerunConfidence) } : {}),
+          }),
+        })
+        if (!res.ok) {
+          const j = await res.json().catch(() => ({}))
+          throw new Error(j.detail || 'Re-run failed')
+        }
+        const data = await res.json()
+        setRerunPickerFor(null)
+        setImageResult(data)
+        setAnalysisDetails(null)
+        loadImageHistory()
+      }
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setRerunning(false)
+    }
+  }
+
   // ── Upload & Auto-start ───────────────────────────────────────────────────────
+  // Matches the backend's own ALLOWED_IMAGE_EXTENSIONS
+  // (backend/video_analysis/router.py) exactly.
+  const IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.bmp']
+  const VIDEO_EXTENSIONS = ['.mp4', '.avi', '.mov', '.mkv', '.webm', '.m4v']
+
+  const handleImageUpload = async (file) => {
+    setImageAnalyzing(true)
+    setError(null)
+    setImageResult(null)
+    const formData = new FormData()
+    formData.append('file', file)
+    formData.append('enabled_stages', JSON.stringify(ALL_STAGES))
+    if (uploadBackends) formData.append('backends', JSON.stringify(uploadBackends))
+    if (uploadConfidence !== '') formData.append('confidence', uploadConfidence)
+    try {
+      const res = await fetch(`${API_BASE}/analyze-image`, { method: 'POST', body: formData })
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.detail || 'Image analysis failed')
+      }
+      const data = await res.json()
+      setImageResult(data)
+      setAnalysisDetails(null)
+      setActiveView('results')
+      loadImageHistory()
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setImageAnalyzing(false)
+    }
+  }
+
   const handleUploadFiles = async (files) => {
     if (!files || files.length === 0) return
     const file = files[0]
     const ext = '.' + file.name.split('.').pop().toLowerCase()
-    if (!['.mp4', '.avi', '.mov', '.mkv', '.webm', '.m4v'].includes(ext)) {
-      setError(`Unsupported format ${ext}. Please upload MP4, AVI, MOV, or MKV.`)
+    if (IMAGE_EXTENSIONS.includes(ext)) {
+      return handleImageUpload(file)
+    }
+    if (!VIDEO_EXTENSIONS.includes(ext)) {
+      setError(`Unsupported format ${ext}. Please upload MP4, AVI, MOV, MKV, or an image (JPG/PNG/WEBP/BMP).`)
       return
     }
 
     setUploading(true)
     setError(null)
+    setImageResult(null)
     setStatusData({ status: 'UPLOADING', stage: 'Uploading video...', progress: 0.0 })
     setActiveView('processing')
 
     const formData = new FormData()
     formData.append('file', file)
     formData.append('enabled_stages', JSON.stringify(ALL_STAGES))
+    if (uploadBackends) formData.append('backends', JSON.stringify(uploadBackends))
+    if (uploadConfidence !== '') formData.append('confidence', uploadConfidence)
 
     try {
       const res = await fetch(`${API_BASE}/upload`, {
@@ -415,6 +723,51 @@ export default function VideoAnalyze() {
     }
   }
 
+  // Phase K: the object-detections table, factored out so it can render
+  // once per backend (side-by-side) instead of once total — `prefix`
+  // namespaces each row's key so two backends' same-index rows never clash.
+  const renderObjectDetectionsTable = (dets, prefix) => (
+    <div style={{ overflowX: 'auto', maxHeight: '320px', overflowY: 'auto' }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+        <thead>
+          <tr style={{ borderBottom: '1px solid var(--glass-border)', textAlign: 'left', color: 'var(--text-muted)' }}>
+            <th style={{ padding: '8px 6px' }}>Time</th>
+            <th style={{ padding: '8px 6px' }}>Class</th>
+            <th style={{ padding: '8px 6px' }}>Confidence</th>
+            <th style={{ padding: '8px 6px' }}>Worker</th>
+            <th style={{ padding: '8px 6px', textAlign: 'right' }}>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {dets.slice(0, 300).map((d, i) => {
+            const key = `${prefix}-${i}`
+            return (
+              <tr key={key} style={{ borderBottom: '1px solid var(--glass-border-soft)' }}>
+                <td style={{ padding: '8px 6px', cursor: 'pointer', color: 'var(--accent)' }} onClick={() => seekVideoPaused(d.timestamp)}>
+                  {fmtDuration(d.timestamp)}
+                </td>
+                <td style={{ padding: '8px 6px', fontWeight: 600 }}>
+                  {d.matched_name ? <span style={{ color: 'var(--accent)' }}>{d.matched_name}</span> : d.class_label}
+                </td>
+                <td style={{ padding: '8px 6px' }}>{d.confidence}</td>
+                <td style={{ padding: '8px 6px' }}>{d.worker_track_id != null ? formatTrackName(d.worker_track_id) : '—'}</td>
+                <td style={{ padding: '8px 6px', textAlign: 'right' }}>
+                  <button
+                    onClick={() => handleNameVideoDetection(d, key)}
+                    disabled={namingBusyKey === key}
+                    style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 600 }}
+                  >
+                    {namingBusyKey === key ? 'Saving…' : (d.matched_name ? 'Re-name' : 'Name this object')}
+                  </button>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+
   const skipTime = (delta) => {
     if (videoRef.current) {
       videoRef.current.currentTime = Math.max(0, Math.min(videoRef.current.duration || 9999, videoRef.current.currentTime + delta))
@@ -467,7 +820,7 @@ export default function VideoAnalyze() {
             <BtnTxt>Upload & Analyze</BtnTxt>
           </Button3D>
 
-          {analysisDetails && (
+          {(analysisDetails || imageResult) && (
             <Button3D
               active={activeView === 'results'}
               onClick={() => setActiveView('results')}
@@ -480,11 +833,11 @@ export default function VideoAnalyze() {
 
           <Button3D
             active={activeView === 'history'}
-            onClick={() => { setActiveView('history'); loadHistory() }}
+            onClick={() => { setActiveView('history'); loadHistory(); loadImageHistory() }}
             style={{ padding: '8px 14px', fontSize: '0.78rem' }}
           >
             <Clock size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />
-            <BtnTxt>History ({historyList.length})</BtnTxt>
+            <BtnTxt>History ({combinedHistory.length})</BtnTxt>
           </Button3D>
         </div>
       </div>
@@ -516,7 +869,7 @@ export default function VideoAnalyze() {
             <input
               type="file"
               ref={fileInputRef}
-              accept=".mp4,.avi,.mov,.mkv,.webm,.m4v"
+              accept=".mp4,.avi,.mov,.mkv,.webm,.m4v,.jpg,.jpeg,.png,.webp,.bmp"
               style={{ display: 'none' }}
               onChange={(e) => handleUploadFiles(e.target.files)}
             />
@@ -548,16 +901,16 @@ export default function VideoAnalyze() {
               </div>
 
               <h2 style={{ fontSize: '1.2rem', fontWeight: 700, margin: '0 0 8px' }}>
-                Drop factory or workshop footage here
+                Drop factory or workshop footage — or a single photo — here
               </h2>
               <p style={{ fontSize: '0.85rem', color: 'var(--text-subtle)', margin: '0 0 16px' }}>
-                Supports MP4, AVI, MOV, MKV · Up to 2 GB
+                Video: MP4, AVI, MOV, MKV · Up to 2 GB &nbsp;·&nbsp; Image: JPG, PNG, WEBP, BMP
               </p>
 
               <div style={{ display: 'inline-block' }}>
                 <Button3D blue style={{ padding: '10px 22px', fontSize: '0.86rem' }}>
                   <FileVideo size={16} style={{ marginRight: '8px', verticalAlign: 'middle' }} />
-                  <BtnTxt>Select Video from Computer</BtnTxt>
+                  <BtnTxt>{imageAnalyzing ? 'Analyzing image…' : 'Select File from Computer'}</BtnTxt>
                 </Button3D>
               </div>
 
@@ -567,6 +920,32 @@ export default function VideoAnalyze() {
               </p>
             </div>
           </CardRaised>
+
+          {/* Phase H: pick which detector backend(s) run for the NEXT upload
+              — seeded from Settings' active set, adjustable per upload
+              without changing Settings itself. Works for both video and
+              image uploads (the object-detector stage in both). */}
+          {detectorBackendsInfo && (
+            <CardRaised style={{ padding: '18px 20px', marginBottom: '24px' }}>
+              <div style={{ fontSize: '0.82rem', fontWeight: 700, marginBottom: '4px' }}>
+                Detection Models for This Upload
+              </div>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-subtle)', marginBottom: '12px' }}>
+                Which model(s) look for tools/objects in this upload — pick one to test it alone, or
+                several to compare. Defaults to whatever's active in Settings.
+              </div>
+              <BackendChips
+                backends={detectorBackendsInfo.backends}
+                selected={uploadBackends || []}
+                onToggle={toggleUploadBackend}
+              />
+              <ConfidenceField
+                value={uploadConfidence}
+                onChange={setUploadConfidence}
+                placeholder={defaultConfidence}
+              />
+            </CardRaised>
+          )}
 
           {/* Quick past runs list */}
           {combinedHistory.length > 0 && (
@@ -594,13 +973,15 @@ export default function VideoAnalyze() {
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                      <FileVideo size={15} color="var(--accent)" style={{ flexShrink: 0 }} />
+                      {item.kind === 'image'
+                        ? <FileText size={15} color="var(--secondary)" style={{ flexShrink: 0 }} />
+                        : <FileVideo size={15} color="var(--accent)" style={{ flexShrink: 0 }} />}
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontWeight: 600, fontSize: '0.82rem', marginBottom: '2px', wordBreak: 'break-all' }}>
                           {item.label}
                         </div>
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)' }}>
-                          {fmtDate(item.date)} · Video
+                          {fmtDate(item.date)} · {item.kind === 'image' ? 'Image' : 'Video'}
                         </div>
                       </div>
                     </div>
@@ -668,6 +1049,87 @@ export default function VideoAnalyze() {
             <X size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />
             <BtnTxt>Cancel Analysis</BtnTxt>
           </Button3D>
+        </CardRaised>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════════
+          VIEW 3a: IMAGE RESULTS (single-frame — no video player/timeline)
+          ═══════════════════════════════════════════════════════════════════════ */}
+      {activeView === 'results' && imageResult && (
+        <CardRaised style={{ padding: '20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+            <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>
+              {imageResult.source_filename || 'Image Analysis'}
+            </h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                Single-frame result — no timeline, no video output
+              </span>
+              {imageResult.analysis_id && (
+                <Button3D onClick={() => openRerunPicker('image')} style={{ padding: '5px 10px', fontSize: '0.72rem' }}>
+                  <RotateCcw size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                  <BtnTxt>Re-run</BtnTxt>
+                </Button3D>
+              )}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap', alignItems: 'flex-start' }}>
+            {imageResult.annotated_image_b64 && (
+              <img
+                src={`data:image/png;base64,${imageResult.annotated_image_b64}`}
+                alt="Annotated result"
+                style={{ flex: '1 1 320px', minWidth: '280px', maxWidth: '520px', width: '100%', borderRadius: '10px', border: '1px solid var(--glass-border)', display: 'block' }}
+              />
+            )}
+            <div style={{ flex: '1 1 260px', minWidth: '240px', display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '480px', overflowY: 'auto' }}>
+              {(imageResult.pose_detections || []).length > 0 && (
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '2px' }}>
+                  People ({imageResult.pose_detections.length})
+                </div>
+              )}
+              {(imageResult.pose_detections || []).map((d, i) => (
+                <div key={`p-${i}`} style={{ fontSize: '0.78rem', color: 'var(--text-subtle)' }}>
+                  Person · conf {Math.round((d.confidence || 0) * 100)}%
+                </div>
+              ))}
+              {(imageResult.hand_object_detections || []).length > 0 && (
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', margin: '8px 0 2px' }}>
+                  Hand/Object Contact ({imageResult.hand_object_detections.length})
+                </div>
+              )}
+              {(imageResult.hand_object_detections || []).map((d, i) => (
+                <div key={`h-${i}`} style={{ fontSize: '0.78rem', color: 'var(--text-subtle)' }}>
+                  {d.side} hand · {d.contact_state}{d.object_bbox ? ' (holding object)' : ''}
+                </div>
+              ))}
+              {(imageResult.object_detections || []).length > 0 && (
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', margin: '8px 0 2px' }}>
+                  Object Detections ({imageResult.object_detections.length})
+                </div>
+              )}
+              {(imageResult.object_detections || []).map((d, i) => {
+                const backendKey = (d.detected_by || [])[0]
+                const backendLabel = backendKey
+                  ? (detectorBackendsInfo?.backends || []).find(b => b.key === backendKey)?.name || backendKey
+                  : null
+                return (
+                  <div key={`o-${i}`} style={{ fontSize: '0.78rem', color: 'var(--text-subtle)' }}>
+                    {d.matched_name ? <strong style={{ color: 'var(--accent)' }}>{d.matched_name}</strong> : d.class_label}
+                    {' '}· conf {Math.round((d.confidence || 0) * 100)}%
+                    {backendLabel && <span style={{ color: 'var(--text-muted)' }}> · {backendLabel}</span>}
+                  </div>
+                )
+              })}
+              {!(imageResult.pose_detections || []).length && !(imageResult.hand_object_detections || []).length && !(imageResult.object_detections || []).length && (
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-subtle)' }}>
+                  No detections for the enabled stage(s). If you expected a tool, check Settings →
+                  Custom Detection Prompts includes it. If you expected a general object (phone, chair,
+                  cup, laptop, etc), turn on Settings → Detection Models → "Also Detect Common Objects" —
+                  it's off by default.
+                </div>
+              )}
+            </div>
+          </div>
         </CardRaised>
       )}
 
@@ -848,21 +1310,69 @@ export default function VideoAnalyze() {
                   from the same single upload. */}
               <CardRaised style={{ padding: '16px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                  <h3 style={{ margin: 0, fontSize: '0.88rem', fontWeight: 700 }}>Object Detection Video</h3>
-                  <a href={`${API_BASE}/${currentAnalysisId}/download/objects`} download style={{ textDecoration: 'none' }}>
-                    <Button3D style={{ padding: '5px 10px', fontSize: '0.72rem' }}>
-                      <Download size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
-                      <BtnTxt>Download</BtnTxt>
-                    </Button3D>
-                  </a>
+                  <h3 style={{ margin: 0, fontSize: '0.88rem', fontWeight: 700 }}>
+                    Object Detection Video
+                    {(analysisDetails?.detector_backends?.length || 0) > 1 &&
+                      ` — ${analysisDetails.detector_backends.length} models run`}
+                  </h3>
+                  <Button3D onClick={() => openRerunPicker('video')} style={{ padding: '5px 10px', fontSize: '0.72rem' }}>
+                    <RotateCcw size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                    <BtnTxt>Re-run</BtnTxt>
+                  </Button3D>
                 </div>
-                <video
-                  controls
-                  playsInline
-                  preload="metadata"
-                  style={{ width: '100%', maxHeight: '50vh', borderRadius: '10px', display: 'block', background: '#000' }}
-                  src={`${API_BASE}/${currentAnalysisId}/video?kind=objects`}
-                />
+                {(analysisDetails?.detector_backends?.length || 0) > 1 ? (
+                  /* Phase K: every active backend's video shown side-by-side
+                     at once — replaces the old single-video + tab-switcher,
+                     which made it easy to miss that N separate results
+                     exist, especially when they all happened to find
+                     nothing. */
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px' }}>
+                    {analysisDetails.detector_backends.map(b => {
+                      const count = (objectDetectionsByBackend[b.key] || []).length
+                      const downloadKey = b.primary ? 'objects' : `objects_${b.key}`
+                      return (
+                        <div key={b.key}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                            <span style={{ fontSize: '0.78rem', fontWeight: 700 }}>
+                              {b.name} — {count} object{count === 1 ? '' : 's'}
+                            </span>
+                            <a href={`${API_BASE}/${currentAnalysisId}/download/${downloadKey}`} download style={{ textDecoration: 'none' }}>
+                              <Button3D style={{ padding: '4px 8px', fontSize: '0.68rem' }}>
+                                <Download size={11} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                                <BtnTxt>Download</BtnTxt>
+                              </Button3D>
+                            </a>
+                          </div>
+                          <video
+                            controls
+                            playsInline
+                            preload="metadata"
+                            style={{ width: '100%', maxHeight: '38vh', borderRadius: '10px', display: 'block', background: '#000' }}
+                            src={`${API_BASE}/${currentAnalysisId}/video?kind=objects${b.primary ? '' : `&backend=${encodeURIComponent(b.key)}`}`}
+                          />
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '8px' }}>
+                      <a href={`${API_BASE}/${currentAnalysisId}/download/objects`} download style={{ textDecoration: 'none' }}>
+                        <Button3D style={{ padding: '5px 10px', fontSize: '0.72rem' }}>
+                          <Download size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                          <BtnTxt>Download</BtnTxt>
+                        </Button3D>
+                      </a>
+                    </div>
+                    <video
+                      controls
+                      playsInline
+                      preload="metadata"
+                      style={{ width: '100%', maxHeight: '50vh', borderRadius: '10px', display: 'block', background: '#000' }}
+                      src={`${API_BASE}/${currentAnalysisId}/video?kind=objects`}
+                    />
+                  </>
+                )}
               </CardRaised>
 
               {/* Interactive Timeline Strip with Live Playhead */}
@@ -1129,70 +1639,63 @@ export default function VideoAnalyze() {
               not it found anything — a silent "hide the whole section"
               on zero results was indistinguishable from the feature
               being broken; an explicit empty state disambiguates that
-              the detector ran correctly and simply found nothing (the
-              shipped model only recognizes COCO's 80 general classes —
-              person, chair, bottle, cell phone, scissors, etc — NOT
-              industrial tools/workpieces/machine parts; see LEVEL6_STATUS.md). */}
-          {(objectDetections.length > 0 || analysisDetails?.meta?.enabled_stages?.object_detector) && (
-            <CardRaised style={{ padding: '16px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>
-                  Object Detections ({objectDetections.length})
-                </h3>
-                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                  Click a row to seek · "Name this object" saves it for future re-identification
-                </span>
-              </div>
-              {objectDetections.length === 0 ? (
-                <p style={{ fontSize: '0.82rem', color: 'var(--text-subtle)', padding: '12px 0' }}>
-                  No objects detected in this recording. The object detector ran correctly — it only recognizes
-                  COCO's general classes (person, cell phone, scissors, bottle, chair, laptop, etc), not
-                  industrial tools/workpieces/machine parts, so footage without those specific objects will
-                  correctly show zero results here.
-                </p>
-              ) : (
-              <div style={{ overflowX: 'auto', maxHeight: '320px', overflowY: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
-                  <thead>
-                    <tr style={{ borderBottom: '1px solid var(--glass-border)', textAlign: 'left', color: 'var(--text-muted)' }}>
-                      <th style={{ padding: '8px 6px' }}>Time</th>
-                      <th style={{ padding: '8px 6px' }}>Class</th>
-                      <th style={{ padding: '8px 6px' }}>Confidence</th>
-                      <th style={{ padding: '8px 6px' }}>Worker</th>
-                      <th style={{ padding: '8px 6px', textAlign: 'right' }}>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {objectDetections.slice(0, 300).map((d, i) => {
-                      const key = `vid-${i}`
+              the detector ran correctly and simply found nothing. Bug
+              fix: this used to claim a fixed COCO-80-class limitation —
+              stale since the open-vocabulary system (Phase 1) replaced
+              that; detection now looks for whatever's configured in
+              Settings → Custom Detection Prompts, so zero results means
+              either that list doesn't include what's in frame or no
+              model is currently active, not a hardcoded class ceiling. */}
+          {(() => {
+            const backends = analysisDetails?.detector_backends?.length > 0
+              ? analysisDetails.detector_backends
+              : [{ key: '_legacy', name: 'Detector', primary: true }]
+            const totalCount = backends.reduce((sum, b) => sum + (objectDetectionsByBackend[b.key] || []).length, 0)
+            if (totalCount === 0 && !analysisDetails?.meta?.enabled_stages?.object_detector) return null
+            return (
+              <CardRaised style={{ padding: '16px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                  <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>
+                    Object Detections ({totalCount})
+                  </h3>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    Click a row to seek · "Name this object" saves it for future re-identification
+                  </span>
+                </div>
+                {totalCount === 0 ? (
+                  <p style={{ fontSize: '0.82rem', color: 'var(--text-subtle)', padding: '12px 0' }}>
+                    No objects detected in this recording. Detection looks for whatever's in Settings →
+                    Custom Detection Prompts (not a fixed class list) — for general objects (phone, chair,
+                    cup, laptop, etc), turn on Settings → Detection Models → "Also Detect Common Objects"
+                    too, it's off by default. If the vocabulary is right but nothing's still found, try
+                    re-running with a lower confidence — real footage (especially wide/distant shots) often
+                    needs well below the 0.4 default. Check Settings → Detection Models if no model is
+                    currently active either.
+                  </p>
+                ) : backends.length > 1 ? (
+                  /* Phase K: one block per backend, side-by-side with the
+                     videos above, instead of one shared list. */
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                    {backends.map(b => {
+                      const dets = objectDetectionsByBackend[b.key] || []
                       return (
-                        <tr key={key} style={{ borderBottom: '1px solid var(--glass-border-soft)' }}>
-                          <td style={{ padding: '8px 6px', cursor: 'pointer', color: 'var(--accent)' }} onClick={() => seekVideoPaused(d.timestamp)}>
-                            {fmtDuration(d.timestamp)}
-                          </td>
-                          <td style={{ padding: '8px 6px', fontWeight: 600 }}>
-                            {d.matched_name ? <span style={{ color: 'var(--accent)' }}>{d.matched_name}</span> : d.class_label}
-                          </td>
-                          <td style={{ padding: '8px 6px' }}>{d.confidence}</td>
-                          <td style={{ padding: '8px 6px' }}>{d.worker_track_id != null ? formatTrackName(d.worker_track_id) : '—'}</td>
-                          <td style={{ padding: '8px 6px', textAlign: 'right' }}>
-                            <button
-                              onClick={() => handleNameVideoDetection(d, key)}
-                              disabled={namingBusyKey === key}
-                              style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 600 }}
-                            >
-                              {namingBusyKey === key ? 'Saving…' : (d.matched_name ? 'Re-name' : 'Name this object')}
-                            </button>
-                          </td>
-                        </tr>
+                        <div key={b.key}>
+                          <div style={{ fontSize: '0.82rem', fontWeight: 700, marginBottom: '6px' }}>
+                            {b.name} ({dets.length})
+                          </div>
+                          {dets.length === 0 ? (
+                            <p style={{ fontSize: '0.76rem', color: 'var(--text-subtle)', margin: '0 0 4px' }}>
+                              No detections from this model.
+                            </p>
+                          ) : renderObjectDetectionsTable(dets, b.key)}
+                        </div>
                       )
                     })}
-                  </tbody>
-                </table>
-              </div>
-              )}
-            </CardRaised>
-          )}
+                  </div>
+                ) : renderObjectDetectionsTable(objectDetectionsByBackend[backends[0].key] || [], backends[0].key)}
+              </CardRaised>
+            )
+          })()}
 
           {/* Events Table & Styled Executive Report */}
           <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 1fr)', gap: '20px' }}>
@@ -1430,7 +1933,7 @@ export default function VideoAnalyze() {
                   <BtnTxt>Clear cancelled / failed</BtnTxt>
                 </Button3D>
               )}
-              <Button3D onClick={loadHistory} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
+              <Button3D onClick={() => { loadHistory(); loadImageHistory() }} style={{ padding: '6px 12px', fontSize: '0.76rem' }}>
                 <RefreshCw size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
                 <BtnTxt>Refresh</BtnTxt>
               </Button3D>
@@ -1465,6 +1968,39 @@ export default function VideoAnalyze() {
                 </thead>
                 <tbody>
                   {combinedHistory.map((item) => {
+                    if (item.kind === 'image') {
+                      return (
+                        <tr key={`image-${item.id}`} style={{ borderBottom: '1px solid var(--glass-border-soft)' }}>
+                          <td style={{ padding: '10px 8px' }} />
+                          <td style={{ padding: '10px 8px' }}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.7rem', fontWeight: 700, color: 'var(--secondary)' }}>
+                              <FileText size={12} /> Image
+                            </span>
+                          </td>
+                          <td style={{ padding: '10px 8px', fontWeight: 600 }}>{item.label}</td>
+                          <td style={{ padding: '10px 8px', color: 'var(--text-subtle)' }}>{fmtDate(item.date)}</td>
+                          <td style={{ padding: '10px 8px', color: 'var(--text-subtle)' }}>—</td>
+                          <td style={{ padding: '10px 8px', color: 'var(--text-subtle)' }}>—</td>
+                          <td style={{ padding: '10px 8px', color: 'var(--text-subtle)' }}>—</td>
+                          <td style={{ padding: '10px 8px' }}>
+                            <span style={{ padding: '2px 8px', borderRadius: '4px', background: 'rgba(34, 197, 94, 0.15)', color: '#22c55e', fontWeight: 700, fontSize: '0.72rem' }}>
+                              COMPLETED
+                            </span>
+                          </td>
+                          <td style={{ padding: '10px 8px', textAlign: 'right' }}>
+                            <div style={{ display: 'inline-flex', gap: '6px' }}>
+                              <Button3D blue onClick={() => loadImageAnalysisDetail(item.id)} style={{ padding: '4px 10px', fontSize: '0.72rem' }}>
+                                <Eye size={12} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+                                <BtnTxt>Open</BtnTxt>
+                              </Button3D>
+                              <Button3D danger onClick={() => handleDeleteImageAnalysis(item.id)} style={{ padding: '4px 8px', fontSize: '0.72rem' }}>
+                                <Trash2 size={12} />
+                              </Button3D>
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    }
                     const job = item.job
                     const isDone = job.status === 'COMPLETED'
                     return (
@@ -1575,6 +2111,36 @@ export default function VideoAnalyze() {
             </button>
           </div>
         </div>
+      )}
+
+      {/* Phase H: "Re-run with different models" — re-runs the current
+          video/image job against its already-saved original file, with a
+          different backend selection. */}
+      {rerunPickerFor && (
+        <NeuModal title="Re-run with Different Models" onClose={() => !rerunning && setRerunPickerFor(null)} maxWidth="440px">
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-subtle)', margin: '0 0 14px' }}>
+            Runs the same {rerunPickerFor === 'video' ? 'video' : 'image'} again from its saved original
+            file — no re-upload needed. Creates a new result; this one is kept.
+          </p>
+          <BackendChips
+            backends={detectorBackendsInfo?.backends}
+            selected={rerunSelected}
+            onToggle={toggleRerunBackend}
+          />
+          <ConfidenceField
+            value={rerunConfidence}
+            onChange={setRerunConfidence}
+            placeholder={defaultConfidence}
+          />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '20px' }}>
+            <Button3D onClick={() => setRerunPickerFor(null)} disabled={rerunning} style={{ padding: '8px 16px', fontSize: '0.8rem' }}>
+              <BtnTxt>Cancel</BtnTxt>
+            </Button3D>
+            <Button3D blue onClick={confirmRerun} disabled={rerunning || rerunSelected.length === 0} style={{ padding: '8px 16px', fontSize: '0.8rem' }}>
+              <BtnTxt>{rerunning ? 'Starting…' : 'Re-run'}</BtnTxt>
+            </Button3D>
+          </div>
+        </NeuModal>
       )}
     </div>
   )

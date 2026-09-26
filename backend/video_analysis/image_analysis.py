@@ -31,10 +31,12 @@ from .detector import MultiPersonPoseDetector
 from .box_draw import BOX_COLORS, draw_box
 from ..services.adapters.hand_object_detector import HandObjectDetectorAdapter, is_available as hand_object_available
 from ..services.hand_object_normalizer import normalize as normalize_hand_object
-from ..services.adapters.object_detector import ObjectDetectorAdapter, is_available as object_detector_available
+from ..services.adapters.open_vocab_detector import (
+    get_active_detectors_with_keys, get_detectors_with_keys, DETECTOR_BACKEND_INFO,
+)
 from ..services.object_detection_normalizer import normalize as normalize_objects
 from ..services import named_object_registry
-from ..config import get_object_naming_enabled, get_object_detector_confidence
+from ..config import get_object_naming_enabled, get_object_detector_confidence, get_effective_detection_prompts
 
 logger = logging.getLogger("pechaan.video_analysis.image_analysis")
 
@@ -57,12 +59,32 @@ def _get_pose_detector(config: VideoAnalysisConfig) -> MultiPersonPoseDetector:
         return _pose_detector
 
 
-def analyze_image(frame_bgr: np.ndarray, enabled_stages: Dict[str, bool]) -> Dict[str, Any]:
+def analyze_image(
+    frame_bgr: np.ndarray, enabled_stages: Dict[str, bool],
+    detector_backends: Optional[List[str]] = None,
+    detector_confidence: Optional[float] = None,
+) -> Dict[str, Any]:
     """Runs the selected stages once on one image. `enabled_stages` keys:
     "pose", "hand_object", "object_detector" — missing keys default False
     (explicit opt-in, unlike the video job path's config-driven default,
     since there's no existing config default for "should a one-off image
-    test run this stage")."""
+    test run this stage").
+
+    Phase H: the object-detector stage now runs the SAME multi-backend
+    open-vocabulary system the offline video pipeline uses (previously a
+    separate, older single fixed-model adapter that knew nothing about
+    Settings' Detection Models toggles). `detector_backends`, when given,
+    overrides which backend(s) run for this call only — same per-job
+    override the video pipeline supports; None inherits whatever's active
+    in Settings. Since a still image is one frame, every backend's
+    detections land in the SAME annotated image/JSON (each one tagged with
+    `detected_by`, and its box label naming which model found it) rather
+    than separate per-backend outputs.
+
+    Phase J: `detector_confidence`, when given, overrides the confidence
+    threshold for this call only (None inherits the global Settings
+    value) — real footage often needs a much lower threshold than the
+    default to find anything with these zero-shot backends."""
     config = load_config()
     annotated = frame_bgr.copy()
 
@@ -106,16 +128,36 @@ def analyze_image(frame_bgr: np.ndarray, enabled_stages: Dict[str, bool]) -> Dic
 
     if run_object_detector:
         try:
-            if object_detector_available(config.object_detector.model_path):
-                raw = ObjectDetectorAdapter.get().detect(frame_bgr, confidence=get_object_detector_confidence())
-                records = normalize_objects(raw, camera_id=None, timestamp=0.0, exclude_classes={'person'})
+            active_pairs = (
+                get_detectors_with_keys(detector_backends) if detector_backends is not None
+                else get_active_detectors_with_keys()
+            )
+            if active_pairs:
+                prompts = get_effective_detection_prompts()
+                confidence = (detector_confidence if detector_confidence is not None
+                             else get_object_detector_confidence())
+                all_records = []
+                for backend_key, detector in active_pairs:
+                    try:
+                        raw = detector.detect(frame_bgr, prompts=prompts, confidence=confidence)
+                    except Exception as model_exc:
+                        logger.warning("analyze_image object_detector stage: %s failed: %s", backend_key, model_exc)
+                        continue
+                    backend_records = normalize_objects(raw, camera_id=None, timestamp=0.0, exclude_classes={'person'})
+                    for r in backend_records:
+                        r.detected_by = [backend_key]
+                    all_records.extend(backend_records)
+
                 if get_object_naming_enabled():
-                    named_object_registry.annotate_objects(records, frame_bgr)
-                for rec in records:
+                    named_object_registry.annotate_objects(all_records, frame_bgr)
+
+                for rec in all_records:
                     object_detections.append(rec.to_dict())
+                    backend_key = (rec.detected_by or [None])[0]
+                    backend_name = DETECTOR_BACKEND_INFO.get(backend_key, {}).get('name', backend_key or '?')
                     label = rec.matched_name or rec.class_label
                     color = BOX_COLORS["named"] if rec.matched_name else BOX_COLORS["object"]
-                    draw_box(annotated, rec.bbox, color, f"{label} {rec.confidence:.2f}")
+                    draw_box(annotated, rec.bbox, color, f"{label} {rec.confidence:.2f} ({backend_name})")
         except Exception as e:
             logger.warning("analyze_image object_detector stage error: %s", e)
 

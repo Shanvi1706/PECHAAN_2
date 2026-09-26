@@ -16,7 +16,9 @@ from .writer import ArtifactWriter
 from ..services.adapters.hand_object_detector import HandObjectDetectorAdapter, is_available as hand_object_available
 from ..services.hand_object_normalizer import normalize as normalize_hand_object
 from ..services.contact_event_tracker import ContactEventTracker
-from ..services.adapters.open_vocab_detector import get_open_vocab_detector, open_vocab_detector_available
+from ..services.adapters.open_vocab_detector import (
+    get_active_detectors_with_keys, get_detectors_with_keys, DETECTOR_BACKEND_INFO,
+)
 from ..services.object_detection_normalizer import normalize as normalize_objects, associate as associate_objects
 from ..services.station_geometry import bbox_bottom_center
 from ..services.station_registry import get_stations as get_cached_stations
@@ -30,7 +32,7 @@ from ..services.factory_analytics import compute_analytics_snapshot
 from ..services import named_object_registry
 from ..config import (
     get_object_naming_enabled, get_object_naming_interval, get_object_detector_confidence,
-    get_custom_detection_prompts,
+    get_effective_detection_prompts,
 )
 
 logger = logging.getLogger("pechaan.video_analysis.pipeline")
@@ -51,6 +53,8 @@ class VideoAnalysisPipeline:
         video_input_path: Path,
         analysis_dir: Path,
         enabled_stages: Optional[Dict[str, bool]] = None,
+        detector_backends: Optional[List[str]] = None,
+        detector_confidence: Optional[float] = None,
     ):
         self.config = config
         self.analysis_id = analysis_id
@@ -63,6 +67,19 @@ class VideoAnalysisPipeline:
         # When present, a key's value overrides that stage's enabled-ness
         # for this job only. See _stage_enabled().
         self.enabled_stages = enabled_stages or {}
+        # Phase H: per-job detector-backend override — lets a specific
+        # upload/re-run pick e.g. just YOLO-World, instead of always
+        # inheriting whatever's active in Settings. None (the default —
+        # every existing caller) reproduces exactly today's behavior: the
+        # global active_detector_backends snapshot, taken in run() below.
+        self.detector_backends = detector_backends
+        # Phase J: per-job confidence override — real footage often needs a
+        # confidence well below the global default to find anything with
+        # these zero-shot backends (confirmed empirically: Grounding DINO
+        # found real objects at 0.33-0.4, YOLO-World needed ~0.05 on the
+        # same image). None (the default) reproduces today's behavior:
+        # config.get_object_detector_confidence()'s global value.
+        self.detector_confidence = detector_confidence
         # Ad-hoc, post-LEVEL 16: named-object re-identification — same
         # interval-gating convention as every other optional stage.
         self._object_naming_last_run = 0.0
@@ -109,6 +126,17 @@ class VideoAnalysisPipeline:
         # approximation CameraSource makes live.
         self._latest_hand_object_records: List[Dict[str, Any]] = []
         self._latest_object_detection_records: List[Dict[str, Any]] = []
+        # Phase D: per-backend breakdown, kept SEPARATE (unlike the live
+        # cycle's Phase C, which merges) since the point here is comparing
+        # what each active model caught — own JSON, own annotated video,
+        # own tab per backend. self._object_detection_records above stays
+        # the PRIMARY (first active) backend's records only, for exact
+        # byte-identical output on today's common single-backend job.
+        self._object_detection_records_by_backend: Dict[str, List[Dict[str, Any]]] = {}
+        self._latest_object_detection_records_by_backend: Dict[str, List[Dict[str, Any]]] = {}
+        self._active_detector_pairs: list = []  # [(key, instance), ...], snapshotted once in run()
+        self._objects_writers: Dict[str, Any] = {}  # backend_key -> cv2.VideoWriter
+        self._objects_video_paths: Dict[str, Path] = {}  # backend_key -> Path
         # LEVEL 7: station/zone/machine context — cheap, no interval gating,
         # computed every analysed frame. Empty station list (the default,
         # no config/stations.yaml) makes this a correct, cheap no-op.
@@ -164,6 +192,33 @@ class VideoAnalysisPipeline:
         if not cap.isOpened():
             raise ValueError(f"Could not open video file: {self.video_input_path}")
 
+        # Phase D: snapshot which open-vocab backends are active ONCE, at
+        # job start — not re-read mid-job, since Settings could change
+        # while a long job runs (unlike the live cycle, which intentionally
+        # re-reads every tick). Unlike the live cycle (Phase C,
+        # get_active_live_detectors — fast models only), this is the
+        # UNFILTERED set: Grounding DINO is included here since offline
+        # speed doesn't matter. Empty when this job's object-detector stage
+        # is disabled (per-job override or config default) — no point
+        # snapshotting/writing a backend list for a stage that won't run.
+        # Written immediately so even a job cancelled partway through still
+        # records which backends it ran.
+        if self._stage_enabled("object_detector", self.config.object_detector.enabled):
+            self._active_detector_pairs = (
+                get_detectors_with_keys(self.detector_backends) if self.detector_backends is not None
+                else get_active_detectors_with_keys()
+            )
+        primary_key = self._active_detector_pairs[0][0] if self._active_detector_pairs else None
+        if self._active_detector_pairs:
+            self.writer.write_detector_backends([
+                {
+                    "key": key,
+                    "name": DETECTOR_BACKEND_INFO.get(key, {}).get("name", key),
+                    "primary": key == primary_key,
+                }
+                for key, _ in self._active_detector_pairs
+            ])
+
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         source_fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
@@ -177,7 +232,6 @@ class VideoAnalysisPipeline:
 
         # Initialize Video Writer for annotated video
         writer_obj = None
-        objects_writer_obj = None
         if self.config.output.write_annotated_video:
             fourcc_codes = [self.config.output.annotated_codec, "avc1", "mp4v", "XVID"]
             for code in fourcc_codes:
@@ -195,23 +249,38 @@ class VideoAnalysisPipeline:
                 except Exception:
                     writer_obj = None
 
-            # Second writer, same codec search, for the object-detection-only
-            # video. Independent of whether object detection ends up finding
-            # anything for this job — an empty/no-detections video is still a
-            # valid, honest result, not an error.
-            for code in fourcc_codes:
-                try:
-                    fourcc = cv2.VideoWriter_fourcc(*code)
-                    objects_writer_obj = cv2.VideoWriter(
-                        str(self.object_video_path),
-                        fourcc,
-                        source_fps,
-                        (width, height),
-                    )
-                    if objects_writer_obj.isOpened():
-                        break
-                except Exception:
-                    objects_writer_obj = None
+            # Second writer(s), same codec search, for the object-detection-
+            # only video. Independent of whether object detection ends up
+            # finding anything for this job — an empty/no-detections video
+            # is still a valid, honest result, not an error (this predates
+            # Phase D and must keep holding even with 0 active backends —
+            # e.g. object detection disabled entirely for this job — so the
+            # fallback below always opens at least the legacy path, blank
+            # content and all, exactly like every job before this phase).
+            # Phase D: one writer per active backend beyond that, proven
+            # safe by this exact pattern already running two simultaneous
+            # writers (pose + objects) against the same input decode — the
+            # primary (first active) backend writes to the unchanged legacy
+            # self.object_video_path (objects.mp4), every additional
+            # backend gets its own objects_{key}.mp4, so a single-backend
+            # (or zero-backend) job's output is byte-identical to before
+            # this phase.
+            writer_targets = (
+                [(key, self.object_video_path if key == primary_key else self.output_dir / f"objects_{key}.mp4")
+                 for key, _ in self._active_detector_pairs]
+                or [(None, self.object_video_path)]
+            )
+            for key, video_path in writer_targets:
+                self._objects_video_paths[key] = video_path
+                for code in fourcc_codes:
+                    try:
+                        fourcc = cv2.VideoWriter_fourcc(*code)
+                        candidate = cv2.VideoWriter(str(video_path), fourcc, source_fps, (width, height))
+                        if candidate.isOpened():
+                            self._objects_writers[key] = candidate
+                            break
+                    except Exception:
+                        pass
 
         self.writer.open_timeline()
 
@@ -308,12 +377,12 @@ class VideoAnalysisPipeline:
                     )
                     writer_obj.write(annotated_frame)
 
-                if objects_writer_obj is not None:
+                for key, writer in self._objects_writers.items():
                     objects_frame = self.renderer.render_object_frame(
                         frame=frame,
-                        object_records=self._latest_object_detection_records,
+                        object_records=self._latest_object_detection_records_by_backend.get(key, []),
                     )
-                    objects_writer_obj.write(objects_frame)
+                    writer.write(objects_frame)
 
                 frame_idx += 1
 
@@ -336,9 +405,9 @@ class VideoAnalysisPipeline:
             if writer_obj is not None:
                 writer_obj.release()
                 self._optimize_video_for_web(self.annotated_video_path)
-            if objects_writer_obj is not None:
-                objects_writer_obj.release()
-                self._optimize_video_for_web(self.object_video_path)
+            for key, writer in self._objects_writers.items():
+                writer.release()
+                self._optimize_video_for_web(self._objects_video_paths[key])
 
         # Finalize Events & Metrics
         final_ts = frame_idx / source_fps if source_fps > 0 else duration_s
@@ -365,6 +434,7 @@ class VideoAnalysisPipeline:
         )
 
         # Write all artifacts to disk
+        primary_key = self._active_detector_pairs[0][0] if self._active_detector_pairs else None
         self.writer.write_all(
             summary=summary,
             tracks=tracks_list,
@@ -374,6 +444,9 @@ class VideoAnalysisPipeline:
             object_detections=self._object_detection_records,
             interaction_events=interaction_events_list,
             work_zone_states=work_zone_states_list,
+            object_detections_by_backend={
+                k: v for k, v in self._object_detection_records_by_backend.items() if k != primary_key
+            },
         )
 
         if progress_callback:
@@ -453,40 +526,74 @@ class VideoAnalysisPipeline:
     def _run_object_detector_cycle(
         self, frame: np.ndarray, detections: List[Dict[str, Any]], timestamp: float
     ) -> None:
-        """LEVEL 6: at most one object-detector call per
+        """LEVEL 6 / Phase D: at most one object-detector PASS per
         object_detector.interval_seconds, on the FULL frame — not a worker
         crop, and no round-robin, since an industrial object isn't
-        necessarily near any worker. Mirrors
-        CameraSource._run_object_detector_cycle in camera_service.py. Off
-        unless config.object_detector.enabled. Never lets a failure abort
-        the analysis job."""
+        necessarily near any worker. A "pass" now means every backend in
+        self._active_detector_pairs (snapshotted once at job start —
+        UNFILTERED, unlike the live cycle's fast-models-only set, since
+        offline speed doesn't matter). Each backend is called
+        independently (one's failure doesn't drop the others) and its
+        results are kept in their OWN bucket — Phase D deliberately does
+        NOT merge across models like Phase C's live cycle does, since the
+        point here is comparing what each model caught, not a combined
+        view. Association is geometric and doesn't care which model(s)
+        produced a box, so it still runs once on the flat union of every
+        backend's records; self._latest_object_detection_records (the flat
+        union) is what existing downstream consumers (station context,
+        interaction tracking) keep reading unchanged. Off unless
+        config.object_detector.enabled. Never lets a failure abort the
+        analysis job."""
         cfg = self.config.object_detector
         if not self._stage_enabled("object_detector", cfg.enabled):
             return
         if timestamp - self._object_detector_last_run < cfg.interval_seconds:
             return
-        if not open_vocab_detector_available():
+        if not self._active_detector_pairs:
             return
         try:
             self._object_detector_last_run = timestamp
-            raw = get_open_vocab_detector().detect(
-                frame, prompts=get_custom_detection_prompts(), confidence=get_object_detector_confidence()
-            )
-            records = normalize_objects(raw, camera_id=None, timestamp=timestamp, exclude_classes={'person'})
+            prompts = get_effective_detection_prompts()
+            confidence = (self.detector_confidence if self.detector_confidence is not None
+                         else get_object_detector_confidence())
+            all_records = []
+            for backend_key, detector in self._active_detector_pairs:
+                try:
+                    raw = detector.detect(frame, prompts=prompts, confidence=confidence)
+                except Exception as model_exc:
+                    logger.debug("object detector cycle: %s failed: %s", backend_key, model_exc)
+                    continue
+                backend_records = normalize_objects(raw, camera_id=None, timestamp=timestamp, exclude_classes={'person'})
+                for r in backend_records:
+                    r.detected_by = [backend_key]
+                all_records.extend(backend_records)
 
             worker_bboxes = {d["track_id"]: tuple(d["bbox"]) for d in detections}
             hand_bboxes = {
                 f"{h.get('camera_id')}:{h.get('worker_track_id')}:{h.get('side')}": tuple(h["bbox"])
                 for h in self._latest_hand_object_records
             }
-            associate_objects(records, worker_bboxes, hand_bboxes, cfg.association_max_distance)
+            associate_objects(all_records, worker_bboxes, hand_bboxes, cfg.association_max_distance)
 
             if get_object_naming_enabled() and timestamp - self._object_naming_last_run >= get_object_naming_interval():
                 self._object_naming_last_run = timestamp
-                named_object_registry.annotate_objects(records, frame)
+                named_object_registry.annotate_objects(all_records, frame)
 
-            self._latest_object_detection_records = [r.to_dict() for r in records]
-            self._object_detection_records.extend(self._latest_object_detection_records)
+            self._latest_object_detection_records = [r.to_dict() for r in all_records]
+
+            by_backend: Dict[str, List[Dict[str, Any]]] = {}
+            for r in self._latest_object_detection_records:
+                key = (r.get("detected_by") or [None])[0]
+                by_backend.setdefault(key, []).append(r)
+            self._latest_object_detection_records_by_backend = by_backend
+            for key, recs in by_backend.items():
+                self._object_detection_records_by_backend.setdefault(key, []).extend(recs)
+
+            # Legacy accumulator: PRIMARY (first active) backend's records
+            # only, so a single-backend job's object_detections.json is
+            # byte-identical to before this phase.
+            primary_key = self._active_detector_pairs[0][0]
+            self._object_detection_records.extend(by_backend.get(primary_key, []))
         except Exception as e:
             logger.warning("object detector cycle error: %s", e)
 

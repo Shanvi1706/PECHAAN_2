@@ -77,6 +77,21 @@ class ArtifactWriter:
                 pass
             self._timeline_fp = None
 
+    def write_detector_backends(self, backends: List[Dict[str, Any]]) -> None:
+        """Phase D: records which open-vocab backend(s) this job ran with,
+        snapshotted once at job start (not re-read mid-job — Settings
+        could change while a long job runs). Written immediately, not
+        deferred to write_all(), so even a job cancelled partway through
+        still records which backends it was using — the router needs this
+        to validate a `?backend=` query param and the frontend needs it to
+        know whether to render per-model tabs at all. `backends` is
+        `[{"key": ..., "name": ..., "primary": bool}, ...]`, names sourced
+        from open_vocab_detector.DETECTOR_BACKEND_INFO so the frontend
+        never needs its own duplicate mapping."""
+        path = self.data_dir / "detector_backends.json"
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(backends, f, indent=2)
+
     def write_all(
         self,
         summary: Dict[str, Any],
@@ -87,12 +102,16 @@ class ArtifactWriter:
         object_detections: Optional[List[Dict[str, Any]]] = None,
         interaction_events: Optional[List[Dict[str, Any]]] = None,
         work_zone_states: Optional[List[Dict[str, Any]]] = None,
+        object_detections_by_backend: Optional[Dict[str, List[Dict[str, Any]]]] = None,
     ):
         """Saves summary.json, tracks.json, events.json, hand_object.json
         (LEVEL 4), contact_events.json (LEVEL 5), object_detections.json
         (LEVEL 6), interaction_events.json (Phase 3), work_zone_states.json
         (Phase 4, only when non-empty — an opted-out job's output
-        directory is unchanged), and report.md."""
+        directory is unchanged), object_detections_{backend}.json (Phase D,
+        one per NON-primary active backend — the primary backend's records
+        are already `object_detections` above, so a single-backend job
+        writes no suffixed files at all), and report.md."""
         self.close_timeline()
 
         # 1. summary.json
@@ -141,6 +160,16 @@ class ArtifactWriter:
             work_zone_states_path = self.data_dir / "work_zone_states.json"
             with open(work_zone_states_path, "w", encoding="utf-8") as f:
                 json.dump(work_zone_states, f, indent=2)
+
+        # 9b. object_detections_{backend}.json (Phase D) — one per
+        # non-primary active backend, same only-when-non-empty rule.
+        if object_detections_by_backend:
+            for key, records in object_detections_by_backend.items():
+                if not records:
+                    continue
+                path = self.data_dir / f"object_detections_{key}.json"
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(records, f, indent=2)
 
         # 9. report/report.md
         report_path = self.report_dir / "report.md"

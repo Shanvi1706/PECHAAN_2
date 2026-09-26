@@ -78,6 +78,7 @@ from ..config import (
     # Phase A: now also writable at runtime (free-text tool naming) — no
     # dedicated new endpoint needed, folded into pipeline-settings below.
     get_custom_detection_prompts, set_custom_detection_prompts,
+    get_general_objects_enabled, set_general_objects_enabled,
 )
 
 router = APIRouter(prefix='/api/system', tags=['system'])
@@ -474,12 +475,25 @@ async def set_pose_settings(body: dict = Body({})):
 
 @router.get('/pipeline-settings')
 async def get_pipeline_settings():
+    from ..config import OBJECT_DETECTOR_VOCAB
+
     return {
         'hand_object_enabled': get_hand_object_enabled(),
         'object_detector_enabled': get_object_detector_enabled(),
         'reid_enabled': get_reid_enabled(),
         'object_naming_enabled': get_object_naming_enabled(),
         'custom_detection_prompts': get_custom_detection_prompts(),
+        # Bug fix: the Settings UI needs this to tell a built-in default
+        # tool apart from one the user typed themselves — the list itself
+        # never changes at runtime (it's the hardcoded fallback
+        # get_custom_detection_prompts() uses before anything's ever been
+        # saved), so also doubles as the "Reset to defaults" target.
+        'default_detection_prompts': OBJECT_DETECTOR_VOCAB,
+        # Opt-in — merges a standard ~80-object vocabulary (phone, chair,
+        # cup, ...) alongside the tool list above when on; off by default
+        # since it costs Grounding DINO (no per-call caching) real latency
+        # and can add false-positive noise some deployments don't want.
+        'general_objects_enabled': get_general_objects_enabled(),
         'requires_restart': False,
     }
 
@@ -495,6 +509,8 @@ async def set_pipeline_settings(body: dict = Body({})):
         set_reid_enabled(bool(body['reid_enabled']))
     if body.get('object_naming_enabled') is not None:
         set_object_naming_enabled(bool(body['object_naming_enabled']))
+    if body.get('general_objects_enabled') is not None:
+        set_general_objects_enabled(bool(body['general_objects_enabled']))
     if body.get('custom_detection_prompts') is not None:
         # Phase A: free-text tool naming — de-dupe case-insensitively
         # (preserving first-seen casing) since set_custom_detection_prompts()
@@ -538,11 +554,31 @@ async def get_detector_backends():
 @router.post('/detector-backends')
 async def set_detector_backends(body: dict = Body({})):
     """Update at runtime — no restart needed, read fresh via
-    get_active_detectors() whenever the detection cycle next calls it."""
+    get_active_detectors() whenever the detection cycle next calls it.
+
+    Bug fix: both the live cycle and the offline pipeline gate on
+    get_object_detector_enabled() (the older Pipeline-section master
+    switch) BEFORE even looking at which backends are active — a user who
+    only ever visits this newer Detection Models section, without knowing
+    that older switch exists, could toggle a model "active" here and see
+    it silently never run. Turning any backend on here is an unambiguous
+    signal detection should run, so it also flips that master switch on.
+    Deactivating everything does NOT flip it back off — the master switch
+    remains its own independent "hard off," untouched, so someone using
+    it that way isn't surprised either."""
     from ..config import set_active_detector_backends
 
-    if body.get('active_backends') is not None:
-        set_active_detector_backends(body['active_backends'])
+    requested = body.get('active_backends')
+    if requested is not None:
+        set_active_detector_backends(requested)
+        # NOTE: get_active_detector_backends() always falls back to a
+        # single default when the stored list is empty/invalid, so it can
+        # never be used here to detect "the user cleared everything" —
+        # check the RAW request instead: a non-empty request is activating
+        # something, an empty one is an explicit "turn it all off" that
+        # must not silently re-enable the master switch.
+        if requested:
+            set_object_detector_enabled(True)
     return await get_detector_backends()
 
 

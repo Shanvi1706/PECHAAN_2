@@ -141,6 +141,28 @@ def get_active_detectors_with_keys() -> list:
     return result
 
 
+def get_detectors_with_keys(backend_keys: list) -> list:
+    """Like get_active_detectors_with_keys(), but for an EXPLICIT list of
+    backend keys rather than whatever config.get_active_detector_backends()
+    currently says — the per-job override used by a specific Analyze-tab
+    upload/re-run when the caller picked backends themselves instead of
+    inheriting the global Settings toggles. Unknown keys are silently
+    dropped (same validate-don't-raise convention as
+    config.set_active_detector_backends()); a broken/uninstalled backend
+    is individually try/excepted so one bad backend can't take the rest of
+    the requested set down with it."""
+    result = []
+    for key in backend_keys or []:
+        key = (key or '').lower()
+        if key not in DETECTOR_BACKEND_INFO:
+            continue
+        try:
+            result.append((key, _get_backend_instance(key)))
+        except Exception:
+            continue
+    return result
+
+
 def get_active_live_detectors() -> list:
     """Phase C: get_active_detectors_with_keys(), filtered to
     LIVE_ELIGIBLE_BACKENDS — what camera_service.py's

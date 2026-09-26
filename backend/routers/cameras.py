@@ -286,11 +286,10 @@ async def detections_export(
             return ' · '.join([x for x in (p.group_hq, p.personnel_class, p.trade or p.appointment) if x])
         return ' · '.join([x for x in (p.arm_service, p.unit) if x])
 
+    from ..services.pdf_branding import dt_12h as _shared_dt_12h
+
     def _dt_12h(dt):
-        if not dt:
-            return ''
-        period = 'AM' if dt.hour < 12 else 'PM'
-        return dt.strftime('%d-%m-%Y ') + f'{dt.hour % 12 or 12}:{dt.minute:02d} {period}'
+        return _shared_dt_12h(dt) if dt else ''
 
     headers = ['#', 'PEHCHAAN ID', 'Person', 'Type', 'Role / Dept', 'Status',
                'Confidence', 'Camera', 'Date/Time', 'Event']

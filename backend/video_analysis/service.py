@@ -1,11 +1,12 @@
 import datetime
 import logging
+import shutil
 import threading
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Dict, Optional, Any, Set
+from typing import Dict, List, Optional, Any, Set
 
 from .config import VideoAnalysisConfig, load_config
 from .job_store import JobStore
@@ -38,6 +39,7 @@ class VideoAnalysisService:
 
     def submit_job(
         self, source_filename: str, file_bytes: bytes, enabled_stages: Optional[Dict[str, bool]] = None,
+        detector_backends: Optional[List[str]] = None, detector_confidence: Optional[float] = None,
     ) -> str:
         """
         Creates job directory, saves original file, and submits analysis to background worker.
@@ -50,11 +52,26 @@ class VideoAnalysisService:
         Stored in meta.json purely for visibility (job_store.update_meta
         already merges arbitrary keys); the pipeline itself receives it
         directly, not by re-reading meta.json.
+
+        detector_backends (Phase H): optional per-job override of which
+        open-vocab backend(s) run object detection for THIS job, e.g.
+        ["yolo_world"] to test a single model — instead of always
+        inheriting whatever's toggled active in Settings. None (every
+        caller before this) reproduces exactly today's behavior.
+
+        detector_confidence (Phase J): optional per-job override of the
+        object-detector confidence threshold for THIS job — real footage
+        often needs a much lower value than the global default to find
+        anything with these zero-shot backends. None inherits Settings.
         """
         analysis_id = self.generate_analysis_id()
         analysis_dir = self.job_store.create_job(analysis_id, source_filename)
         if enabled_stages:
             self.job_store.update_meta(analysis_id, enabled_stages=enabled_stages)
+        if detector_backends is not None:
+            self.job_store.update_meta(analysis_id, detector_backends=detector_backends)
+        if detector_confidence is not None:
+            self.job_store.update_meta(analysis_id, detector_confidence=detector_confidence)
 
         suffix = Path(source_filename).suffix or ".mp4"
         input_file = analysis_dir / "input" / f"original{suffix}"
@@ -62,7 +79,50 @@ class VideoAnalysisService:
             f.write(file_bytes)
 
         # Enqueue background execution
-        self.executor.submit(self._run_job_worker, analysis_id, input_file, analysis_dir, enabled_stages)
+        self.executor.submit(
+            self._run_job_worker, analysis_id, input_file, analysis_dir, enabled_stages, detector_backends,
+            detector_confidence,
+        )
+        return analysis_id
+
+    def resubmit_job(
+        self, source_analysis_id: str, backend_keys: Optional[List[str]] = None,
+        enabled_stages: Optional[Dict[str, bool]] = None, detector_confidence: Optional[float] = None,
+    ) -> str:
+        """Re-runs an already-uploaded video against its retained
+        input/original.<ext> file — e.g. to try a different backend
+        selection — without needing a fresh upload. Creates a brand-new
+        analysis_id/directory (the source job's own results/history are
+        never touched or overwritten) and records provenance via
+        `source_analysis_id` in the new job's meta.json (update_meta's
+        arbitrary-key merge, no schema change needed). Raises
+        FileNotFoundError if the source job's original file is gone
+        (e.g. the source job itself was deleted)."""
+        source_dir = self.job_store.get_analysis_dir(source_analysis_id)
+        input_candidates = sorted((source_dir / "input").glob("original.*"))
+        if not input_candidates:
+            raise FileNotFoundError(f"No original input file found for analysis {source_analysis_id}")
+        source_input = input_candidates[0]
+        source_meta = self.job_store.get_meta(source_analysis_id) or {}
+
+        analysis_id = self.generate_analysis_id()
+        source_filename = source_meta.get("source_filename") or source_input.name
+        analysis_dir = self.job_store.create_job(analysis_id, source_filename)
+        self.job_store.update_meta(analysis_id, source_analysis_id=source_analysis_id)
+        if enabled_stages:
+            self.job_store.update_meta(analysis_id, enabled_stages=enabled_stages)
+        if backend_keys is not None:
+            self.job_store.update_meta(analysis_id, detector_backends=backend_keys)
+        if detector_confidence is not None:
+            self.job_store.update_meta(analysis_id, detector_confidence=detector_confidence)
+
+        input_file = analysis_dir / "input" / f"original{source_input.suffix}"
+        shutil.copyfile(source_input, input_file)
+
+        self.executor.submit(
+            self._run_job_worker, analysis_id, input_file, analysis_dir, enabled_stages, backend_keys,
+            detector_confidence,
+        )
         return analysis_id
 
     def cancel_job(self, analysis_id: str) -> bool:
@@ -92,6 +152,8 @@ class VideoAnalysisService:
     def _run_job_worker(
         self, analysis_id: str, input_path: Path, analysis_dir: Path,
         enabled_stages: Optional[Dict[str, bool]] = None,
+        detector_backends: Optional[List[str]] = None,
+        detector_confidence: Optional[float] = None,
     ):
         with self._lock:
             if analysis_id in self.cancelled_jobs:
@@ -136,6 +198,8 @@ class VideoAnalysisService:
                 video_input_path=input_path,
                 analysis_dir=analysis_dir,
                 enabled_stages=enabled_stages,
+                detector_backends=detector_backends,
+                detector_confidence=detector_confidence,
             )
             pipeline.run(
                 progress_callback=progress_cb,

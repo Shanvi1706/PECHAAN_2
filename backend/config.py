@@ -211,6 +211,31 @@ OBJECT_CLASS_MAP = {
     'person': 'person',
 }
 
+# Standard COCO-80 class names (minus 'person', which is already its own
+# separate pose-detection stage) — opt-in via get_general_objects_enabled(),
+# merged onto the industrial OBJECT_DETECTOR_VOCAB/custom_detection_prompts
+# list by get_effective_detection_prompts() below. Restores the general
+# "phone, chair, cup, ..." detection a plain COCO-pretrained checkpoint used
+# to give for free, before OBJECT_DETECTOR_MODEL_PATH switched to an
+# open-vocabulary model restricted to the industrial-only vocabulary above —
+# open-vocabulary backends only ever report classes they're explicitly told
+# to look for, so without this list "phone"/"chair"/"cup" are structurally
+# undetectable no matter how confident the model would otherwise be.
+OBJECT_DETECTOR_GENERAL_VOCAB = [
+    'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 'train', 'truck', 'boat',
+    'traffic light', 'fire hydrant', 'stop sign', 'parking meter', 'bench',
+    'bird', 'cat', 'dog', 'horse', 'sheep', 'cow', 'elephant', 'bear', 'zebra',
+    'giraffe', 'backpack', 'umbrella', 'handbag', 'tie', 'suitcase', 'frisbee',
+    'skis', 'snowboard', 'sports ball', 'kite', 'baseball bat', 'baseball glove',
+    'skateboard', 'surfboard', 'tennis racket', 'bottle', 'wine glass', 'cup',
+    'fork', 'knife', 'spoon', 'bowl', 'banana', 'apple', 'sandwich', 'orange',
+    'broccoli', 'carrot', 'hot dog', 'pizza', 'donut', 'cake', 'chair', 'couch',
+    'potted plant', 'bed', 'dining table', 'toilet', 'tv', 'laptop', 'mouse',
+    'remote', 'keyboard', 'cell phone', 'microwave', 'oven', 'toaster', 'sink',
+    'refrigerator', 'book', 'clock', 'vase', 'scissors', 'teddy bear',
+    'hair drier', 'toothbrush',
+]
+
 # ── Multi-model open-vocabulary detection (Phase 1) ──────────────────────────
 # Selects which OpenVocabDetector backend (adapters/open_vocab_detector.py)
 # camera_service.py's detection cycle uses. All three produce the same
@@ -418,6 +443,15 @@ def set_object_detector_enabled(v: bool) -> None:
     _runtime['object_detector_enabled'] = bool(v)
     _save_runtime()
 
+def get_general_objects_enabled() -> bool:
+    """Opt-in — off by default, same convention as every other detection
+    toggle in this module. See OBJECT_DETECTOR_GENERAL_VOCAB above."""
+    return bool(_runtime.get('general_objects_enabled', False))
+
+def set_general_objects_enabled(v: bool) -> None:
+    _runtime['general_objects_enabled'] = bool(v)
+    _save_runtime()
+
 def get_custom_detection_prompts() -> list:
     """Shared open-vocabulary prompt list used by ALL THREE open-vocab
     detector backends (YOLOE, YOLO-World, Grounding DINO — see
@@ -435,6 +469,18 @@ def get_custom_detection_prompts() -> list:
 def set_custom_detection_prompts(v: list) -> None:
     _runtime['custom_detection_prompts'] = [str(c).strip() for c in v if str(c).strip()]
     _save_runtime()
+
+def get_effective_detection_prompts() -> list:
+    """What detector.detect(prompts=...) should actually be called with —
+    the custom/tool vocabulary, plus OBJECT_DETECTOR_GENERAL_VOCAB when
+    get_general_objects_enabled() is on, de-duplicated (order preserved,
+    custom prompts first). get_custom_detection_prompts() itself is left
+    untouched so its existing callers/contract don't change."""
+    prompts = list(get_custom_detection_prompts())
+    if get_general_objects_enabled():
+        prompts += OBJECT_DETECTOR_GENERAL_VOCAB
+    seen = set()
+    return [p for p in prompts if not (p in seen or seen.add(p))]
 
 def get_object_detector_vocab() -> list:
     """Deprecated alias for get_custom_detection_prompts() — kept only so

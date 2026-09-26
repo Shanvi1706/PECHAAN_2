@@ -1068,53 +1068,27 @@ def daily_report(person_id: int, date: str = Query(...), fmt: str = Query("csv")
     totals = data["totals"]
     fmt = fmt.lower()
 
-    def hms(sec):
-        sec = int(sec); return f"{sec // 3600}h {sec % 3600 // 60}m {sec % 60}s"
-
-    def local_hms(iso_str):
-        # iso_str is _out_iso()'s naive-UTC isoformat + 'Z' — parse it back
-        # to a naive datetime and shift to local before slicing out HH:MM:SS,
-        # same fix as the /export endpoint's _to_local() (see its docstring).
-        dt = datetime.datetime.fromisoformat(iso_str.rstrip("Z"))
-        return _to_local(dt).strftime("%H:%M:%S")
-
     if fmt == "pdf":
         try:
-            from reportlab.lib.pagesizes import A4
-            from reportlab.lib.units import mm
-            from reportlab.pdfgen import canvas as pdfcanvas
-        except ImportError:
-            raise HTTPException(503, "PDF export unavailable (reportlab not installed)")
-        buf = io.BytesIO()
-        c = pdfcanvas.Canvas(buf, pagesize=A4)
-        W, H = A4
-        y = H - 25 * mm
-        c.setFont("Helvetica-Bold", 16); c.drawString(20 * mm, y, "PECHAAN 2.0 — Daily Work Review")
-        y -= 9 * mm
-        c.setFont("Helvetica", 11)
-        for line in [
-            f"Worker: {name}   ({data['person'].get('pehchaan_id','')})",
-            f"Date: {date}",
-            f"Working: {hms(totals['working_seconds'])}   ({totals['working_pct']}%)",
-            f"Not working: {hms(totals['not_working_seconds'])}",
-            f"Smoking (est.): {hms(totals['smoking_seconds'])}",
-            f"Phone (est.): {hms(totals['phone_seconds'])}",
-            f"Manually reviewed span: {hms(totals['manual_override_seconds'])}",
-        ]:
-            c.drawString(20 * mm, y, line); y -= 7 * mm
-        y -= 4 * mm
-        c.setFont("Helvetica-Bold", 12); c.drawString(20 * mm, y, "Effective timeline"); y -= 7 * mm
-        c.setFont("Helvetica", 9)
-        for s in data["effective"]:
-            if y < 20 * mm:
-                c.showPage(); y = H - 20 * mm; c.setFont("Helvetica", 9)
-            st = local_hms(s["start"]); en = local_hms(s["end"])
-            tag = "MANUAL" if s.get("source") == "manual" else ""
-            c.drawString(20 * mm, y, f"{st} – {en}   {s['verdict'].replace('_',' ').upper():<12} {s.get('note','')} {tag}")
-            y -= 5.5 * mm
-        c.showPage(); c.save()
-        buf.seek(0)
-        return StreamingResponse(buf, media_type="application/pdf", headers={
+            from ..services.daily_review_report import build_daily_review_pdf
+        except ImportError as e:
+            raise HTTPException(503, f"PDF export unavailable ({e})")
+
+        def _local_dt(iso_str):
+            # data["effective"]/["day_start"]/["day_end"] are _out_iso()'s
+            # naive-UTC isoformat + 'Z' — parse back to naive and shift to
+            # local, same fix as the /export endpoint's _to_local() (see
+            # its docstring).
+            return _to_local(datetime.datetime.fromisoformat(iso_str.rstrip("Z")))
+
+        local_segments = [{**s, "start": _local_dt(s["start"]), "end": _local_dt(s["end"])}
+                          for s in data["effective"]]
+        pdf_bytes = build_daily_review_pdf(
+            person_info=data["person"], date=date, totals=totals,
+            effective_segments=local_segments,
+            day_start=_local_dt(data["day_start"]), day_end=_local_dt(data["day_end"]),
+        )
+        return StreamingResponse(io.BytesIO(pdf_bytes), media_type="application/pdf", headers={
             "Content-Disposition": f'attachment; filename="daily_review_{name}_{date}.pdf"'})
 
     # CSV

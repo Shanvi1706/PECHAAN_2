@@ -52,11 +52,12 @@ from ..services.work_zone_report_data import (
     get_work_zone_summary_by_person, get_current_work_zone_state_by_person,
     build_work_zone_summary_sentence,
 )
+from ..services.pdf_branding import (
+    dmy as _dmy, LOGO_PATH as _LOGO_PATH, PDF_DARK as _PDF_DARK, PDF_LIGHT as _PDF_LIGHT, PDF_MID as _PDF_MID,
+    generated_stamp as _shared_generated_stamp,
+)
 
 router = APIRouter(prefix='/api/reports', tags=['reports'])
-
-_HERE      = os.path.dirname(os.path.abspath(__file__))
-_LOGO_PATH = os.path.normpath(os.path.join(_HERE, '..', '..', 'frontend', 'src', 'assets', 'logo.png'))
 
 # ── Settings (loaded from attendance_settings.json, fallback to env) ──────────
 
@@ -229,15 +230,6 @@ def _rank_abbr(rank: str) -> str:
     if not rank:
         return ''
     return _RANK_ABBR.get(rank, rank)
-
-
-def _dmy(date_str: str) -> str:
-    """YYYY-MM-DD → DD-MM-YYYY."""
-    try:
-        y, m, d = date_str.split('-')
-        return f'{d}-{m}-{y}'
-    except Exception:
-        return date_str
 
 
 def _time_to_mins(t_str: str) -> int:
@@ -1620,6 +1612,23 @@ def _build_premises_pdf(data: dict, filters: dict = None) -> bytes:
                 styles['Normal']))
     story.append(Spacer(1, 4*mm))
 
+    # ── Phase I: inside/present/absent breakdown chart — the same
+    # Inside●/Present/Absent status the per-row table below already derives
+    # from data['employees'], just tallied once instead of per-row. ──────────
+    from ..services.pdf_charts import render_bar_chart_png
+    inside_n = data['count_inside']
+    present_n = sum(1 for e in data['employees'] if e['first_in'] and not e['inside'])
+    absent_n = len(data['employees']) - inside_n - present_n
+    chart_values = [inside_n, present_n, absent_n]
+    chart_png = render_bar_chart_png(
+        ['Inside', 'Present (not inside)', 'Absent'], chart_values,
+        ['#22C55E', '#F59E0B', '#EF4444'],
+        value_labels=[str(v) for v in chart_values], ylabel='Personnel', value_scale=1,
+        figsize=(9.0, 2.2),
+    )
+    story.append(Image(io.BytesIO(chart_png), width=avail_w * 0.5, height=avail_w * 0.5 * (2.2 / 9.0)))
+    story.append(Spacer(1, 4*mm))
+
     CS = ParagraphStyle('cs', fontName=_PDF_FONT_REGULAR, fontSize=8, leading=9.5,
                         wordWrap='LTR', spaceAfter=0, spaceBefore=0)
     CS_PENDING = ParagraphStyle('csp', fontName=_PDF_FONT_BOLD, fontSize=8, leading=9.5,
@@ -1915,20 +1924,17 @@ STATUS_LABEL = {
     'half_day': 'Half Day', 'short_attendance': 'Short Attendance', 'absent': 'Absent',
 }
 
-_PDF_DARK  = '#1F2937'
-_PDF_LIGHT = '#F1F5F9'
-_PDF_MID   = '#CBD5E1'
-
-
 def _hhmm_to_12h(hhmm: str) -> str:
-    """'14:00' → '2:00 PM'; also handles 'HH:MM:SS' → '2:00:07 PM'."""
+    """'14:00' → '02:00 PM'; also handles 'HH:MM:SS' → '02:00:07 PM'. Takes
+    a string (this report's row-level times are already strings, not
+    datetimes) — zero-padded, matching the app's unified time format."""
     if not hhmm or hhmm in ('—', '-'):
         return hhmm
     try:
         parts = hhmm.split(':')
         h, m = int(parts[0]), int(parts[1])
         period = 'AM' if h < 12 else 'PM'
-        clock = f'{h % 12 or 12}:{m:02d}'
+        clock = f'{h % 12 or 12:02d}:{m:02d}'
         if len(parts) > 2:
             clock += f':{parts[2]}'
         return f'{clock} {period}'
@@ -1936,11 +1942,15 @@ def _hhmm_to_12h(hhmm: str) -> str:
         return hhmm
 
 
-def _generated_stamp(date_fmt: str = '%d %b %Y  ') -> str:
-    """'03 Jul 2026  6:13 PM' — used for every report's 'Generated:' timestamp.
-    Pass date_fmt='%d-%m-%Y ' for the numeric dd-mm-yyyy style used in CSVs."""
-    now = datetime.datetime.now()
-    return now.strftime(date_fmt) + _hhmm_to_12h(now.strftime('%H:%M'))
+def _generated_stamp(date_fmt: str = None) -> str:
+    """'25-09-2026 06:13:45 PM' — WITHOUT the 'Generated:' label (every call
+    site here adds its own), unified with the rest of the app's date/time
+    format (pdf_branding.generated_stamp — zero-padded, with seconds).
+    `date_fmt` is accepted only for backward compatibility with existing
+    call sites (some used to request a different date style); it no
+    longer changes the output, since every 'Generated' stamp in this app
+    now uses the same format regardless of context."""
+    return _shared_generated_stamp()[len('Generated: '):]
 
 
 def _build_attendance_pdf(data: dict, s, e, filters: dict = None) -> bytes:
@@ -2026,6 +2036,19 @@ def _build_attendance_pdf(data: dict, s, e, filters: dict = None) -> bytes:
             story.append(Paragraph(
                 f'<font size="8" color="#92400E"><b>Filters:</b> {active}</font>',
                 styles['Normal']))
+    story.append(Spacer(1, 4*mm))
+
+    # ── Phase I: attendance breakdown chart — reads the same summary
+    # counts already shown in the header line above, no new aggregation. ──
+    from ..services.pdf_charts import render_bar_chart_png
+    chart_values = [sm['total_present'], sm['total_absent'], sm['total_defaulters']]
+    chart_png = render_bar_chart_png(
+        ['Present', 'Absent', 'Defaulters'], chart_values,
+        ['#22C55E', '#EF4444', '#F59E0B'],
+        value_labels=[str(v) for v in chart_values], ylabel='Employees', value_scale=1,
+        figsize=(9.0, 2.2),
+    )
+    story.append(Image(io.BytesIO(chart_png), width=avail_w * 0.5, height=avail_w * 0.5 * (2.2 / 9.0)))
     story.append(Spacer(1, 4*mm))
 
     # ── Data table ────────────────────────────────────────────────────────────
@@ -2183,7 +2206,7 @@ def _build_person_detail_pdf(rec: dict, person_name: str, shift: dict,
             f'<font size="13">Personnel Attendance Detail</font><br/>'
             f'<font size="10.5">{person_name}</font><br/>'
             f'<font size="9" color="#6B7280">'
-            f'{day.strftime("%A, %d %B %Y")}  ·  '
+            f'{_dmy(day)}  ·  '
             f'Shift {shift["start"]}–{shift["end"]}  '
             f'({_hhmm_to_12h(shift["start"])} – {_hhmm_to_12h(shift["end"])})  ·  '
             f'Status: {STATUS_LABEL.get(rec["status"], rec["status"])}'

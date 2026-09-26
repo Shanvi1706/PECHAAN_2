@@ -540,7 +540,7 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
     component, since it needs page-level draw-mode state). Pure display —
     no click handlers, no pointer-events, so it never blocks the
     Fullscreen/nav buttons layered above it. ─────────────────────────── */
-function ZoneOverlay({ stations, naturalSize, objectFit = 'cover', showLabels = false }) {
+function ZoneOverlay({ stations, naturalSize, objectFit = 'cover', showLabels = false, occupiedIds = [] }) {
   if (!naturalSize || !naturalSize.w || !stations.length) return null
   return (
     <svg
@@ -548,25 +548,35 @@ function ZoneOverlay({ stations, naturalSize, objectFit = 'cover', showLabels = 
       preserveAspectRatio={objectFit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet'}
       style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 5 }}
     >
-      {stations.map(s => (
-        <g key={s.id}>
-          <polygon points={s.polygon.map(p => p.join(',')).join(' ')}
-            fill="rgba(14,165,233,0.16)" stroke="#0ea5e9" strokeWidth={Math.max(1.5, naturalSize.w / 500)} />
-          {showLabels && s.polygon.length > 0 && (
-            <text x={s.polygon[0][0]} y={Math.max(14, s.polygon[0][1] - 8)}
-              fill="#0ea5e9" fontSize={Math.max(14, naturalSize.w / 45)} fontWeight="700"
-              style={{ paintOrder: 'stroke', stroke: 'rgba(0,0,0,0.6)', strokeWidth: 3 }}>
-              {s.name}
-            </text>
-          )}
-        </g>
-      ))}
+      {stations.map(s => {
+        // Phase L: green when someone's inside this zone right now
+        // (status.occupied_station_ids, polled every second — see
+        // CameraManager.status()'s live_station_context field) — a real,
+        // live signal instead of the zone being a permanently-blue,
+        // inert shape.
+        const occupied = occupiedIds.includes(s.id)
+        const fill = occupied ? 'rgba(34,197,94,0.24)' : 'rgba(14,165,233,0.16)'
+        const stroke = occupied ? '#22c55e' : '#0ea5e9'
+        return (
+          <g key={s.id}>
+            <polygon points={s.polygon.map(p => p.join(',')).join(' ')}
+              fill={fill} stroke={stroke} strokeWidth={Math.max(1.5, naturalSize.w / 500)} />
+            {showLabels && s.polygon.length > 0 && (
+              <text x={s.polygon[0][0]} y={Math.max(14, s.polygon[0][1] - 8)}
+                fill={stroke} fontSize={Math.max(14, naturalSize.w / 45)} fontWeight="700"
+                style={{ paintOrder: 'stroke', stroke: 'rgba(0,0,0,0.6)', strokeWidth: 3 }}>
+                {s.name}{occupied ? ' ●' : ''}
+              </text>
+            )}
+          </g>
+        )
+      })}
     </svg>
   )
 }
 
 /* ── Single tile in the multi-camera grid ─────────────────────────────────── */
-function GridTile({ cam, onFullscreen, allStations = [] }) {
+function GridTile({ cam, onFullscreen, allStations = [], occupiedIds = [] }) {
   const [loaded, setLoaded] = useState(false)
   const [error,  setError]  = useState(false)
   const [retry,  setRetry]  = useState(0)
@@ -600,7 +610,7 @@ function GridTile({ cam, onFullscreen, allStations = [] }) {
       )}
 
       {loaded && !stopped && !error && (
-        <ZoneOverlay stations={camZones} naturalSize={naturalSize} objectFit="cover" />
+        <ZoneOverlay stations={camZones} naturalSize={naturalSize} objectFit="cover" occupiedIds={occupiedIds} />
       )}
 
       {/* Label */}
@@ -638,7 +648,7 @@ function GridTile({ cam, onFullscreen, allStations = [] }) {
 }
 
 /* ── 2×2 multi-camera grid with paging (4 feeds per page) ─────────────────── */
-function CameraGrid({ cameras, page, setPage, onFullscreen, allStations = [] }) {
+function CameraGrid({ cameras, page, setPage, onFullscreen, allStations = [], occupiedIds = [] }) {
   const PER   = 4
   const pages = Math.max(1, Math.ceil(cameras.length / PER))
   const safe  = Math.min(page, pages - 1)
@@ -666,7 +676,7 @@ function CameraGrid({ cameras, page, setPage, onFullscreen, allStations = [] }) 
     >
       <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '1fr 1fr', gridTemplateRows: '1fr 1fr', gap: '10px' }}>
         {shown.map(cam => (
-          <GridTile key={cam.id} cam={cam} onFullscreen={() => onFullscreen(cam)} allStations={allStations} />
+          <GridTile key={cam.id} cam={cam} onFullscreen={() => onFullscreen(cam)} allStations={allStations} occupiedIds={occupiedIds} />
         ))}
         {Array.from({ length: PER - shown.length }).map((_, i) => (
           <div key={`empty-${i}`} style={{
@@ -691,7 +701,7 @@ function CameraGrid({ cameras, page, setPage, onFullscreen, allStations = [] }) 
 }
 
 /* ── Fullscreen single-camera portal ──────────────────────────────────────── */
-function FullscreenCamera({ cam, cameras, onNavigate, onClose, allStations = [] }) {
+function FullscreenCamera({ cam, cameras, onNavigate, onClose, allStations = [], occupiedIds = [] }) {
   const [loaded, setLoaded] = useState(false)
   const [retry,  setRetry]  = useState(0)
   const [naturalSize, setNaturalSize] = useState(null)
@@ -776,7 +786,7 @@ function FullscreenCamera({ cam, cameras, onNavigate, onClose, allStations = [] 
           </div>
         )}
         {loaded && (
-          <ZoneOverlay stations={camZones} naturalSize={naturalSize} objectFit="contain" showLabels />
+          <ZoneOverlay stations={camZones} naturalSize={naturalSize} objectFit="contain" showLabels occupiedIds={occupiedIds} />
         )}
 
         {/* ← prev camera */}
@@ -1628,6 +1638,7 @@ export default function LiveFeed({ role = 'public' }) {
               setPage={setGridPage}
               onFullscreen={setFullscreenCam}
               allStations={allStations}
+              occupiedIds={status?.occupied_station_ids || []}
             />
           )}
 
@@ -1744,12 +1755,20 @@ export default function LiveFeed({ role = 'public' }) {
                   zIndex: 15,
                 }}
               >
-                {!zoneMode && zones.map(z => (
-                  <polygon key={z.id}
-                    points={z.polygon.map(p => p.join(',')).join(' ')}
-                    fill="rgba(14,165,233,0.14)" stroke="#0ea5e9" strokeWidth={Math.max(1.5, zoneNaturalSize.w / 500)}
-                  />
-                ))}
+                {!zoneMode && zones.map(z => {
+                  // Phase L: same live-occupancy signal as ZoneOverlay —
+                  // this editor surface shows the SAME saved zones, so it
+                  // gets the same green-when-occupied treatment.
+                  const occupied = (status?.occupied_station_ids || []).includes(z.id)
+                  return (
+                    <polygon key={z.id}
+                      points={z.polygon.map(p => p.join(',')).join(' ')}
+                      fill={occupied ? 'rgba(34,197,94,0.24)' : 'rgba(14,165,233,0.14)'}
+                      stroke={occupied ? '#22c55e' : '#0ea5e9'}
+                      strokeWidth={Math.max(1.5, zoneNaturalSize.w / 500)}
+                    />
+                  )
+                })}
                 {zoneMode && zonePoints.length > 0 && (
                   <polyline
                     points={zonePoints.map(p => p.join(',')).join(' ') + (zoneClosed ? ' ' + zonePoints[0].join(',') : '')}
@@ -2718,6 +2737,7 @@ export default function LiveFeed({ role = 'public' }) {
           onNavigate={setFullscreenCam}
           onClose={() => setFullscreenCam(null)}
           allStations={allStations}
+          occupiedIds={status?.occupied_station_ids || []}
         />
       )}
     </>

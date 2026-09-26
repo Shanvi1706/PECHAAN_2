@@ -110,6 +110,40 @@ def test_custom_detection_prompts_roundtrip():
 
 
 @pytest.mark.smoke
+def test_general_objects_enabled_defaults_off_and_effective_prompts_merge():
+    """Phase G: get_effective_detection_prompts() is what detector.detect()
+    actually gets called with — off by default (tool vocabulary only), and
+    merges OBJECT_DETECTOR_GENERAL_VOCAB in, de-duplicated, once enabled.
+    get_custom_detection_prompts() itself must stay untouched either way."""
+    assert cfg.get_general_objects_enabled() is False
+    assert cfg.get_effective_detection_prompts() == cfg.get_custom_detection_prompts()
+    assert 'phone' not in cfg.get_effective_detection_prompts()
+    assert 'cell phone' not in cfg.get_effective_detection_prompts()
+
+    cfg.set_general_objects_enabled(True)
+    effective = cfg.get_effective_detection_prompts()
+    assert 'cell phone' in effective
+    assert 'chair' in effective
+    assert 'cup' in effective
+    # Custom/tool prompts still present, and still untouched by the toggle.
+    for tool in cfg.OBJECT_DETECTOR_VOCAB:
+        assert tool in effective
+    assert cfg.get_custom_detection_prompts() == cfg.OBJECT_DETECTOR_VOCAB
+
+    # De-duplicated even if a custom prompt happens to overlap the general list.
+    cfg.set_custom_detection_prompts(['wrench', 'chair'])
+    effective2 = cfg.get_effective_detection_prompts()
+    assert effective2.count('chair') == 1
+
+    # Turning the toggle off removes the general-only word, but a custom
+    # prompt that happens to share a name with one stays (it's a real
+    # user-typed tool prompt now, not merely inherited from the general list).
+    cfg.set_general_objects_enabled(False)
+    assert 'chair' in cfg.get_effective_detection_prompts()
+    assert 'cup' not in cfg.get_effective_detection_prompts()
+
+
+@pytest.mark.smoke
 def test_active_detector_backends_defaults_to_single_configured_backend():
     """Phase B: an untouched deployment must keep running exactly the one
     backend it already ran before this setting existed — no silent
@@ -268,6 +302,25 @@ def test_pipeline_settings_endpoint_custom_prompts_roundtrip_and_dedupe(client):
 
 
 @pytest.mark.smoke
+def test_pipeline_settings_endpoint_general_objects_toggle_roundtrip(client):
+    """Phase G: the Settings 'Also Detect Common Objects' toggle, exposed
+    through pipeline-settings alongside the other simple boolean toggles
+    (hand_object_enabled, object_detector_enabled, ...) rather than a
+    dedicated route, matching this endpoint's existing convention."""
+    r = client.get('/api/system/pipeline-settings')
+    assert r.status_code == 200
+    assert r.json()['general_objects_enabled'] is False
+
+    r2 = client.post('/api/system/pipeline-settings', json={'general_objects_enabled': True})
+    assert r2.status_code == 200
+    assert r2.json()['general_objects_enabled'] is True
+    assert cfg.get_general_objects_enabled() is True
+
+    r3 = client.get('/api/system/pipeline-settings')
+    assert r3.json()['general_objects_enabled'] is True
+
+
+@pytest.mark.smoke
 def test_detector_backends_endpoint_roundtrip(client):
     """Phase B: the endpoint the Settings 'Detection Models' cards read
     from and toggle through. Confirms the GET shape (info + active flag
@@ -291,6 +344,28 @@ def test_detector_backends_endpoint_roundtrip(client):
     active_keys2 = {b['key'] for b in r2.json()['backends'] if b['active']}
     assert active_keys2 == {'yolo_world', 'yoloe'}
     assert cfg.get_active_detector_backends() == ['yolo_world', 'yoloe']
+
+
+@pytest.mark.smoke
+def test_activating_a_detector_backend_auto_enables_master_switch(client):
+    """Bug fix: a user who only ever visits 'Detection Models' (this
+    endpoint) and never finds the older Pipeline-section master switch
+    must not silently get zero detections. Activating any backend here
+    turns that master switch on; explicitly deactivating everything does
+    NOT turn it back off (it stays its own independent hard-off)."""
+    cfg.set_object_detector_enabled(False)
+    assert cfg.get_object_detector_enabled() is False
+
+    r = client.post('/api/system/detector-backends', json={'active_backends': ['yoloe']})
+    assert r.status_code == 200
+    assert cfg.get_object_detector_enabled() is True
+
+    # Explicitly turning the master switch back off, then clearing the
+    # active-backends list, must not silently re-enable it.
+    cfg.set_object_detector_enabled(False)
+    r2 = client.post('/api/system/detector-backends', json={'active_backends': []})
+    assert r2.status_code == 200
+    assert cfg.get_object_detector_enabled() is False
 
 
 @pytest.mark.smoke

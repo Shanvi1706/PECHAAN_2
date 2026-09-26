@@ -11,17 +11,8 @@ import io
 import os
 import datetime
 
-from ..config import RESOURCE_DIR
-
-def _dt_12h(dt: datetime.datetime) -> str:
-    """'03-07-2026  6:13 PM' — dd-mm-yyyy date with 12-hour AM/PM time."""
-    period = 'AM' if dt.hour < 12 else 'PM'
-    return dt.strftime('%d-%m-%Y ') + f'{dt.hour % 12 or 12}:{dt.minute:02d} {period}'
-
-
-def _generated_line() -> str:
-    return f'Generated: {_dt_12h(datetime.datetime.now())}'
-
+from .pdf_branding import dt_12h as _dt_12h, generated_stamp as _generated_line, LOGO_PATH as _LOGO_PATH, \
+    PDF_DARK as _PDF_DARK, PDF_LIGHT as _PDF_LIGHT, PDF_MID as _PDF_MID
 
 # Short form shown in report Rank columns — mirrors
 # frontend/src/personnelData.js RANK_ABBR / backend/routers/reports.py.
@@ -47,15 +38,6 @@ def _rank_abbr(rank) -> str:
         return ''
     return _RANK_ABBR.get(rank, rank)
 
-
-# RESOURCE_DIR is the repo root in dev, and the read-only bundle dir (_MEIPASS /
-# PEHCHAN_RESOURCE_DIR) once frozen — NOT the __file__-relative path, which
-# breaks once this module is Cython-compiled and packaged (its __file__ then
-# points into the frozen bundle's backend/services/, not the real repo tree).
-_LOGO_PATH = str(RESOURCE_DIR / 'frontend' / 'src' / 'assets' / 'logo.png')
-_PDF_DARK  = '#1F2937'
-_PDF_LIGHT = '#F1F5F9'
-_PDF_MID   = '#CBD5E1'
 
 # Column key → human header. Order defines the report layout.
 PERSON_COLUMNS = [
@@ -236,37 +218,6 @@ def generic_to_xlsx(headers, rows, title='Report', filters: dict | None = None) 
     return out.getvalue()
 
 
-def generic_to_pdf(headers, rows, title='Report') -> bytes:
-    """Requires reportlab. Raises ImportError if unavailable."""
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import A4, landscape
-    from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.lib.units import mm
-    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-
-    styles = getSampleStyleSheet()
-    out = io.BytesIO()
-    doc = SimpleDocTemplate(out, pagesize=landscape(A4),
-                            leftMargin=10 * mm, rightMargin=10 * mm,
-                            topMargin=10 * mm, bottomMargin=10 * mm)
-    story = [Paragraph(title, styles['Title']),
-             Paragraph(_generated_line(), styles['Normal']),
-             Spacer(1, 5 * mm)]
-    data = [list(headers)] + [[str(c) for c in r] for r in rows]
-    tbl = Table(data, repeatRows=1)
-    tbl.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1F2937')),
-        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-        ('FONTSIZE', (0, 0), (-1, -1), 7),
-        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-        ('GRID', (0, 0), (-1, -1), 0.25, colors.HexColor('#CBD5E1')),
-        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#F1F5F9')]),
-    ]))
-    story.append(tbl)
-    doc.build(story)
-    return out.getvalue()
-
-
 def detections_to_pdf(headers, rows, title='Detection Log', filters: dict | None = None) -> bytes:
     """Full-width landscape PDF for the Detection Log, with CyberJoar logo header."""
     from reportlab.lib import colors
@@ -274,6 +225,8 @@ def detections_to_pdf(headers, rows, title='Detection Log', filters: dict | None
     from reportlab.lib.units import mm
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
     from reportlab.lib.styles import ParagraphStyle
+
+    from .pdf_branding import PDF_GOLD
 
     PAGE_W, PAGE_H = landscape(A4)
     L_MARGIN = R_MARGIN = 10 * mm
@@ -315,7 +268,7 @@ def detections_to_pdf(headers, rows, title='Detection Log', filters: dict | None
     gen_style = _PS('gs', fontName='Helvetica', fontSize=7, leading=9, alignment=2,
                     textColor=colors.HexColor('#6B7280'))
     gen_block = Paragraph(
-        f'Generated<br/>{_dt_12h(datetime.datetime.now())}', gen_style)
+        f'Generated<br/>{_generated_line()[11:]}', gen_style)
 
     logo_tbl = Table([[logo_cell, title_block, gen_block]],
                      colWidths=[36 * mm, avail_w - 36 * mm - 42 * mm, 42 * mm])
@@ -324,6 +277,7 @@ def detections_to_pdf(headers, rows, title='Detection Log', filters: dict | None
         ('LEFTPADDING', (0, 0), (-1, -1), 0),
         ('RIGHTPADDING',(0, 0), (-1, -1), 0),
         ('BOTTOMPADDING',(0,0), (-1,-1),  2),
+        ('LINEBELOW',   (0, 0), (-1, 0), 1.5, colors.HexColor(PDF_GOLD)),
     ]))
 
     # ── data table ───────────────────────────────────────────────────────────
@@ -373,6 +327,8 @@ def activity_log_to_pdf(headers, rows, title='Activity Log', filters: dict | Non
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
     from reportlab.lib.styles import ParagraphStyle
 
+    from .pdf_branding import PDF_GOLD
+
     PAGE_W, PAGE_H = landscape(A4)
     L_MARGIN = R_MARGIN = 10 * mm
     T_MARGIN = B_MARGIN = 10 * mm
@@ -412,7 +368,7 @@ def activity_log_to_pdf(headers, rows, title='Activity Log', filters: dict | Non
         Paragraph('CyberJoar PEHCHAAN', title_style),
         Paragraph(f'{title}{filter_line}', sub_style),
     ]
-    gen_block = Paragraph(f'Generated<br/>{_dt_12h(datetime.datetime.now())}', gen_style)
+    gen_block = Paragraph(f'Generated<br/>{_generated_line()[11:]}', gen_style)
 
     logo_tbl = Table([[logo_cell, title_block, gen_block]],
                      colWidths=[36 * mm, avail_w - 36 * mm - 42 * mm, 42 * mm])
@@ -421,6 +377,7 @@ def activity_log_to_pdf(headers, rows, title='Activity Log', filters: dict | Non
         ('LEFTPADDING', (0, 0), (-1, -1), 0),
         ('RIGHTPADDING',(0, 0), (-1, -1), 0),
         ('BOTTOMPADDING',(0,0), (-1,-1),  2),
+        ('LINEBELOW',   (0, 0), (-1, 0), 1.5, colors.HexColor(PDF_GOLD)),
     ]))
 
     hdr_row = [P(h, hdr=True) for h in headers]
@@ -472,11 +429,13 @@ def person_activity_report_pdf(person: dict, date_range: dict, totals: dict, int
     interaction time (from the hand/object contact pipeline), so a
     reviewer gets the full "what did this person do" picture in one
     document instead of only a raw CSV of state transitions."""
-    from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.styles import getSampleStyleSheet
     from reportlab.lib.units import mm
-    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
+    from reportlab.platypus import SimpleDocTemplate, Table, Paragraph, Spacer, Image
+
+    from .pdf_branding import dmy, tbl_style, build_branded_header
+    from .pdf_charts import render_bar_chart_png
 
     styles = getSampleStyleSheet()
     out = io.BytesIO()
@@ -486,59 +445,21 @@ def person_activity_report_pdf(person: dict, date_range: dict, totals: dict, int
     doc = SimpleDocTemplate(out, pagesize=A4,
                             leftMargin=L_MARGIN, rightMargin=R_MARGIN,
                             topMargin=15 * mm, bottomMargin=15 * mm)
-    dark, light, mid = (colors.HexColor(c) for c in (_PDF_DARK, _PDF_LIGHT, _PDF_MID))
-    gold = colors.HexColor('#D4AA50')
-
-    def _tbl_style(extra=None):
-        base = [
-            ('BACKGROUND', (0, 0), (-1, 0), dark),
-            ('TEXTCOLOR',  (0, 0), (-1, 0), colors.white),
-            ('FONTNAME',   (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTNAME',   (0, 1), (-1, -1), 'Helvetica'),
-            ('FONTSIZE',   (0, 0), (-1, -1), 9.5),
-            ('GRID',       (0, 0), (-1, -1), 0.25, mid),
-            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, light]),
-            ('VALIGN',     (0, 0), (-1, -1), 'MIDDLE'),
-            ('ALIGN',      (0, 0), (-1, -1), 'CENTER'),
-            ('LEFTPADDING',  (0, 0), (-1, -1), 4),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
-            ('TOPPADDING',   (0, 0), (-1, -1), 3),
-            ('BOTTOMPADDING',(0, 0), (-1, -1), 3),
-        ]
-        if extra:
-            base += extra
-        return TableStyle(base)
 
     story = []
 
     # ── Logo header ───────────────────────────────────────────────────────────
-    hdr_row = []
-    if os.path.isfile(_LOGO_PATH):
-        hdr_row.append(Image(_LOGO_PATH, width=30 * mm, height=30 * mm, kind='proportional'))
-    else:
-        hdr_row.append(Paragraph('<b>CyberJoar AI</b>', styles['Normal']))
-    date_label = date_range['start'] if date_range['start'] == date_range['end'] \
-        else f'{date_range["start"]}  →  {date_range["end"]}'
-    hdr_row.append(
-        Paragraph(
-            f'<b>CyberJoar PEHCHAAN</b><br/>'
-            f'<font size="13">Worker Activity Report</font><br/>'
-            f'<font size="10.5">{person.get("name", "")}'
-            f'{"  ·  " + person["pehchaan_id"] if person.get("pehchaan_id") else ""}</font><br/>'
-            f'<font size="9" color="#6B7280">{date_label}'
-            f'{"  ·  Role: " + person["role"].title() if person.get("role") else ""}</font>',
-            styles['Normal'])
+    date_label = dmy(date_range['start']) if date_range['start'] == date_range['end'] \
+        else f'{dmy(date_range["start"])}  →  {dmy(date_range["end"])}'
+    subtitle_html = (
+        f'<b>CyberJoar PEHCHAAN</b><br/>'
+        f'<font size="13">Worker Activity Report</font><br/>'
+        f'<font size="10.5">{person.get("name", "")}'
+        f'{"  ·  " + person["pehchaan_id"] if person.get("pehchaan_id") else ""}</font><br/>'
+        f'<font size="9" color="#6B7280">{date_label}'
+        f'{"  ·  Role: " + person["role"].title() if person.get("role") else ""}</font>'
     )
-    hdr_row.append(
-        Paragraph(f'<font size="8" color="#6B7280">Generated:<br/>{_generated_line()[11:]}</font>', styles['Normal'])
-    )
-    hdr_tbl = Table([hdr_row], colWidths=[32 * mm, avail_w - 64 * mm, 32 * mm])
-    hdr_tbl.setStyle(TableStyle([
-        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        ('ALIGN',  (2, 0), (2, 0), 'RIGHT'),
-        ('LINEBELOW', (0, 0), (-1, 0), 1.5, gold),
-    ]))
-    story.append(hdr_tbl)
+    story.append(build_branded_header(subtitle_html, avail_w))
     story.append(Spacer(1, 4 * mm))
 
     # ── Phase 5: natural-language summary line ──────────────────────────────
@@ -560,8 +481,22 @@ def person_activity_report_pdf(person: dict, date_range: dict, totals: dict, int
         ]
     ]
     kpi_tbl = Table(kpi_data, colWidths=[kpi_w] * 6)
-    kpi_tbl.setStyle(_tbl_style())
+    kpi_tbl.setStyle(tbl_style())
     story.append(kpi_tbl)
+    story.append(Spacer(1, 5 * mm))
+
+    # ── Phase I: time-breakdown chart — the 4 duration-based KPIs above
+    # (Long-Idle Spells is a count, not a duration, so it's excluded here
+    # rather than mixed onto the same axis). ─────────────────────────────────
+    story.append(Paragraph('<b>Time Breakdown</b>', styles['Normal']))
+    story.append(Spacer(1, 2 * mm))
+    chart_png = render_bar_chart_png(
+        ['Working', 'Not Working', 'Smoking', 'Phone'],
+        [totals.get('working_seconds', 0), totals.get('not_working_seconds', 0),
+         totals.get('smoking_seconds', 0), totals.get('phone_seconds', 0)],
+        ['#22C55E', '#F59E0B', '#EF4444', '#8B5CF6'],
+    )
+    story.append(Image(io.BytesIO(chart_png), width=avail_w, height=avail_w * (2.6 / 6.3)))
     story.append(Spacer(1, 5 * mm))
 
     # ── Posture / idle breakdown ────────────────────────────────────────────
@@ -578,7 +513,7 @@ def person_activity_report_pdf(person: dict, date_range: dict, totals: dict, int
         ]
     ]
     posture_tbl = Table(posture_data, colWidths=[p_w] * 4)
-    posture_tbl.setStyle(_tbl_style())
+    posture_tbl.setStyle(tbl_style())
     story.append(posture_tbl)
     story.append(Spacer(1, 5 * mm))
 
@@ -602,7 +537,7 @@ def person_activity_report_pdf(person: dict, date_range: dict, totals: dict, int
             ]
         ]
         z_tbl = Table(z_data, colWidths=[z_w] * 3)
-        z_tbl.setStyle(_tbl_style())
+        z_tbl.setStyle(tbl_style())
         story.append(z_tbl)
         if work_zone_totals.get('flags'):
             story.append(Spacer(1, 2 * mm))
@@ -625,7 +560,7 @@ def person_activity_report_pdf(person: dict, date_range: dict, totals: dict, int
         for it in interactions:
             i_data.append([it['label'], str(it['episodes']), _fmt_hms(it['duration_seconds'])])
         i_tbl = Table(i_data, colWidths=i_cols, repeatRows=1)
-        i_tbl.setStyle(_tbl_style([('ALIGN', (0, 1), (0, -1), 'LEFT')]))
+        i_tbl.setStyle(tbl_style([('ALIGN', (0, 1), (0, -1), 'LEFT')]))
         story.append(i_tbl)
     else:
         story.append(Paragraph(
@@ -647,7 +582,7 @@ def person_activity_report_pdf(person: dict, date_range: dict, totals: dict, int
         for it in tool_interactions:
             t_data.append([it['label'], str(it['episodes']), _fmt_hms(it['duration_seconds'])])
         t_tbl = Table(t_data, colWidths=t_cols, repeatRows=1)
-        t_tbl.setStyle(_tbl_style([('ALIGN', (0, 1), (0, -1), 'LEFT')]))
+        t_tbl.setStyle(tbl_style([('ALIGN', (0, 1), (0, -1), 'LEFT')]))
         story.append(t_tbl)
     else:
         story.append(Paragraph(
@@ -880,6 +815,8 @@ def persons_to_pdf(rows, group_by=None, title='Personnel Directory', filters: di
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
     from reportlab.lib.styles import ParagraphStyle
 
+    from .pdf_branding import PDF_GOLD
+
     PAGE_W, _ = landscape(A4)
     L_MARGIN = R_MARGIN = 10 * mm
     avail_w = PAGE_W - L_MARGIN - R_MARGIN  # ≈ 277 mm
@@ -951,7 +888,7 @@ def persons_to_pdf(rows, group_by=None, title='Personnel Directory', filters: di
     if fline:
         title_block.append(Paragraph(fline, sub_style))
     gen_block = Paragraph(
-        f'Generated<br/>{_dt_12h(datetime.datetime.now())}', gen_style)
+        f'Generated<br/>{_generated_line()[11:]}', gen_style)
 
     logo_tbl = Table([[logo_cell, title_block, gen_block]],
                      colWidths=[36 * mm, avail_w - 36 * mm - 42 * mm, 42 * mm])

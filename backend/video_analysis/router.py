@@ -39,8 +39,48 @@ def _parse_enabled_stages(raw: Optional[str]) -> Optional[Dict[str, bool]]:
     return None
 
 
+def _parse_backend_keys(raw: Optional[str]) -> Optional[List[str]]:
+    """Phase H: the upload/analyze-image form's optional `backends` field —
+    a JSON array of backend keys, e.g. '["yolo_world"]', overriding which
+    detector(s) run for this job/image only. Same "malformed/empty is no
+    override" convention as _parse_enabled_stages above — None means
+    "inherit whatever's active in Settings", not "run nothing"."""
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [str(k) for k in parsed]
+    except (json.JSONDecodeError, TypeError):
+        pass
+    return None
+
+
+def _parse_confidence(raw) -> Optional[float]:
+    """Phase J: per-job object-detector confidence override — accepted from
+    either a form field (string) or a JSON body field (float/int already).
+    Unlike enabled_stages/backends (silently ignored if malformed), an
+    explicitly-provided confidence that's unparseable or outside
+    config.set_object_detector_confidence()'s own [0.05, 0.95] clamp range
+    is rejected with a 400 — a value the user is deliberately tuning
+    should never silently do nothing. None/empty means "inherit whatever
+    Settings currently has," same convention as the other overrides."""
+    if raw is None or raw == '':
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="'confidence' must be a number")
+    if not (0.05 <= value <= 0.95):
+        raise HTTPException(status_code=400, detail="'confidence' must be between 0.05 and 0.95")
+    return value
+
+
 @router.post("/upload", status_code=status.HTTP_201_CREATED)
-async def upload_video(file: UploadFile = File(...), enabled_stages: Optional[str] = Form(None)):
+async def upload_video(
+    file: UploadFile = File(...), enabled_stages: Optional[str] = Form(None),
+    backends: Optional[str] = Form(None), confidence: Optional[str] = Form(None),
+):
     """
     Multipart video upload.
     Validates file format and video stream readability, saves to disk,
@@ -51,6 +91,15 @@ async def upload_video(file: UploadFile = File(...), enabled_stages: Optional[st
     '{"pose": true, "hand_object": true, "object_detector": false}'.
     Omitted or malformed -> every stage falls back to its own config
     default (exactly today's behavior).
+
+    backends (Phase H): optional JSON-encoded form field naming exactly
+    which detector backend(s) run object detection for THIS job, e.g.
+    '["yolo_world"]' to test a single model. Omitted -> inherits whatever
+    is toggled active in Settings, exactly today's behavior.
+
+    confidence (Phase J): optional form field overriding the object-
+    detector confidence threshold for THIS job only (0.05-0.95). Omitted
+    -> inherits whatever Settings currently has.
     """
     if not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
@@ -97,6 +146,8 @@ async def upload_video(file: UploadFile = File(...), enabled_stages: Optional[st
         source_filename=safe_filename,
         file_bytes=content,
         enabled_stages=_parse_enabled_stages(enabled_stages),
+        detector_backends=_parse_backend_keys(backends),
+        detector_confidence=_parse_confidence(confidence),
     )
 
     return {
@@ -108,7 +159,10 @@ async def upload_video(file: UploadFile = File(...), enabled_stages: Optional[st
 
 
 @router.post("/analyze-image")
-async def analyze_image_endpoint(file: UploadFile = File(...), enabled_stages: Optional[str] = Form(None)):
+async def analyze_image_endpoint(
+    file: UploadFile = File(...), enabled_stages: Optional[str] = Form(None),
+    backends: Optional[str] = Form(None), confidence: Optional[str] = Form(None),
+):
     """
     Synchronous single-image analysis (ad-hoc, post-LEVEL 16) — "test a
     single image" on the Video Analysis page. Runs the selected stages
@@ -116,6 +170,13 @@ async def analyze_image_endpoint(file: UploadFile = File(...), enabled_stages: O
     immediately. No job queue, no polling — deliberately separate from
     /upload's background video-job path (see image_analysis.py's
     docstring for why).
+
+    backends (Phase H): optional JSON-encoded form field, same as
+    /upload's — overrides which detector backend(s) run object detection
+    for this one image. Omitted -> inherits whatever's active in Settings.
+
+    confidence (Phase J): optional form field overriding the object-
+    detector confidence threshold for this one image (0.05-0.95).
     """
     if not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
@@ -139,13 +200,17 @@ async def analyze_image_endpoint(file: UploadFile = File(...), enabled_stages: O
     if not any(stages.values()):
         raise HTTPException(status_code=400, detail="Select at least one pipeline stage to run")
 
-    result = analyze_image(frame, stages)
+    backend_keys = _parse_backend_keys(backends)
+    conf = _parse_confidence(confidence)
+    result = analyze_image(frame, stages, detector_backends=backend_keys, detector_confidence=conf)
 
     # Ad-hoc: persist so "Test a Single Image" results survive a page
     # refresh and show up in History — previously purely ephemeral.
     try:
         safe_filename = re.sub(r'[^a-zA-Z0-9_.-]', '_', Path(file.filename).name)
-        analysis_id = image_analysis_store.save_result(safe_filename, content, suffix, result)
+        analysis_id = image_analysis_store.save_result(
+            safe_filename, content, suffix, result, detector_backends=backend_keys, detector_confidence=conf,
+        )
         result["analysis_id"] = analysis_id
     except Exception as e:
         logger.warning(f"Could not persist image analysis: {e!r}")
@@ -182,6 +247,50 @@ async def delete_image_analysis(analysis_id: str):
     return {"status": "DELETED", "analysis_id": analysis_id}
 
 
+@router.post("/images/{analysis_id}/rerun")
+async def rerun_image_analysis(analysis_id: str, body: dict = Body(default={})):
+    """Phase H: re-runs a past single-image analysis against its retained
+    original file — e.g. with a different backend selection — with no
+    re-upload needed. Creates a NEW image-analysis record (the source one
+    is left untouched); `body.backends` (optional list of backend keys),
+    `body.confidence` (Phase J, optional 0.05-0.95 override), and
+    `body.enabled_stages` (optional {"pose":..,"hand_object":..,
+    "object_detector":..} dict, defaulting to all three, matching the
+    original upload's own default) mirror /analyze-image's own fields."""
+    original_path = image_analysis_store.get_original_path(analysis_id)
+    if original_path is None:
+        raise HTTPException(status_code=404, detail="Original image not found for this analysis")
+
+    backend_keys = body.get("backends")
+    if backend_keys is not None and not isinstance(backend_keys, list):
+        raise HTTPException(status_code=400, detail="'backends' must be a list of backend keys")
+    conf = _parse_confidence(body.get("confidence"))
+
+    raw_stages = body.get("enabled_stages")
+    if raw_stages is not None and not isinstance(raw_stages, dict):
+        raise HTTPException(status_code=400, detail="'enabled_stages' must be an object")
+    stages = {str(k): bool(v) for k, v in raw_stages.items()} if raw_stages else {
+        "pose": True, "hand_object": True, "object_detector": True,
+    }
+
+    content = original_path.read_bytes()
+    frame = cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        raise HTTPException(status_code=400, detail="Could not decode the stored original image")
+
+    result = analyze_image(frame, stages, detector_backends=backend_keys, detector_confidence=conf)
+
+    source_meta = image_analysis_store.get_result(analysis_id)
+    safe_filename = (source_meta or {}).get("source_filename") or original_path.name
+    new_analysis_id = image_analysis_store.save_result(
+        safe_filename, content, original_path.suffix, result,
+        source_analysis_id=analysis_id, detector_backends=backend_keys, detector_confidence=conf,
+    )
+    result["analysis_id"] = new_analysis_id
+    result["source_analysis_id"] = analysis_id
+    return result
+
+
 @router.get("")
 async def list_analyses():
     """List all past video analyses (newest first) with summary metrics."""
@@ -208,6 +317,57 @@ async def cancel_analysis(analysis_id: str):
         raise HTTPException(status_code=404, detail=f"Analysis '{analysis_id}' not found")
     service.cancel_job(analysis_id)
     return {"status": "CANCELLED", "analysis_id": analysis_id}
+
+
+@router.post("/{analysis_id}/rerun", status_code=status.HTTP_201_CREATED)
+async def rerun_analysis(analysis_id: str, body: dict = Body(default={})):
+    """Phase H: re-runs an already-uploaded video against its retained
+    input/original.<ext> file — e.g. with a different backend selection —
+    without a fresh upload. Creates a brand-new job; the source job's own
+    results/history are left completely untouched. `body.backends`
+    (optional list of backend keys), `body.confidence` (Phase J, optional
+    0.05-0.95 override), and `body.enabled_stages` (optional per-stage
+    override dict) mirror /upload's own fields."""
+    service = get_analysis_service()
+    source_meta = service.job_store.get_meta(analysis_id)
+    if not source_meta:
+        raise HTTPException(status_code=404, detail=f"Analysis '{analysis_id}' not found")
+
+    backend_keys = body.get("backends")
+    if backend_keys is not None and not isinstance(backend_keys, list):
+        raise HTTPException(status_code=400, detail="'backends' must be a list of backend keys")
+    conf = _parse_confidence(body.get("confidence"))
+    raw_stages = body.get("enabled_stages")
+    if raw_stages is not None and not isinstance(raw_stages, dict):
+        raise HTTPException(status_code=400, detail="'enabled_stages' must be an object")
+    # Default to whatever stages the SOURCE job itself ran — a faithful
+    # "run this video again," not a silent fall-back to the pipeline's own
+    # config default (object_detector: off), which would make every
+    # backend selection here look like it found nothing. Every real upload
+    # already records its own enabled_stages (see /upload); a pre-existing
+    # job with none recorded falls back to "run everything," same as a
+    # fresh upload's own default.
+    if raw_stages:
+        enabled_stages = {str(k): bool(v) for k, v in raw_stages.items()}
+    else:
+        enabled_stages = source_meta.get("enabled_stages") or {
+            "pose": True, "hand_object": True, "object_detector": True,
+        }
+
+    try:
+        new_analysis_id = service.resubmit_job(
+            analysis_id, backend_keys=backend_keys, enabled_stages=enabled_stages,
+            detector_confidence=conf,
+        )
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Original video not found for this analysis")
+
+    return {
+        "analysis_id": new_analysis_id,
+        "source_analysis_id": analysis_id,
+        "status": "QUEUED",
+        "message": "Re-run started.",
+    }
 
 
 @router.get("/{analysis_id}")
@@ -255,6 +415,10 @@ async def get_analysis_details(analysis_id: str):
         "summary": summary,
         "events": events,
         "report_md": report_md,
+        # Phase D: [] for any job before this phase, or one whose
+        # object-detector stage was disabled — the frontend renders no
+        # per-model tabs in either case, same as today.
+        "detector_backends": _get_job_detector_backends(analysis_id),
     }
 
 
@@ -278,6 +442,42 @@ async def get_analysis_timeline(analysis_id: str, limit: int = 5000, offset: int
             rows.append(row)
 
     return {"total_rows": len(rows), "offset": offset, "limit": limit, "rows": rows}
+
+
+def _get_job_detector_backends(analysis_id: str) -> list:
+    """Phase D: the backend list a job actually ran with (snapshotted once
+    at job start by pipeline.py, written immediately so even a cancelled
+    job has it) — `[{"key","name","primary"}, ...]`, or `[]` for a job
+    that predates this phase, or one whose object-detector stage was
+    disabled. Used to validate a `?backend=` query param against what
+    this SPECIFIC job actually ran, not whatever Settings says right now
+    (which may have changed since)."""
+    service = get_analysis_service()
+    analysis_dir = service.job_store.get_analysis_dir(analysis_id)
+    path = analysis_dir / "data" / "detector_backends.json"
+    if not path.is_file():
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+
+def _resolve_backend_param(analysis_id: str, backend: Optional[str]) -> tuple:
+    """Shared validation for the `?backend=` param on the video/object-
+    detections endpoints below. Returns (is_primary, backend_key) —
+    `backend=None` (the default, and every pre-Phase-D job) means "use
+    the legacy unsuffixed file," which is also what a job's own PRIMARY
+    backend already writes to. Raises 404 if `backend` names a key this
+    specific job never ran."""
+    if backend is None:
+        return True, None
+    backends = _get_job_detector_backends(analysis_id)
+    matches = [b for b in backends if b.get("key") == backend]
+    if not matches:
+        raise HTTPException(status_code=404, detail=f"This analysis did not run backend '{backend}'")
+    return bool(matches[0].get("primary")), backend
 
 
 def _read_job_json_artifact(analysis_id: str, filename: str, label: str) -> list:
@@ -315,10 +515,16 @@ async def get_analysis_contact_events(analysis_id: str):
 
 
 @router.get("/{analysis_id}/object-detections")
-async def get_analysis_object_detections(analysis_id: str):
+async def get_analysis_object_detections(analysis_id: str, backend: Optional[str] = None):
     """Per-job industrial object detections (LEVEL 6) — normalized
-    ObjectDetectionRecord dicts."""
-    return {"items": _read_job_json_artifact(analysis_id, "object_detections.json", "Object detections")}
+    ObjectDetectionRecord dicts. Phase D: pass `?backend=<key>` to read a
+    specific non-primary backend's own results (each detection's
+    detected_by is always exactly that one key — this endpoint never
+    merges across models); omit it for the legacy/primary file, same as
+    every job before this phase."""
+    is_primary, key = _resolve_backend_param(analysis_id, backend)
+    filename = "object_detections.json" if is_primary else f"object_detections_{key}.json"
+    return {"items": _read_job_json_artifact(analysis_id, filename, "Object detections")}
 
 
 @router.get("/{analysis_id}/video")
@@ -326,16 +532,25 @@ async def stream_annotated_video(
     analysis_id: str,
     range: Optional[str] = Header(None),
     kind: str = Query("pose", pattern="^(pose|objects)$"),
+    backend: Optional[str] = None,
 ):
     """
     Streams an output video with HTTP 206 Partial Content Range support to
     ensure seamless HTML5 video player seeking. `kind=pose` (default) is the
     body/pose-skeleton video; `kind=objects` is the object-detection-only
-    video — both come from the same upload/job.
+    video — both come from the same upload/job. Phase D: when `kind=objects`,
+    an optional `backend=<key>` selects a specific non-primary model's own
+    video (validated against what this job actually ran); omitted, it's the
+    legacy/primary file, same as every job before this phase. `backend` is
+    ignored for `kind=pose` — there's only ever one pose video per job.
     """
     service = get_analysis_service()
     analysis_dir = service.job_store.get_analysis_dir(analysis_id)
-    filename = "annotated.mp4" if kind == "pose" else "objects.mp4"
+    if kind == "pose":
+        filename = "annotated.mp4"
+    else:
+        is_primary, key = _resolve_backend_param(analysis_id, backend)
+        filename = "objects.mp4" if is_primary else f"objects_{key}.mp4"
     video_path = analysis_dir / "output" / filename
 
     # Fallback to original input if annotated not ready (objects.mp4 has no
@@ -421,6 +636,14 @@ async def download_artifact(analysis_id: str, artifact: str):
         "timeline": (analysis_dir / "data" / "timeline.csv", "timeline.csv", "text/csv"),
         "report": (analysis_dir / "report" / "report.md", "report.md", "text/markdown"),
     }
+    # Phase D: every non-primary backend this job actually ran gets its own
+    # downloadable video, same as "objects" already is for the primary one.
+    for b in _get_job_detector_backends(analysis_id):
+        if not b.get("primary"):
+            key = b["key"]
+            artifact_map[f"objects_{key}"] = (
+                analysis_dir / "output" / f"objects_{key}.mp4", f"objects_{key}.mp4", "video/mp4",
+            )
 
     if artifact not in artifact_map:
         raise HTTPException(status_code=400, detail=f"Invalid artifact '{artifact}'. Choose from: {list(artifact_map.keys())}")

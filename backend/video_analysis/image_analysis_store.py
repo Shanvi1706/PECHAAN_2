@@ -29,10 +29,21 @@ def save_result(
     original_bytes: bytes,
     original_ext: str,
     result: Dict[str, Any],
+    source_analysis_id: Optional[str] = None,
+    detector_backends: Optional[List[str]] = None,
+    detector_confidence: Optional[float] = None,
 ) -> str:
     """Persists one analyze_image() result: the original upload, the
     annotated PNG (decoded from result's base64), and a meta.json with
-    the structured detections + timestamps. Returns the new analysis_id."""
+    the structured detections + timestamps. Returns the new analysis_id.
+
+    Phase H: `source_analysis_id` (set only on a re-run, for provenance)
+    and `detector_backends` (which backend(s) this analysis actually ran,
+    when an explicit selection was made) are optional extra meta fields —
+    a schema-less dict, so adding them needs no migration. Phase J:
+    `detector_confidence` is the same kind of optional extra, recording
+    the confidence threshold this analysis actually used when it was
+    explicitly overridden."""
     now = datetime.datetime.now()
     analysis_id = f"{now.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
     d = _dir(analysis_id)
@@ -53,6 +64,12 @@ def save_result(
         "hand_object_detections": result.get("hand_object_detections", []),
         "object_detections": result.get("object_detections", []),
     }
+    if source_analysis_id:
+        meta["source_analysis_id"] = source_analysis_id
+    if detector_confidence is not None:
+        meta["detector_confidence"] = detector_confidence
+    if detector_backends is not None:
+        meta["detector_backends"] = detector_backends
     (d / "meta.json").write_text(json.dumps(meta, indent=2))
     return analysis_id
 

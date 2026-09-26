@@ -37,7 +37,7 @@ from ..config import (
     get_hand_object_enabled, get_hand_object_interval,
     get_contact_min_event_seconds, get_contact_merge_gap_seconds,
     get_object_detector_enabled, get_object_detector_interval, get_object_detector_confidence,
-    get_custom_detection_prompts,
+    get_effective_detection_prompts,
     get_reid_enabled, get_reid_interval, get_handoff_min_confidence,
     get_factory_state_min_segment_seconds, get_factory_state_unknown_grace_seconds,
     get_factory_state_min_confidence,
@@ -1497,7 +1497,7 @@ class CameraSource:
             return
         try:
             self._object_detector_last_run = now_t
-            prompts = get_custom_detection_prompts()
+            prompts = get_effective_detection_prompts()
             confidence = get_object_detector_confidence()
             all_records = []
             for backend_key, detector in active_live:
@@ -3010,6 +3010,14 @@ class CameraManager:
         live_faces  = []
         live_activity = []
         live_objects = []
+        # Phase L: which station(s) currently have at least one worker
+        # inside them, right now — derived from live_station_context (LEVEL
+        # 7, already computed every tick by _run_station_context_cycle, but
+        # never surfaced past this class until now). Station ids are the
+        # Station table's own primary key, unique across every camera, so a
+        # flat set (not grouped per camera) is all the Live Feed overlay
+        # needs to color a zone green.
+        occupied_station_ids = set()
         for sid, src in self._sources.items():
             for f in src.live_faces:
                 live_faces.append({**f, 'camera': src.label, 'camera_id': sid})
@@ -3026,6 +3034,9 @@ class CameraManager:
                 if o.get('class_label') == 'person':
                     continue
                 live_objects.append({**o, 'camera': src.label, 'camera_id': sid})
+            for c in getattr(src, 'live_station_context', []):
+                if c.get('station_id') is not None:
+                    occupied_station_ids.add(c['station_id'])
 
         # Report the *real* active execution provider and threshold rather than
         # static config, so Super-Admin sees whether the GPU is actually in use.
@@ -3050,6 +3061,7 @@ class CameraManager:
             'live_objects':   live_objects,
             'pose_enabled':   get_pose_enabled(),
             'object_detector_enabled': get_object_detector_enabled(),
+            'occupied_station_ids': sorted(occupied_station_ids),
         }
 
     def _position(self, sid: int) -> int:
