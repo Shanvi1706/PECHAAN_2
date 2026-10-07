@@ -3,7 +3,7 @@ import os
 import time
 from collections import deque
 from pathlib import Path
-from typing import Callable, Optional, Dict, Any, List
+from typing import Callable, Optional, Dict, Any, List, Tuple
 import cv2
 import numpy as np
 
