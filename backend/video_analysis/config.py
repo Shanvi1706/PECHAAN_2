@@ -6,10 +6,28 @@ from typing import List, Optional
 import yaml
 
 
+def _default_pose_weights() -> str:
+    """Absolute, not relative — see _default_object_detector_model_path()'s
+    docstring below for why a bare 'models/...' string is wrong here."""
+    try:
+        from ..config import POSE_ENGINES
+        return POSE_ENGINES['yolov8m']['file']
+    except Exception:
+        return "models/yolov8m-pose.pt"
+
+
+def _default_pose_weights_fallback() -> str:
+    try:
+        from ..config import POSE_ENGINES
+        return POSE_ENGINES['yolov8n']['file']
+    except Exception:
+        return "models/yolov8n-pose.pt"
+
+
 @dataclass
 class ModelConfig:
-    pose_weights: str = "models/yolov8m-pose.pt"
-    pose_weights_fallback: str = "models/yolov8n-pose.pt"
+    pose_weights: str = field(default_factory=_default_pose_weights)
+    pose_weights_fallback: str = field(default_factory=_default_pose_weights_fallback)
     device: str = "auto"
     imgsz: int = 960
     imgsz_cpu: int = 640
@@ -112,8 +130,9 @@ def _default_object_detector_model_path() -> str:
     detection (is_available() returns False, the cycle no-ops with no
     error logged) whenever this backend is started from anywhere other
     than the repo root. backend/config.py's own OBJECT_DETECTOR_MODEL_PATH
-    already gets this right (derived from BASE_DIR); mirrored here rather
-    than duplicated as a second literal that can drift out of sync."""
+    already gets this right (derived from DOWNLOADABLE_MODEL_DIR); mirrored
+    here rather than duplicated as a second literal that can drift out of
+    sync."""
     try:
         from ..config import OBJECT_DETECTOR_MODEL_PATH
         return OBJECT_DETECTOR_MODEL_PATH

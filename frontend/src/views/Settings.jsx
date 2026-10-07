@@ -344,6 +344,42 @@ export default function Settings() {
     setPoseEngineSaving(false)
   }
 
+  /* ── Models — Settings → Models (on-demand downloads) ────────────────────── */
+  const [models, setModels] = useState([])
+  const [modelActionBusy, setModelActionBusy] = useState({})   // {id: true} while a download/delete request is in flight
+
+  const loadModels = useCallback(async () => {
+    try {
+      const r = await fetch('/api/system/models')
+      if (r.ok) setModels(await r.json())
+    } catch {}
+  }, [])
+
+  const startModelDownload = async (id) => {
+    setModelActionBusy(b => ({ ...b, [id]: true }))
+    try {
+      await fetch(`/api/system/models/${id}/download`, { method: 'POST' })
+      await loadModels()
+    } catch {}
+    setModelActionBusy(b => ({ ...b, [id]: false }))
+  }
+
+  const deleteModelFile = async (id) => {
+    setModelActionBusy(b => ({ ...b, [id]: true }))
+    try {
+      await fetch(`/api/system/models/${id}`, { method: 'DELETE' })
+      await loadModels()
+    } catch {}
+    setModelActionBusy(b => ({ ...b, [id]: false }))
+  }
+
+  const modelsDownloading = models.some(m => m.status === 'downloading')
+  useEffect(() => {
+    if (!modelsDownloading) return
+    const t = setInterval(loadModels, 1500)
+    return () => clearInterval(t)
+  }, [modelsDownloading, loadModels])
+
   /* ── LEVEL 16: Pipeline / Sampling / Intelligence / Compute settings ────── */
   const [pipelineSettings, setPipelineSettings] = useState(null)
   const [samplingSettings, setSamplingSettings] = useState(null)
@@ -557,13 +593,14 @@ export default function Settings() {
     loadSamplingSettings()
     loadIntelligenceSettings()
     loadSchedulerSettings()
+    loadModels()
 
     // Poll lightweight runtime endpoint (no subprocess) every 5s
     const rtTimer = setInterval(loadRuntime, 5000)
     // Refresh hardware info (includes nvidia-smi / WMI) less often — every 30s
     const hwTimer = setInterval(loadHwInfo, 30000)
     return () => { clearInterval(rtTimer); clearInterval(hwTimer) }
-  }, [loadRuntime, loadHwInfo, loadRetention, loadPoseSettings, loadPipelineSettings, loadDetectorBackends, loadSamplingSettings, loadIntelligenceSettings, loadSchedulerSettings])
+  }, [loadRuntime, loadHwInfo, loadRetention, loadPoseSettings, loadPipelineSettings, loadDetectorBackends, loadSamplingSettings, loadIntelligenceSettings, loadSchedulerSettings, loadModels])
 
   /* ── Admin page access (cyberjoar controls what admins can see) ────────────── */
   const handleFeatureToggle = async (id, val) => {
@@ -661,15 +698,20 @@ export default function Settings() {
           } 
         }
 
-        @keyframes saved-in { 
-          from { 
-            opacity: 0; 
+        @keyframes saved-in {
+          from {
+            opacity: 0;
             transform: translateX(-8px);
-          } 
-          to { 
-            opacity: 1; 
+          }
+          to {
+            opacity: 1;
             transform: translateX(0);
-          } 
+          }
+        }
+
+        @keyframes models-indeterminate {
+          0%   { transform: translateX(-100%); }
+          100% { transform: translateX(350%); }
         }
 
         @keyframes button-press {
@@ -1037,6 +1079,86 @@ export default function Settings() {
                 )}
               </div>
             )}
+          </div>
+        </Section>
+
+        {/* ── Models (on-demand downloads) ─────────────────────────────────── */}
+        <Section title="Models" delay={0.11}>
+          <div style={{ padding: '16px 20px' }}>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-subtle)', marginBottom: '14px', lineHeight: 1.5 }}>
+              Face recognition and the default pose engine ship with the app. Everything below is optional —
+              download only what your deployment actually uses, to keep the install small.
+            </div>
+            {['pose', 'object', 'vehicle', 'reid'].map(cat => {
+              const items = models.filter(m => m.category === cat)
+              if (!items.length) return null
+              const catLabel = { pose: 'Pose Detection', object: 'Object Detection', vehicle: 'Vehicle Intelligence', reid: 'Cross-Camera Re-ID' }[cat]
+              return (
+                <div key={cat} style={{ marginBottom: '16px' }}>
+                  <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-subtle)', marginBottom: '6px' }}>
+                    {catLabel}
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {items.map(m => {
+                      const busy = !!modelActionBusy[m.id]
+                      const downloading = m.status === 'downloading'
+                      return (
+                        <div key={m.id} style={{
+                          display: 'flex', alignItems: 'center', gap: '12px',
+                          padding: '10px 14px', borderRadius: '10px',
+                          background: 'var(--surface-2)', border: '1px solid var(--border)',
+                        }}>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text)' }}>{m.label}</div>
+                            <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: '2px' }}>{m.description}</div>
+                            {downloading && (
+                              <div style={{ marginTop: '6px', height: '5px', borderRadius: '3px', background: 'var(--surface-3)', overflow: 'hidden', maxWidth: '220px' }}>
+                                <div style={{
+                                  height: '100%', borderRadius: '3px', background: 'var(--accent)',
+                                  width: m.progress_known ? `${m.progress}%` : '40%',
+                                  animation: m.progress_known ? 'none' : 'models-indeterminate 1.2s ease-in-out infinite',
+                                }} />
+                              </div>
+                            )}
+                            {m.status === 'error' && (
+                              <div style={{ fontSize: '0.7rem', color: 'var(--danger)', marginTop: '3px', fontWeight: 600 }}>
+                                Download failed{m.error ? `: ${m.error}` : ''}
+                              </div>
+                            )}
+                          </div>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-subtle)', fontWeight: 600, flexShrink: 0, minWidth: '54px', textAlign: 'right' }}>
+                            {m.present ? `${m.size_mb} MB` : `~${m.approx_size_mb} MB`}
+                          </div>
+                          {m.present ? (
+                            <>
+                              <span style={{
+                                fontSize: '0.66rem', fontWeight: 800, padding: '3px 9px', borderRadius: '999px',
+                                background: 'var(--success-soft)', color: 'var(--success)', border: '1px solid var(--success)',
+                                flexShrink: 0,
+                              }}>✓ Downloaded</span>
+                              <button onClick={() => deleteModelFile(m.id)} disabled={busy} style={{
+                                fontSize: '0.7rem', fontWeight: 700, padding: '5px 10px', borderRadius: '7px', cursor: busy ? 'default' : 'pointer',
+                                background: 'var(--danger-soft)', color: 'var(--danger)', border: '1px solid var(--danger)', flexShrink: 0,
+                                opacity: busy ? 0.6 : 1,
+                              }}>Remove</button>
+                            </>
+                          ) : (
+                            <button onClick={() => startModelDownload(m.id)} disabled={busy || downloading} style={{
+                              fontSize: '0.7rem', fontWeight: 800, padding: '6px 12px', borderRadius: '7px',
+                              cursor: (busy || downloading) ? 'default' : 'pointer',
+                              background: downloading ? 'var(--surface-3)' : 'var(--accent)',
+                              color: downloading ? 'var(--text-subtle)' : '#fff', border: 'none', flexShrink: 0,
+                            }}>
+                              {downloading ? (m.progress_known ? `${m.progress}%` : 'Downloading…') : (m.status === 'error' ? 'Retry' : '⬇ Download')}
+                            </button>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })}
           </div>
         </Section>
 

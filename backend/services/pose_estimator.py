@@ -11,6 +11,7 @@ with dynamic output shapes. RTMPose uses best available provider.
 import threading
 import time
 import os
+from pathlib import Path
 import cv2
 import numpy as np
 import onnxruntime as ort
@@ -392,14 +393,17 @@ _yolo_lock = threading.Lock()
 
 def _get_yolo_pose(engine: str):
     """Load + cache a YOLOv8-pose model per weight file (shared across cameras)."""
-    from ..config import POSE_ENGINES, BASE_DIR
-    rel = POSE_ENGINES.get(engine, POSE_ENGINES['yolov8n'])['file']
+    from ..config import POSE_ENGINES
+    # POSE_ENGINES[...]['file'] is already an absolute path for yolov8n/yolov8m
+    # (built from DOWNLOADABLE_MODEL_DIR in config.py) — joining it against
+    # BASE_DIR here used to silently break the moment this backend wasn't
+    # launched from the repo root (a packaged/frozen build, for instance).
+    path = Path(POSE_ENGINES.get(engine, POSE_ENGINES['yolov8n'])['file'])
     with _yolo_lock:
         if engine in _yolo_models:
             return _yolo_models[engine]
         try:
             from ultralytics import YOLO
-            path = (BASE_DIR / rel)
             if not path.is_file():
                 logger.error(f'YOLO pose weights not found: {path}')
                 _yolo_models[engine] = None

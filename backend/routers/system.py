@@ -26,6 +26,10 @@ GET  /api/system/intelligence-settings — handoff/contact/factory-state thresho
 POST /api/system/intelligence-settings
 GET  /api/system/scheduler-settings    — resource_scheduler pressure thresholds + cooldown
 POST /api/system/scheduler-settings
+
+GET    /api/system/models              — on-demand model catalog + download status
+POST   /api/system/models/{id}/download — start a download (services/model_catalog.py)
+DELETE /api/system/models/{id}          — remove a downloaded model
 """
 
 import asyncio
@@ -737,6 +741,42 @@ def _check_memory() -> dict:
     from ..services import memory_watchdog
     trend = memory_watchdog.get_trend()
     return {'ok': trend['trend'] != 'growing', **trend}
+
+
+# ── Models — Settings → Models (on-demand downloads) ──────────────────────────
+
+@router.get('/models')
+async def list_downloadable_models():
+    """Status of every optional, on-demand-downloadable model (pose/object/
+    vehicle/reid checkpoints) — present/missing, size, and live download
+    progress if one is in flight. Polled by Settings while a download runs."""
+    from ..services import model_catalog
+    return model_catalog.list_models()
+
+
+@router.post('/models/{model_id}/download')
+async def download_model(model_id: str):
+    """Start (or report the status of an already-running) download for one
+    model. Runs in a background thread — poll GET /api/system/models for
+    progress."""
+    from ..services import model_catalog
+    try:
+        return model_catalog.start_download(model_id)
+    except KeyError:
+        raise HTTPException(404, f'Unknown model id: {model_id}')
+
+
+@router.delete('/models/{model_id}')
+async def delete_downloaded_model(model_id: str):
+    """Remove a downloaded model's file to free disk space."""
+    from ..services import model_catalog
+    try:
+        model_catalog.delete_model(model_id)
+    except KeyError:
+        raise HTTPException(404, f'Unknown model id: {model_id}')
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc))
+    return {'ok': True}
 
 
 @router.get('/health')

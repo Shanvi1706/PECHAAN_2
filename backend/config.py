@@ -113,11 +113,20 @@ FRONTEND_DIST = RESOURCE_DIR / 'frontend' / 'dist'   # built React SPA; main.py'
 STORAGE_DIR  = DATA_DIR / 'storage'
 INSTANCE_DIR = DATA_DIR / 'instance'
 LOG_DIR      = DATA_DIR / 'logs'
+# Writable, per-user home for models the user downloads on demand from
+# Settings → Models (see services/model_catalog.py) — everything EXCEPT the
+# bundled face-recognition pack and the default pose engine, which stay on
+# the read-only MODEL_DIR above. In dev this is the same physical models/
+# folder as MODEL_DIR (DATA_DIR == BASE_DIR), so nothing changes locally;
+# only a frozen/packaged build sees the two diverge (MODEL_DIR → read-only
+# RESOURCE_DIR, this → writable DATA_DIR).
+DOWNLOADABLE_MODEL_DIR = DATA_DIR / 'models'
 
-os.makedirs(MODEL_DIR,    exist_ok=True)
-os.makedirs(STORAGE_DIR,  exist_ok=True)
-os.makedirs(INSTANCE_DIR, exist_ok=True)
-os.makedirs(LOG_DIR,      exist_ok=True)
+os.makedirs(MODEL_DIR,              exist_ok=True)
+os.makedirs(DOWNLOADABLE_MODEL_DIR, exist_ok=True)
+os.makedirs(STORAGE_DIR,            exist_ok=True)
+os.makedirs(INSTANCE_DIR,           exist_ok=True)
+os.makedirs(LOG_DIR,                exist_ok=True)
 
 # ── Database ──────────────────────────────────────────────────────────────────
 _db_path     = (INSTANCE_DIR / 'app.db').resolve()
@@ -209,7 +218,7 @@ CONTACT_MERGE_GAP_SECONDS = float(os.getenv('CONTACT_MERGE_GAP_SECONDS', '2.0'))
 # custom-trained checkpoint with real industrial classes (once one exists)
 # is still just this path changing, not a code change. See LEVEL6_STATUS.md.
 OBJECT_DETECTOR_ENABLED  = os.getenv('OBJECT_DETECTOR_ENABLED', 'false').lower() == 'true'
-OBJECT_DETECTOR_MODEL_PATH = os.getenv('OBJECT_DETECTOR_MODEL_PATH', str(MODEL_DIR / 'object_detector' / 'yolov8s-worldv2.pt'))
+OBJECT_DETECTOR_MODEL_PATH = os.getenv('OBJECT_DETECTOR_MODEL_PATH', str(DOWNLOADABLE_MODEL_DIR / 'object_detector' / 'yolov8s-worldv2.pt'))
 # Only consulted when OBJECT_DETECTOR_MODEL_PATH is a YOLO-World checkpoint
 # (filename contains "world") — ignored by a plain YOLO checkpoint, which
 # always reports its own fixed training classes instead. Edit this list (an
@@ -289,7 +298,7 @@ OPEN_VOCAB_DETECTOR = os.getenv('OPEN_VOCAB_DETECTOR', 'yolo_world')  # yoloe | 
 # same require-a-local-file convention as OBJECT_DETECTOR_MODEL_PATH, kept
 # offline-friendly rather than falling back to ultralytics' own
 # auto-download-on-first-use behavior.
-OPEN_VOCAB_YOLOE_MODEL_PATH = os.getenv('OPEN_VOCAB_YOLOE_MODEL_PATH', str(MODEL_DIR / 'object_detector' / 'yoloe-11s-seg.pt'))
+OPEN_VOCAB_YOLOE_MODEL_PATH = os.getenv('OPEN_VOCAB_YOLOE_MODEL_PATH', str(DOWNLOADABLE_MODEL_DIR / 'object_detector' / 'yoloe-11s-seg.pt'))
 
 # ── Named-object re-identification (ad-hoc, post-LEVEL 16) ───────────────────
 # Off by default, same convention as HAND_OBJECT_ENABLED/OBJECT_DETECTOR_ENABLED.
@@ -326,7 +335,7 @@ def set_object_naming_interval(v: float) -> None:
 # checkpoint at REID_MODEL_PATH is downloaded on first use if missing (see
 # adapters/reid_extractor.py) — not committed, same as every other model file.
 REID_ENABLED = os.getenv('REID_ENABLED', 'false').lower() == 'true'
-REID_MODEL_PATH = os.getenv('REID_MODEL_PATH', str(MODEL_DIR / 'reid' / 'osnet_x0_25_msmt17.pth'))
+REID_MODEL_PATH = os.getenv('REID_MODEL_PATH', str(DOWNLOADABLE_MODEL_DIR / 'reid' / 'osnet_x0_25_msmt17.pth'))
 # Seconds between re-extracting an appearance embedding for the SAME worker
 # while they dwell inside a handoff zone — avoids wasted repeated inference,
 # mirrors HAND_OBJECT_INTERVAL.
@@ -443,8 +452,8 @@ def set_smoking_enabled(v: bool) -> None:
 #   'yolov8n'  = YOLOv8-n Pose (ultralytics)        — light YOLO fallback
 POSE_ENGINES = {
     'rtmpose': {'label': 'RTMPose-m (fast)',        'file': 'models/pose/rtmpose_m.onnx'},
-    'yolov8m': {'label': 'YOLOv8-m Pose (accurate)', 'file': 'models/yolov8m-pose.pt'},
-    'yolov8n': {'label': 'YOLOv8-n Pose (light)',    'file': 'models/yolov8n-pose.pt'},
+    'yolov8m': {'label': 'YOLOv8-m Pose (accurate)', 'file': str(DOWNLOADABLE_MODEL_DIR / 'yolov8m-pose.pt')},
+    'yolov8n': {'label': 'YOLOv8-n Pose (light)',    'file': str(DOWNLOADABLE_MODEL_DIR / 'yolov8n-pose.pt')},
 }
 POSE_ENGINE_DEFAULT = os.getenv('POSE_ENGINE', 'rtmpose').lower()
 

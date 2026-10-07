@@ -13,13 +13,23 @@ from pathlib import Path
 from typing import List
 
 
+def _default_model_path() -> str:
+    """Absolute, not relative — a bare 'models/yolo11n.pt' string resolves
+    against the process's CWD at runtime, which breaks the moment this
+    backend isn't launched from the repo root (see the identical fix in
+    video_analysis/config.py). Downloadable from Settings → Models
+    ('vehicle-yolo11n' in services/model_catalog.py) if missing."""
+    try:
+        from ..config import DOWNLOADABLE_MODEL_DIR
+        return str(DOWNLOADABLE_MODEL_DIR / 'yolo11n.pt')
+    except Exception:
+        return "models/yolo11n.pt"
+
+
 @dataclass
 class VehicleAnalysisConfig:
     storage_root: str = "storage/vehicle_analyses"
-    # models/yolov8n-pose.pt already lives at this same top-level models/
-    # dir (backend/config.py's POSE_MODELS['yolov8n']) — mirrored here.
-    # ultralytics auto-downloads this checkpoint on first use if absent.
-    model_path: str = "models/yolo11n.pt"
+    model_path: str = field(default_factory=_default_model_path)
     # COCO class indices: 2=car, 3=motorcycle, 5=bus, 7=truck.
     vehicle_classes: List[int] = field(default_factory=lambda: [2, 3, 5, 7])
     # 0.35 (the original default) measurably under-detects: on real aerial/
