@@ -135,13 +135,14 @@ function stopBackend() {
 // ── Windows ───────────────────────────────────────────────────────────────────
 function createLoadingWindow() {
   loadingWindow = new BrowserWindow({
-    width: 420,
-    height: 320,
+    width: 480,
+    height: 360,
     frame: false,
+    transparent: true,   // frosted-glass panel is drawn by loading.html's CSS
+    hasShadow: false,    // the panel draws its own soft shadow
     resizable: false,
     center: true,
     show: true,
-    backgroundColor: '#0b1220',
     icon: path.join(__dirname, 'icons', 'logo.ico'),
     webPreferences: { contextIsolation: true },
   });

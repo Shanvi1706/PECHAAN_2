@@ -1,4 +1,4 @@
-<#
+﻿<#
 ================================================================================
  build_windows.ps1  —  Build the offline Pehchan Windows installer
 ================================================================================
@@ -56,6 +56,10 @@ foreach ($pack in 'buffalo_sc', 'buffalo_l') {
     if (-not (Test-Path $srcPack) -and (Test-Path $srcZip)) {
         Write-Host "  $pack folder missing; extracting $pack.zip ..."
         Expand-Archive -Path $srcZip -DestinationPath $srcPack -Force
+    }
+    if (-not (Test-Path $srcPack) -and $pack -ne 'buffalo_sc') {
+        Write-Host "  $pack not found locally - skipping (optional; buffalo_sc is the bundled default)."
+        continue
     }
     if (-not (Test-Path $srcPack)) {
         throw @"

@@ -16,29 +16,46 @@
     }
 
     html, body {
-      margin: 0; 
+      margin: 0;
       height: 100%;
-      background: var(--bg-color);
-      background-image: var(--bg-gradient);
+      background: transparent;   /* window is transparent; .panel is the visible glass */
       color: var(--text-main);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      overflow: hidden; 
+      overflow: hidden;
       user-select: none;
       -webkit-font-smoothing: antialiased;
     }
 
+    body { padding: 14px; box-sizing: border-box; }
+
+    /* Liquid-glass panel: frosted blur is limited to what's inside this window
+       (Windows has no behind-window blur without native modules). */
+    .panel {
+      height: 100%;
+      box-sizing: border-box;
+      border-radius: 20px;
+      background:
+        radial-gradient(circle at 20% 0%, rgba(37, 99, 235, 0.22), transparent 55%),
+        radial-gradient(circle at 90% 100%, rgba(6, 182, 212, 0.18), transparent 55%),
+        rgba(20, 20, 30, 0.55);
+      backdrop-filter: blur(24px) saturate(160%);
+      -webkit-backdrop-filter: blur(24px) saturate(160%);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    }
+
     .wrap {
-      height: 100%; 
-      display: flex; 
+      height: 100%;
+      display: flex;
       flex-direction: column;
-      align-items: center; 
-      justify-content: center; 
-      gap: 28px;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
     }
 
     .logo {
-      width: 150px; 
-      height: 150px; 
+      width: 120px; 
+      height: 120px; 
       /* Removed box-shadow to eliminate the box effect behind the logo */
       border-radius: 24px;
       object-fit: contain;
@@ -128,11 +145,11 @@
   </style>
 </head>
 <body>
-  <div class="wrap">
+  <div class="panel"><div class="wrap">
     <img class="logo" src="icons/logo.png" alt="PECHAAN" />
     <div class="name">PECHAAN</div>
     <div class="bar"><i></i></div>
     <div class="sub">Starting the recognition engine…</div>
-  </div>
+  </div></div>
 </body>
 </html>

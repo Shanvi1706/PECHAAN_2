@@ -1,4 +1,4 @@
-# Run this script as ADMINISTRATOR to deploy the fixed backend
+﻿# Run this script as ADMINISTRATOR to deploy the fixed backend
 # Right-click → "Run with PowerShell (Admin)"
 
 $src = "C:\Users\kinsh\Downloads\Cyberjoar AI\PECHAAN\windows-exe\build\dist\pehchan-backend"

@@ -40,7 +40,6 @@ ENTRY = os.path.join(BUILD_DIR, 'run_server.py')
 datas = [
     (os.path.join(BUILD_DIR, 'frontend', 'dist'),        os.path.join('frontend', 'dist')),
     (os.path.join(BUILD_DIR, 'models', 'buffalo_sc'),    os.path.join('models', 'buffalo_sc')),
-    (os.path.join(BUILD_DIR, 'models', 'buffalo_l'),     os.path.join('models', 'buffalo_l')),
     # PECHAAN 2.0: Pose estimation models (live body-pose overlay)
     (os.path.join(BUILD_DIR, 'models', 'pose'),          os.path.join('models', 'pose')),
     # Staged by build_windows.ps1 from resources/default.env (".env" is git-ignored).
@@ -58,6 +57,10 @@ datas = [
 # backend/routers/system.py's /api/system/models endpoints). This keeps the
 # installer small; only the two models the app is useless without (face
 # recognition + the default pose engine, both in `datas` above) still ship.
+
+# buffalo_l is optional — only bundled if build_windows.ps1 staged it.
+if os.path.isdir(os.path.join(BUILD_DIR, 'models', 'buffalo_l')):
+    datas.append((os.path.join(BUILD_DIR, 'models', 'buffalo_l'), os.path.join('models', 'buffalo_l')))
 
 binaries = []
 hiddenimports = []

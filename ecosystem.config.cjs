@@ -21,7 +21,7 @@ module.exports = {
   apps: [
     {
       name: 'pechaan-backend',
-      script: './venv/bin/uvicorn',
+      script: process.platform === 'win32' ? './venv/Scripts/uvicorn.exe' : './venv/bin/uvicorn',
       args: 'backend.main:app --host 0.0.0.0 --port 8000',
       cwd: __dirname,
       instances: 1,
