@@ -1,0 +1,250 @@
+=====================================================
+                    PEHCHAAN - END USER LICENSE AGREEMENT
+=====================================================
+                    Copyright (c) 2026 CyberJoar AI
+                    All Rights Reserved.
+=====================================================
+
+PLEASE READ THIS END USER LICENSE AGREEMENT ("Agreement")
+CAREFULLY BEFORE INSTALLING OR USING PEHCHAAN (THE
+"SOFTWARE").
+
+This Agreement is a legal contract between you, either an
+individual or a single entity ("Licensee" or "you"), and
+CyberJoar AI ("CyberJoar", "we", "us", or "our") governing
+your use of the Software and any accompanying documentation.
+By clicking "I Agree", or by installing, copying, or otherwise
+using the Software, you accept and agree to be bound by the
+terms of this Agreement. If you do not agree to these terms,
+do not install and do not use the Software.
+
+
+1. DEFINITIONS
+--------------------------------------------------------------
+1.1  "Software" means the Pehchaan application, including its
+     installer, executable files, bundled AI models and
+     engines, sample data, and any accompanying documentation,
+     updates, or patches provided by CyberJoar.
+
+1.2  "License File" means the license.json file (or equivalent
+     electronic record) issued by CyberJoar that defines the
+     specific entitlements, edition, seat count, and term
+     applicable to your installation.
+
+1.3  "Device" means a single physical or virtual computer on
+     which the Software is installed and executed.
+
+
+2. GRANT OF LICENSE
+--------------------------------------------------------------
+2.1  Subject to your compliance with this Agreement and
+     payment of any applicable fees, CyberJoar grants you a
+     limited, non-exclusive, non-transferable,
+     non-sublicensable license to install and use the Software
+     in object-code form, on the number of Devices and for the
+     term specified in your License File, solely for your own
+     internal business or personal purposes.
+
+2.2  This license is not a sale. CyberJoar and its licensors
+     retain all right, title, and interest in and to the
+     Software.
+
+2.3  No license is granted to you in respect of any trademark,
+     trade name, or logo of CyberJoar, except as necessary to
+     identify the Software as provided by CyberJoar.
+
+
+3. LICENSE RESTRICTIONS
+--------------------------------------------------------------
+You shall not, and shall not permit any third party to:
+
+  (a) copy, reproduce, or distribute the Software beyond the
+      number of Devices or seats authorized in your License
+      File;
+
+  (b) reverse engineer, decompile, disassemble, or otherwise
+      attempt to derive the source code, underlying
+      algorithms, or trained models of the Software, except to
+      the extent such restriction is prohibited by applicable
+      law;
+
+  (c) modify, adapt, translate, or create derivative works
+      based on the Software;
+
+  (d) rent, lease, lend, sell, sublicense, assign, or
+      otherwise transfer the Software or your rights under
+      this Agreement to any third party;
+
+  (e) remove, obscure, or alter any copyright, trademark, or
+      other proprietary notices affixed to the Software;
+
+  (f) use the Software to build a competing product or
+      service; or
+
+  (g) circumvent or attempt to circumvent any licensing,
+      activation, or usage-limitation mechanism contained in
+      the Software.
+
+
+4. INTELLECTUAL PROPERTY OWNERSHIP
+--------------------------------------------------------------
+The Software, including all associated intellectual property
+rights (copyrights, patents, trade secrets, trademarks, and
+trained model weights), is and shall remain the sole and
+exclusive property of CyberJoar and its licensors. This
+Agreement does not grant you any rights to the Software other
+than those expressly set out herein.
+
+
+5. THIRD-PARTY AND OPEN-SOURCE COMPONENTS
+--------------------------------------------------------------
+The Software incorporates certain third-party and open-source
+components, including but not limited to InsightFace, ONNX
+Runtime, OpenCV, and FastAPI. Such components remain subject
+to their own respective license terms, copies of which are
+available upon request. Nothing in this Agreement limits your
+rights under, or grants you rights that supersede, the terms
+of any applicable open-source license.
+
+
+6. DATA, PRIVACY, AND BIOMETRIC INFORMATION
+--------------------------------------------------------------
+6.1  The Software is designed to operate entirely offline. It
+     does not transmit images, video, face embeddings, or
+     other personal data to CyberJoar or any third party, and
+     includes no telemetry or analytics reporting.
+
+6.2  All data processed by the Software, including biometric
+     face data, is stored locally on your Device(s). You are
+     solely responsible for securing that Device, for backing
+     up your data, and for complying with all applicable
+     data-protection and biometric-privacy laws in your
+     jurisdiction, including obtaining any consents required
+     from individuals whose data is processed.
+
+6.3  Further detail is provided in the accompanying
+     PRIVACY_POLICY.txt, which is incorporated into this
+     Agreement by reference.
+
+
+7. TERM AND TERMINATION
+--------------------------------------------------------------
+7.1  This Agreement is effective from the date you first
+     install or use the Software and continues for the term
+     specified in your License File (which may be perpetual),
+     unless terminated earlier in accordance with this
+     Section.
+
+7.2  CyberJoar may terminate this Agreement immediately upon
+     written notice if you breach any term of this Agreement
+     and fail to cure such breach within fifteen (15) days of
+     notice.
+
+7.3  Upon termination or expiry, you must immediately cease
+     all use of the Software, uninstall it from all Devices,
+     and destroy any copies in your possession. Sections 3, 4,
+     6, 9, 10, and 11 shall survive termination.
+
+
+8. UPDATES AND SUPPORT
+--------------------------------------------------------------
+CyberJoar may, at its discretion, make updates, patches, or
+new versions of the Software available to you. Unless
+otherwise agreed in writing, support and maintenance services
+are provided in accordance with the terms of your separate
+commercial agreement, if any, with CyberJoar.
+
+
+9. DISCLAIMER OF WARRANTY
+--------------------------------------------------------------
+EXCEPT AS EXPRESSLY SET OUT IN A SEPARATE WRITTEN AGREEMENT
+SIGNED BY CYBERJOAR, THE SOFTWARE IS PROVIDED "AS IS" AND "AS
+AVAILABLE", WITHOUT WARRANTY OF ANY KIND, WHETHER EXPRESS,
+IMPLIED, OR STATUTORY, INCLUDING WITHOUT LIMITATION THE
+IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. CYBERJOAR
+DOES NOT WARRANT THAT THE SOFTWARE WILL BE ERROR-FREE,
+UNINTERRUPTED, OR THAT ITS FACE RECOGNITION RESULTS WILL BE
+ACCURATE OR FIT FOR ANY PARTICULAR PURPOSE, INCLUDING SECURITY
+OR ACCESS-CONTROL APPLICATIONS.
+
+
+10. LIMITATION OF LIABILITY
+--------------------------------------------------------------
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT
+SHALL CYBERJOAR, ITS OFFICERS, EMPLOYEES, OR LICENSORS BE
+LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL,
+OR PUNITIVE DAMAGES, OR ANY LOSS OF PROFITS, REVENUE, DATA, OR
+GOODWILL, ARISING OUT OF OR RELATED TO YOUR USE OF OR
+INABILITY TO USE THE SOFTWARE, WHETHER BASED IN CONTRACT,
+TORT, STRICT LIABILITY, OR OTHERWISE, EVEN IF CYBERJOAR HAS
+BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGES. CYBERJOAR'S
+TOTAL AGGREGATE LIABILITY ARISING OUT OF THIS AGREEMENT SHALL
+NOT EXCEED THE AMOUNT ACTUALLY PAID BY YOU FOR THE SOFTWARE
+LICENSE IN THE TWELVE (12) MONTHS PRECEDING THE CLAIM.
+
+
+11. INDEMNIFICATION
+--------------------------------------------------------------
+You agree to indemnify and hold harmless CyberJoar from and
+against any claims, damages, liabilities, and expenses
+(including reasonable legal fees) arising out of your use of
+the Software in violation of this Agreement or applicable law,
+including claims relating to the collection or processing of
+biometric or personal data without appropriate consent or
+legal basis.
+
+
+12. COMPLIANCE WITH LAWS
+--------------------------------------------------------------
+You are solely responsible for using the Software in
+compliance with all applicable laws and regulations in your
+jurisdiction, including those governing biometric data
+collection and processing, workplace monitoring, video
+surveillance, and data protection. Use of the Software for any
+unlawful surveillance or discriminatory purpose is strictly
+prohibited.
+
+
+13. GOVERNING LAW AND DISPUTE RESOLUTION
+--------------------------------------------------------------
+This Agreement shall be governed by and construed in
+accordance with the laws of India, without regard to its
+conflict-of-laws principles. Any dispute arising out of or in
+connection with this Agreement shall be subject to the
+exclusive jurisdiction of the competent courts.
+
+
+14. GENERAL PROVISIONS
+--------------------------------------------------------------
+14.1 Entire Agreement. This Agreement, together with your
+     License File and the PRIVACY_POLICY.txt, constitutes the
+     entire agreement between you and CyberJoar regarding the
+     Software and supersedes all prior or contemporaneous
+     agreements, whether written or oral.
+
+14.2 Severability. If any provision of this Agreement is held
+     invalid or unenforceable, the remaining provisions shall
+     continue in full force and effect.
+
+14.3 No Waiver. The failure of CyberJoar to enforce any right
+     or provision of this Agreement shall not constitute a
+     waiver of such right or provision.
+
+14.4 Assignment. You may not assign or transfer this
+     Agreement, in whole or in part, without the prior written
+     consent of CyberJoar.
+
+
+15. CONTACT
+--------------------------------------------------------------
+CyberJoar AI
+Website:  https://cyberjoar.com/
+Email:    info@cyberjoar.com
+Phone :   +91 95409 23402
+
+=====================================================
+BY INSTALLING OR USING THE SOFTWARE, YOU ACKNOWLEDGE THAT YOU
+HAVE READ THIS AGREEMENT, UNDERSTAND IT, AND AGREE TO BE BOUND
+BY ITS TERMS.
+=====================================================

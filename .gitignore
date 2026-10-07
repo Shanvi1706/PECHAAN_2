@@ -69,9 +69,15 @@ frontend/.vite/
 frontend/build/
 
 # Packaged desktop apps (installer toolchains + builds — huge binaries)
+# windows-exe/ is intentionally NOT listed here: its packaging scripts/spec/
+# overrides/desktop (Electron wrapper) are real source that needs to travel
+# via git (e.g. to build the Windows .exe on a different machine) — only its
+# actual build output is ignored, via windows-exe/.gitignore (build/,
+# release/, desktop/node_modules/, desktop/dist/). A bare "desktop/" here
+# would also match windows-exe/desktop/ (gitignore patterns with no leading
+# slash match at any depth) and silently re-shadow that same source dir, so
+# it's dropped too — nothing at the repo root is currently named desktop/.
 linux-deb/
-windows-exe/
-desktop/
 *.jsc
 *.jsc.meta
 

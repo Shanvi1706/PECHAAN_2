@@ -1,0 +1,50 @@
+# ── Build-only requirements for the Windows offline .exe ──────────────────────
+# Mirrors the project's root requirements.txt.
+# Uses onnxruntime-gpu (CUDA 12.x) so the frozen bin can use NVIDIA GPUs.
+# On machines without an NVIDIA GPU the AI models fall back to CPU.
+#
+# Install into the build venv on Windows, IN TWO STEPS (torch's CPU-only wheel
+# must come from its own index, or plain `pip install torch` resolves the
+# default CUDA-bundled build — several GB larger than needed here; this app's
+# GPU path goes through onnxruntime-gpu above, not torch):
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+#   pip install -r packaging/requirements-build.txt
+
+fastapi
+uvicorn[standard]
+sqlalchemy
+alembic
+pydantic
+opencv-python
+onnxruntime-gpu
+insightface
+python-multipart
+pillow
+pillow-heif
+numpy
+python-dotenv
+psutil
+pygrabber
+comtypes
+
+# Export / reporting
+openpyxl
+reportlab
+matplotlib
+
+# Vehicle Intelligence (backend/vehicle_intel/) + offline Analyse Video pose
+# model (backend/video_analysis/detector.py) + live face re-ID tracking
+# (backend/services/byte_face_tracker.py) — all three need ultralytics, which
+# needs torch. torch/torchvision are installed separately above (CPU wheel);
+# don't add them to this file or pip may re-resolve the CUDA build.
+ultralytics
+lapx
+
+# Grounding DINO object-detector backend (backend/services/adapters/
+# grounding_dino_adapter.py) — one of the three selectable detection models
+# in Settings > Detection Models.
+transformers
+
+# Packaging toolchain
+pyinstaller>=6.6
+Cython

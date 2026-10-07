@@ -1,0 +1,7 @@
+Pehchan — Offline Desktop Edition
+Version:      1.2.6
+Edition:      Desktop (Windows x64, offline)
+Engine:       FastAPI + InsightFace (SCRFD + ArcFace), ONNX Runtime (CPU)
+Models:       buffalo_sc, buffalo_l (bundled)
+Build date:   2026-07-19
+Vendor:       CyberJoar AI

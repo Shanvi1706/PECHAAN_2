@@ -1,0 +1,53 @@
+{
+  "license": {
+    "licenseVersion": "1.0",
+    "licenseId": "CJAI-PEHCHAAN-26-AB12-CD34",
+    "product": {
+      "name": "Pehchaan",
+      "edition": "Enterprise Desktop",
+      "deployment": "Offline",
+      "platform": "Windows x64",
+      "version": "1.2.6"
+    },
+    "vendor": {
+      "name": "CyberJoar AI",
+      "website": "https://cyberjoar.com/",
+      "supportEmail": "info@cyberjoar.com"
+    },
+    "subscription": {
+      "type": "Perpetual",
+      "issuedDate": "2026-06-16",
+      "expiryDate": null,
+      "maintenanceExpiry": null,
+      "maxSeats": 1
+    },
+    "entitlements": {
+      "liveRecognition": true,
+      "multiCameraSupport": true,
+      "attendanceManagement": true,
+      "attendanceReports": true,
+      "premisesAnalytics": true,
+      "videoAnalysis": true,
+      "personRegistration": true,
+      "dataExport": true,
+      "offlineOperation": true
+    },
+    "deployment": {
+      "installationType": "Single Device",
+      "activationRequired": false,
+      "internetRequired": false
+    },
+    "legal": {
+      "governingAgreement": "CyberJoar AI End User License Agreement (EULA)",
+      "copyright": "© 2026 CyberJoar AI. All Rights Reserved.",
+      "redistributionAllowed": false,
+      "transferable": false
+    },
+    "remarks": "This license file serves as official licensing metadata for the deployed Pehchaan software package. License enforcement is currently administrative and governed by the accompanying EULA and commercial agreement.",
+    "signature": {
+      "algorithm": null,
+      "signedBy": null,
+      "signatureValue": null
+    }
+  }
+}

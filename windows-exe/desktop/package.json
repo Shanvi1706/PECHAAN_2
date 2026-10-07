@@ -1,0 +1,69 @@
+{
+  "name": "pehchan-desktop",
+  "productName": "PECHAAN",
+  "version": "1.2.6",
+  "description": "PECHAAN — CyberJoar AI Face Recognition Platform (offline desktop edition)",
+  "author": "CyberJoar AI Pvt Ltd",
+  "license": "SEE LICENSE.txt",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^42.4.0",
+    "electron-builder": "^26.15.3"
+  },
+  "build": {
+    "appId": "com.cyberjoar.pechaan",
+    "productName": "PECHAAN",
+    "copyright": "Copyright © CyberJoar AI Pvt Ltd",
+    "directories": {
+      "output": "../release",
+      "buildResources": "icons"
+    },
+    "files": [
+      "main.js",
+      "main.src.js",
+      "preload.js",
+      "loading.html",
+      "icons/logo.ico",
+      "icons/logo.png"
+    ],
+    "extraResources": [
+      {
+        "from": "../build/dist/pehchan-backend",
+        "to": "backend"
+      },
+      {
+        "from": "../dist-extras",
+        "to": "../",
+        "filter": [
+          "LICENSE.txt",
+          "PRIVACY_POLICY.txt",
+          "README.txt",
+          "version.txt",
+          "logo.ico",
+          "license.json"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "icons/logo.ico",
+      "artifactName": "PECHAAN-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PECHAAN",
+      "license": "../dist-extras/LICENSE.txt"
+    }
+  }
+}

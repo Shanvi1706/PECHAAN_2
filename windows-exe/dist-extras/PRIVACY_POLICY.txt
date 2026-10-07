@@ -1,0 +1,63 @@
+=====================================================
+ PEHCHAAN - PRIVACY POLICY
+ Copyright (c) CyberJoar.
+=====================================================
+
+OUR PRINCIPLE: OFFLINE BY DESIGN
+--------------------------------------------------------------
+PEHCHAAN is built to keep biometric data private. The Software
+runs entirely on your own hardware. It does NOT transmit
+images, video, face embeddings, or any personal data to
+CyberJoar or any third party. There is no cloud account, no
+telemetry, and no background uploading.
+
+WHAT DATA IS PROCESSED
+--------------------------------------------------------------
+  - Camera frames, processed in memory for detection and
+    recognition.
+  - Face snapshots and mathematical face embeddings of
+    enrolled and detected people.
+  - Names and metadata you enter when registering people.
+  - Detection, attendance, and premises logs.
+
+WHERE DATA IS STORED
+--------------------------------------------------------------
+All of the above is stored locally, per Windows user, at:
+
+    %APPDATA%\Pehchan
+
+(database, configuration, and the storage folder of
+snapshots). Removing this folder deletes the associated data.
+
+DATA RETENTION
+--------------------------------------------------------------
+The Software includes a configurable retention setting that
+can automatically purge old detections and snapshots.
+Configure it under Settings.
+
+YOUR RESPONSIBILITIES
+--------------------------------------------------------------
+Face data is sensitive personal/biometric data. As the
+operator, you are the data controller and are responsible for:
+  - obtaining any consent and providing any notices required
+    by law;
+  - securing the device(s) on which PEHCHAAN and its data
+    reside;
+  - honouring data-subject rights (access, deletion) using the
+    in-app tools;
+  - lawful, proportionate use of recognition and surveillance.
+
+CHILDREN & SENSITIVE USE
+--------------------------------------------------------------
+Do not use the Software in any manner prohibited by applicable
+law.
+
+CONTACT
+--------------------------------------------------------------
+For questions about this policy, contact CyberJoar AI.
+
+Website:  https://cyberjoar.com/
+Email:    info@cyberjoar.com
+Phone :   +91 95409 23402
+
+==============================================================
