@@ -191,6 +191,8 @@ export default function Settings() {
   const [poseSettings, setPoseSettings] = useState(null)
   const [poseSaving, setPoseSaving] = useState(false)
   const [poseSaved, setPoseSaved] = useState(false)
+  const [poseEngines, setPoseEngines] = useState([])   // [{id,label}] — which pose model runs globally, for every user
+  const [poseEngineSaving, setPoseEngineSaving] = useState(false)
 
   /* ── Data Management (Super Export / Super Import) ────────────────────── */
   const [exportBusy,   setExportBusy]   = useState(false)
@@ -310,7 +312,11 @@ export default function Settings() {
   const loadPoseSettings = useCallback(async () => {
     try {
       const r = await fetch('/api/system/pose-settings')
-      if (r.ok) setPoseSettings(await r.json())
+      if (r.ok) {
+        const d = await r.json()
+        setPoseSettings(d)
+        if (Array.isArray(d.engines)) setPoseEngines(d.engines)
+      }
     } catch {}
   }, [])
 
@@ -323,13 +329,20 @@ export default function Settings() {
         body: JSON.stringify(body),
       })
       if (r.ok) {
-        setPoseSettings(await r.json())
+        const d = await r.json()
+        setPoseSettings(d)
+        if (Array.isArray(d.engines)) setPoseEngines(d.engines)
         setPoseSaved(true); setTimeout(() => setPoseSaved(false), 2000)
       }
     } catch {}
     setPoseSaving(false)
   }
   const savePoseSettings = (enabled) => postPoseSettings({ enabled })
+  const savePoseEngine = async (engine) => {
+    setPoseEngineSaving(true)
+    await postPoseSettings({ engine })
+    setPoseEngineSaving(false)
+  }
 
   /* ── LEVEL 16: Pipeline / Sampling / Intelligence / Compute settings ────── */
   const [pipelineSettings, setPipelineSettings] = useState(null)
@@ -822,6 +835,8 @@ export default function Settings() {
             { id: 'premises', label: 'Premises',      desc: 'Let admin accounts view premises analytics.' },
             { id: 'cameras',  label: 'Cameras',       desc: 'Let admin accounts add & control cameras.' },
             { id: 'analyze',  label: 'Video Analyze', desc: 'Let admin accounts run video analysis.' },
+            { id: 'checkinout', label: 'Check In / Out', desc: 'Let admin accounts use the Check In / Out kiosk.' },
+            { id: 'vehicle-intel', label: 'Vehicle Intelligence', desc: 'Let admin accounts run vehicle detection & tracking.' },
           ].map((p, i, arr) => (
             <Row key={p.id} label={p.label} description={p.desc} last={i === arr.length - 1}>
               <Toggle
@@ -981,6 +996,26 @@ export default function Settings() {
                   {poseSaving && <span style={{ fontSize: '0.7rem', color: 'var(--warning)', fontWeight: 600, marginLeft: '8px' }}>Saving…</span>}
                   {poseSaved && !poseSaving && <span style={{ fontSize: '0.7rem', color: 'var(--success)', fontWeight: 600, marginLeft: '8px', animation: 'saved-in 0.3s ease both' }}>✓ Saved</span>}
                 </Row>
+                {poseSettings.enabled && poseEngines.length > 0 && (
+                  <Row
+                    label="Pose Model"
+                    description="Which model runs the live body-detection overlay, for every user — this is the one place it's configured, not per-session on the Live Feed page."
+                  >
+                    <select
+                      value={poseSettings.engine || ''} disabled={poseEngineSaving}
+                      onChange={e => savePoseEngine(e.target.value)}
+                      style={{
+                        padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem',
+                        border: '1px solid var(--glass-border)', background: 'var(--surface-2)', color: 'var(--text)',
+                      }}
+                    >
+                      {poseEngines.map(en => (
+                        <option key={en.id} value={en.id}>{en.label}</option>
+                      ))}
+                    </select>
+                    {poseEngineSaving && <span style={{ fontSize: '0.7rem', color: 'var(--warning)', fontWeight: 600, marginLeft: '8px' }}>Saving…</span>}
+                  </Row>
+                )}
                 <Row
                   label="Smoking-pose estimate"
                   description="Flags a sustained hand-to-mouth gesture as a 'smoking' state. NOT cigarette detection — drinking / phone / eating can trigger it. Counted as neither working nor idle; for human review only."

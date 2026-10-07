@@ -43,6 +43,13 @@ class Person(Base):
 
     # ── Shared optional field ─────────────────────────────────────────────────
     phone = Column(String, nullable=True)   # optional, any person_type
+    # Factory role (Worker/Laborer/Supervisor/Manager/.../Other free text) —
+    # the simplified replacement for the military category/rank/trade/
+    # designation block below. Collected at Register time going forward; the
+    # military/civilian/vip/suspect columns are kept in the schema (existing
+    # records' data is never deleted) but are no longer shown or collected by
+    # the UI.
+    role = Column(String, nullable=True)
 
     # ── VIP fields ─────────────────────────────────────────────────────────────
     vip_number   = Column(String, nullable=True, index=True)   # VIP primary ID

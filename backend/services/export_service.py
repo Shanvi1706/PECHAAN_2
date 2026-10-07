@@ -40,41 +40,26 @@ def _rank_abbr(rank) -> str:
 
 
 # Column key → human header. Order defines the report layout.
+# Trimmed to the simplified factory field set — `role` replaced the whole
+# military/civilian/vip/suspect taxonomy (category/rank/arm_service/unit/
+# appointment/group_hq/personnel_class/trade/branch/college/contract_end_date/
+# contractor_name/vip_category/vip_notes/threat_level/suspect_reason/
+# case_reference). Those columns are gone from every report, not just blanked
+# — already-registered people's old values are still in the database (see
+# backend/models.py's Person model), just no longer surfaced here.
 PERSON_COLUMNS = [
     ('pehchaan_id',       'PEHCHAAN ID'),
     ('name',              'Name'),
-    ('person_type',       'Type'),
-    ('number',            'Unique No.'),
-    ('category',          'Category'),
-    ('rank',              'Rank'),
-    ('arm_service',       'Arm / Service'),
-    ('unit',              'Unit'),
-    ('appointment',       'Appointment'),
-    ('group_hq',          'Group'),
-    ('personnel_class',   'Class'),
-    ('trade',             'Trade'),
+    ('role',              'Role'),
     ('section',           'Section'),
-    ('branch',            'Branch'),
-    ('college',           'College'),
-    ('contract_end_date', 'Contract End'),
-    ('contractor_name',   'Contractor'),
     ('phone',             'Phone'),
-    ('vip_category',      'VIP Category'),
-    ('vip_notes',         'VIP Notes'),
-    ('threat_level',      'Threat Level'),
-    ('suspect_reason',    'Reason'),
-    ('case_reference',    'Case / FIR Ref.'),
     ('embedding_count',   'Photos'),
     ('registration_status', 'Status'),
     ('is_archived',       'Archived'),
     ('last_seen',         'Last Seen'),
 ]
 
-GROUPABLE_FIELDS = (
-    'person_type', 'category', 'rank', 'arm_service', 'unit', 'appointment',
-    'group_hq', 'personnel_class', 'trade', 'section', 'branch', 'registration_status',
-    'vip_category', 'threat_level',
-)
+GROUPABLE_FIELDS = ('role', 'section', 'registration_status')
 
 # Fields that only ever apply to one Register track (see Register.jsx Step1) —
 # used to drop empty columns from single-type reports and to mark them 'NA' in

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import LoadingSplash from '../components/LoadingSplash.jsx'
 import { CardRaised, SunkenTray, Button3D, BtnTxt, PulseDot, Text3D, NeuBadge } from '../components/Neumorph.jsx'
 import SuspectAlertModal from '../components/SuspectAlertModal.jsx'
+import { FACTORY_ROLES } from './Register.jsx'
 
 // Relative (same-origin) so it works wherever the app is served — directly by
 // the backend (port 8000) or via the Vite dev proxy. A hardcoded absolute URL
@@ -274,17 +275,10 @@ function SnapshotModal({ data, onClose }) {
 }
 
 /* ── Quick-register modal ─────────────────────────────────────────────────── */
-const QUICK_NUMBER_FIELD = {
-  military: 'regimental_number', civilian: 'personal_number',
-  vip: 'vip_number', suspect: 'suspect_number',
-}
-const QUICK_DETAIL_FIELD = { vip: 'vip_notes', suspect: 'suspect_reason' }
-
 function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
   const [name,       setName]       = useState('')
-  const [personType, setPersonType] = useState('military')
-  const [number,     setNumber]     = useState('')
-  const [detail,     setDetail]     = useState('')   // Visit notes / Restriction reason (optional)
+  const [role,       setRole]       = useState(FACTORY_ROLES[0])
+  const [customRole, setCustomRole] = useState('')
   const [busy,       setBusy]       = useState(false)
   const [error,      setError]      = useState('')
   const [done,       setDone]       = useState(null)
@@ -301,18 +295,15 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
       // Register the specific face the user clicked: a detection row (Recent
       // Events) or a live face box (Live Now). Route through that face's camera.
       const camId = target?.cameraId ?? cameraId
-      const numKey = QUICK_NUMBER_FIELD[personType]
-      const detailKey = QUICK_DETAIL_FIELD[personType]
+      const roleVal = role === 'Other' ? customRole.trim() : role
       const r = await fetch(`/cameras/${camId}/quick-register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: name.trim(),
-          person_type: personType,
-          [numKey]: number.trim() || undefined,
+          role: roleVal || undefined,
           detection_id: target?.detectionId,
           box: target?.box,
-          ...(detailKey && detail.trim() ? { [detailKey]: detail.trim() } : {}),
         }),
       })
       const data = await r.json()
@@ -334,18 +325,6 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
     color: 'var(--text)', fontSize: '0.88rem', fontWeight: 600,
     fontFamily: 'inherit', outline: 'none', transition: 'border-color 0.2s ease',
   }
-  const TYPE_OPTS = [
-    { id: 'military', label: 'Employee',   color: 'var(--accent)' },
-    { id: 'civilian', label: 'Worker',     color: 'var(--success)' },
-    { id: 'vip',      label: 'Visitor',    color: 'var(--secondary)' },
-    { id: 'suspect',  label: 'Restricted', color: 'var(--danger)' },
-  ]
-  const numberLabel = {
-    military: 'Employee ID No.', civilian: 'Worker ID No.',
-    vip: 'Visitor Pass No.', suspect: 'Restricted Ref. No.',
-  }[personType]
-  const detailLabel = personType === 'vip' ? 'Visit notes (optional)'
-    : personType === 'suspect' ? 'Reason for restriction (optional)' : null
 
   return (
     <div onClick={e => e.target === e.currentTarget && onClose()} style={{
@@ -370,7 +349,7 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
               Register from Live Feed
             </div>
             <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: '3px', fontWeight: 600 }}>
-              Enter the person number — if already registered, this links the face to that record
+              Registers the face you clicked with a Name and Role
             </div>
           </div>
           <button onClick={onClose} style={{
@@ -393,7 +372,7 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
                 fontSize: '1.5rem', boxShadow: '0 4px 16px rgba(34,197,94,0.35)',
               }}>✓</div>
               <div style={{ fontWeight: 800, color: 'var(--success)', fontSize: '1rem' }}>
-                {done.registration_status === 'pending_details' ? 'Face Captured' : 'Linked & Registered'}
+                Registered
               </div>
               <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem', fontWeight: 600 }}>
                 <strong>{done.name}</strong> · {done.embedding_count} face sample{done.embedding_count !== 1 ? 's' : ''}
@@ -401,11 +380,6 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
               {done.pehchaan_id && (
                 <div style={{ fontFamily: 'monospace', fontSize: '0.78rem', fontWeight: 700, color: 'var(--accent-strong)' }}>
                   {done.pehchaan_id}
-                </div>
-              )}
-              {done.registration_status === 'pending_details' && (
-                <div style={{ fontSize: '0.74rem', color: 'var(--warning)', fontWeight: 600 }}>
-                  Add this person's details in the Personnel directory (Complete).
                 </div>
               )}
             </div>
@@ -429,62 +403,28 @@ function QuickRegisterModal({ cameraId, target, onClose, onSuccess }) {
                 />
               </div>
 
-              {/* Personnel Type */}
+              {/* Role */}
               <div>
                 <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-subtle)',
                   textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: '6px' }}>
-                  Personnel Type
+                  Role
                 </label>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                  {TYPE_OPTS.map(t => {
-                    const sel = personType === t.id
-                    return (
-                      <button key={t.id} onClick={() => { setPersonType(t.id); setDetail('') }} style={{
-                        padding: '9px 4px', borderRadius: '8px', cursor: 'pointer',
-                        fontWeight: 700, fontSize: '0.78rem', fontFamily: 'inherit', letterSpacing: '0.3px',
-                        border: `1.5px solid ${sel ? t.color : 'var(--border)'}`,
-                        background: sel ? `${t.color}18` : 'var(--surface-3)',
-                        color: sel ? t.color : 'var(--text-subtle)', transition: 'all 0.2s ease',
-                      }}>
-                        {t.icon} {t.label}
-                      </button>
-                    )
-                  })}
-                </div>
+                <select value={role} onChange={e => setRole(e.target.value)} style={INPUT_STYLE}>
+                  {FACTORY_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
+                </select>
               </div>
 
-              {/* Person number (links to an existing record if it matches) */}
-              <div>
-                <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-subtle)',
-                  textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: '6px' }}>
-                  {numberLabel}
-                </label>
-                <input
-                  value={number}
-                  onChange={e => setNumber(e.target.value)}
-                  onKeyDown={e => e.key === 'Enter' && submit()}
-                  placeholder={personType === 'civilian' ? 'e.g. W-204517' : personType === 'vip' ? 'e.g. VIS-2026-014'
-                    : personType === 'suspect' ? 'e.g. RST-2026-009' : 'e.g. EMP-14827'}
-                  style={INPUT_STYLE}
-                  onFocus={e => { e.target.style.borderColor = 'var(--accent)'; e.target.style.boxShadow = '0 0 0 3px var(--accent-ring)' }}
-                  onBlur={e => { e.target.style.borderColor = 'var(--border)'; e.target.style.boxShadow = 'none' }}
-                />
-                <div style={{ fontSize: '0.68rem', color: 'var(--text-subtle)', marginTop: '5px' }}>
-                  If this number is already registered, the captured face is linked to that record.
-                </div>
-              </div>
-
-              {detailLabel && (
+              {role === 'Other' && (
                 <div>
                   <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-subtle)',
                     textTransform: 'uppercase', letterSpacing: '0.08em', display: 'block', marginBottom: '6px' }}>
-                    {detailLabel}
+                    Role (type it)
                   </label>
                   <input
-                    value={detail}
-                    onChange={e => setDetail(e.target.value)}
+                    value={customRole}
+                    onChange={e => setCustomRole(e.target.value)}
                     onKeyDown={e => e.key === 'Enter' && submit()}
-                    placeholder={personType === 'vip' ? 'e.g. escorted visit, gate 2' : 'Why this person is restricted'}
+                    placeholder="e.g. Quality Inspector"
                     style={INPUT_STYLE}
                   />
                 </div>
@@ -1526,13 +1466,15 @@ export default function LiveFeed({ role = 'public' }) {
 
             {/* equal-height, equal-shape control cluster */}
             <div style={{ display: 'flex', alignItems: 'stretch', gap: '8px', flexWrap: 'wrap' }}>
-              <button type="button" className="lf-ctl"
-                onClick={() => setViewMode(m => m === 'single' ? 'grid' : 'single')}
-                title={viewMode === 'single' ? 'Show multi-camera grid' : 'Show single camera'}>
-                {viewMode === 'single' ? '▦ Grid' : '▢ Single'}
-              </button>
+              {role === 'superadmin' && (
+                <button type="button" className="lf-ctl"
+                  onClick={() => setViewMode(m => m === 'single' ? 'grid' : 'single')}
+                  title={viewMode === 'single' ? 'Show multi-camera grid' : 'Show single camera'}>
+                  {viewMode === 'single' ? '▦ Grid' : '▢ Single'}
+                </button>
+              )}
 
-              {role !== 'public' && poseOn != null && (
+              {role === 'superadmin' && poseOn != null && (
                 <button type="button" className={`lf-ctl${poseOn ? ' lf-ctl-on' : ''}`}
                   onClick={togglePose} disabled={poseBusy}
                   title={poseOn ? 'Body detection ON — click to turn off' : 'Body detection OFF — click to turn on'}>
@@ -1540,7 +1482,7 @@ export default function LiveFeed({ role = 'public' }) {
                 </button>
               )}
 
-              {role !== 'public' && objectDetectionOn != null && (
+              {role === 'superadmin' && objectDetectionOn != null && (
                 <button type="button" className={`lf-ctl${objectDetectionOn ? ' lf-ctl-on' : ''}`}
                   onClick={toggleObjectDetection} disabled={objectDetectionBusy}
                   title={objectDetectionOn
@@ -1567,13 +1509,15 @@ export default function LiveFeed({ role = 'public' }) {
                 </button>
               )}
 
-              <button type="button" className="lf-ctl"
-                onClick={handleSnapshot}
-                disabled={!streamLoaded || snapLoading || isStopped || viewMode === 'grid'}>
-                {snapLoading ? '⟳ Analyzing…' : '⧉ Snapshot'}
-              </button>
+              {role === 'superadmin' && (
+                <button type="button" className="lf-ctl"
+                  onClick={handleSnapshot}
+                  disabled={!streamLoaded || snapLoading || isStopped || viewMode === 'grid'}>
+                  {snapLoading ? '⟳ Analyzing…' : '⧉ Snapshot'}
+                </button>
+              )}
 
-              {role !== 'public' && poseOn && poseEngines.length > 0 && (
+              {role === 'superadmin' && poseOn && poseEngines.length > 0 && (
                 <select className="lf-ctl lf-ctl-select"
                   value={poseEngine} disabled={poseBusy}
                   onChange={e => postPose({ engine: e.target.value })}

@@ -21,7 +21,7 @@ THE CORE FLOW, END TO END
 PAGES AT A GLANCE
 • Live Feed — watch cameras in real time; register unknown faces on the spot.
 • Data Log — full detection history, with filters and export.
-• Register — add a new person (Employee or Worker).
+• Register — add a new person (Name + Role).
 • Personnel Directory — manage everyone already registered (edit, transfer, archive, add more photos).
 • Archived Personnel — retired / transferred-out people; record kept, hidden from active reports.
 • Attendance Report — daily status and fines, per person, per day.
@@ -30,7 +30,7 @@ PAGES AT A GLANCE
 • Video Analyze — run face recognition over an uploaded recording instead of a live camera.
 • System Settings (Superadmin only) — recognition sensitivity, GPU/CPU mode, attendance rules, data retention.
 • Data Retention & Archives — how long logs are kept and how old data is archived.
-• Personnel Hierarchy & Ranks/Arms Reference — every field, rank, and abbreviation the Register form uses.
+• Roles & Field Reference — every Role the Register form and reports use.
 • Troubleshooting — fixes for common in-app problems (recognition, camera, exports).
 • Installer & Camera Setup — fixes for the desktop app itself (install/launch problems) and for connecting RTSP/USB cameras.
 
@@ -45,14 +45,14 @@ The system works 100% offline — no internet connection is needed once installe
 पूरी प्रक्रिया, शुरू से अंत तक
 1. REGISTER — किसी व्यक्ति को एक बार पंजीकृत करें (Register पेज) — उसका विवरण भरें और कुछ चेहरे की फ़ोटो लें। इससे उसकी PEHCHAAN ID बनती है और चेहरे का embedding (गणितीय फिंगरप्रिंट) सुरक्षित होता है।
 2. DETECT — आपके द्वारा जोड़ा गया हर कैमरा (Camera Controls पेज) लगातार चेहरों को देखता रहता है। जब कोई पंजीकृत चेहरा दिखता है, तो उसे संग्रहीत embeddings से मिलाया जाता है और स्वतः लॉग किया जाता है। कहीं भी manual check-in/check-out बटन नहीं है — कैमरे ही एकमात्र इनपुट हैं।
-3. डिटेक्शन से ATTENDANCE बनती है — Attendance Report पेज हर व्यक्ति के दिन-भर के डिटेक्शन को सेशन में समूहित करता है और स्वतः PRESENT / LATE ARRIVAL / LATE (After 10 AM) / ABSENT / SHORT ATTENDANCE तय करता है, साथ ही सिविलियन फाइन भी (पूरा नियम और उदाहरण Attendance Report अनुभाग में देखें)।
+3. डिटेक्शन से ATTENDANCE बनती है — Attendance Report पेज हर व्यक्ति के दिन-भर के डिटेक्शन को सेशन में समूहित करता है और स्वतः PRESENT / LATE ARRIVAL / LATE (After 10 AM) / ABSENT / SHORT ATTENDANCE तय करता है, साथ ही लेट फाइन भी (पूरा नियम और उदाहरण Attendance Report अनुभाग में देखें)।
 4. डिटेक्शन से PREMISES भी चलता है — Premises पेज दिखाता है कि अभी परिसर में कौन है, उसी कैमरा Entry/Exit टैगिंग का उपयोग करके (देखें Premises और Camera Controls अनुभाग)।
 5. सब कुछ निर्यात योग्य है — Data Log, Personnel Directory, और Attendance Report — तीनों को कभी भी CSV / Excel / PDF में डाउनलोड किया जा सकता है, और पुराना डेटा Data Retention द्वारा स्वतः आर्काइव होता रहता है ताकि डेटाबेस असीमित न बढ़े।
 
 पेज एक नज़र में
 • Live Feed — कैमरे रीयल-टाइम में देखें; अज्ञात चेहरों को वहीं पंजीकृत करें।
 • Data Log — पूरा डिटेक्शन इतिहास, फ़िल्टर और निर्यात के साथ।
-• Register — नया व्यक्ति जोड़ें (Employee या Worker)।
+• Register — नया व्यक्ति जोड़ें (Name + Role)।
 • Personnel Directory — पंजीकृत सभी व्यक्तियों को प्रबंधित करें (edit, transfer, archive, फ़ोटो जोड़ें)।
 • Archived Personnel — सेवानिवृत्त/स्थानांतरित व्यक्ति; रिकॉर्ड रहता है, सक्रिय रिपोर्ट से छुपा रहता है।
 • Attendance Report — हर व्यक्ति की रोज़ की स्थिति और फाइन।
@@ -61,7 +61,7 @@ The system works 100% offline — no internet connection is needed once installe
 • Video Analyze — लाइव कैमरे की जगह अपलोड की गई रिकॉर्डिंग पर चेहरा पहचान चलाएं।
 • System Settings (केवल Superadmin) — पहचान संवेदनशीलता, GPU/CPU मोड, उपस्थिति नियम, डेटा प्रतिधारण।
 • Data Retention & Archives — लॉग कितने दिन रखे जाते हैं और पुराना डेटा कैसे आर्काइव होता है।
-• Personnel Hierarchy & Ranks/Arms Reference — Register फॉर्म के हर फ़ील्ड, रैंक और संक्षेपाक्षर का संदर्भ।
+• Roles & Field Reference — Register फॉर्म और रिपोर्ट में इस्तेमाल होने वाले हर Role का संदर्भ।
 • Troubleshooting — सामान्य इन-ऐप समस्याओं (पहचान, कैमरा, निर्यात) के समाधान।
 • Installer & Camera Setup — डेस्कटॉप ऐप (इंस्टॉल/लॉन्च समस्या) और RTSP/USB कैमरा जोड़ने से जुड़े समाधान।
 
@@ -98,9 +98,7 @@ How to use:
 1. Open the Live Feed page — the camera starts automatically.
 2. Registered persons are identified with their name and similarity score.
 3. Click any face card to open a detailed snapshot (photo + confidence + camera info).
-4. For an unknown person, click "+ Register". Choose Employee or Worker and enter the person's ID number:
-   • If that number is already registered (details entered but no photo yet), the captured face is LINKED to that record — completing it.
-   • If the number is new, a record is created with the face, and you fill in the remaining details later from the Personnel directory.`,
+4. For an unknown person, click "+ Register". Enter a Name (optional — auto-named if left blank) and pick a Role, then confirm — a new record is created with the captured face, ready to recognise immediately.`,
       hi: `लाइव फीड पेज सभी सक्रिय कैमरों से रीयल-टाइम वीडियो दिखाता है। पहचाने गए चेहरों को रंगीन बॉक्स के साथ दिखाया जाता है:
 
 • हरा बॉक्स — व्यक्ति KNOWN है (उच्च विश्वास के साथ पहचाना गया)
@@ -121,9 +119,7 @@ How to use:
 1. लाइव फीड पेज खोलें — कैमरा स्वचालित रूप से शुरू होता है।
 2. पंजीकृत व्यक्तियों को उनके नाम और समानता स्कोर के साथ पहचाना जाएगा।
 3. विस्तृत स्नैपशॉट खोलने के लिए किसी भी चेहरे के कार्ड पर क्लिक करें।
-4. अज्ञात व्यक्ति के लिए "+ Register" दबाएं। Employee या Worker चुनें और व्यक्ति की ID संख्या दर्ज करें:
-   • यदि वह नंबर पहले से पंजीकृत है (विवरण दर्ज लेकिन अभी तक फ़ोटो नहीं), तो कैप्चर किया गया चेहरा उस रिकॉर्ड से LINK हो जाता है।
-   • यदि नंबर नया है, तो चेहरे के साथ एक रिकॉर्ड बनता है, और शेष विवरण आप बाद में Personnel directory से भरते हैं।`,
+4. अज्ञात व्यक्ति के लिए "+ Register" दबाएं। एक Name दर्ज करें (वैकल्पिक — खाली छोड़ने पर अपने-आप नाम बन जाएगा) और एक Role चुनें, फिर पुष्टि करें — कैप्चर किए गए चेहरे के साथ तुरंत पहचानने के लिए तैयार एक नया रिकॉर्ड बन जाता है।`,
     },
   },
   {
@@ -146,15 +142,15 @@ How to filter:
 2. Pick a specific person from the "Person" dropdown.
 3. Choose a status (Known / Uncertain / Unknown).
 4. Choose a camera.
-5. Filter by personnel category: pick Type (Employee / Worker) — this reveals Grade/Department (Employee) or Group/Class (Worker). For example: Employee → Manager → Production.
+5. Pick a Role (Worker / Laborer / Supervisor / Manager / Technician / Operator / Security Guard / Visitor / Other — the same roles offered on the Register page).
 6. Click "▶ Apply" to run the filter. Click "Reset" to clear all filters (shows last 7 days by default).
 
-Note: category filters (Type / Category / Arm / Group) only match known registered persons, since unknown faces have no category.
+Note: the Role filter only matches known registered persons, since unknown faces have no role.
 
 How to export data (honours all active filters):
 1. Apply your filters to show exactly the records you want.
 2. Click "⬇ CSV", "⬇ Excel", or "⬇ PDF" to download that filtered slice.
-3. The export includes the PEHCHAAN ID, person, type, role/department, status, confidence, camera, date/time and event.`,
+3. The export includes the PEHCHAAN ID, person, Role, status, confidence, camera, date/time and event.`,
       hi: `डेटा लॉग पेज सिस्टम द्वारा दर्ज की गई हर चेहरा पहचान घटना का पूरा इतिहास दिखाता है।
 
 प्रत्येक कॉलम का अर्थ:
@@ -170,15 +166,15 @@ How to export data (honours all active filters):
 2. "Person" ड्रॉपडाउन से किसी विशिष्ट व्यक्ति को चुनें।
 3. स्थिति चुनें (Known / Uncertain / Unknown)।
 4. कैमरा चुनें।
-5. श्रेणी के अनुसार फ़िल्टर करें: Type (Employee / Worker) चुनें — इससे Grade/Department (Employee) या Group/Class (Worker) दिखते हैं।
+5. Role चुनें (Worker / Laborer / Supervisor / Manager / Technician / Operator / Security Guard / Visitor / Other — वही roles जो Register पेज पर दिए जाते हैं)।
 6. फ़िल्टर चलाने के लिए "▶ Apply" पर क्लिक करें। साफ़ करने के लिए "Reset"।
 
-नोट: श्रेणी फ़िल्टर केवल ज्ञात पंजीकृत व्यक्तियों से मेल खाते हैं, क्योंकि अज्ञात चेहरों की कोई श्रेणी नहीं होती।
+नोट: Role फ़िल्टर केवल ज्ञात पंजीकृत व्यक्तियों से मेल खाता है, क्योंकि अज्ञात चेहरों का कोई Role नहीं होता।
 
 डेटा निर्यात कैसे करें (सभी सक्रिय फ़िल्टर लागू होते हैं):
 1. इच्छित रिकॉर्ड दिखाने के लिए फ़िल्टर लागू करें।
 2. उस फ़िल्टर किए गए डेटा को डाउनलोड करने के लिए "⬇ CSV", "⬇ Excel", या "⬇ PDF" पर क्लिक करें।
-3. निर्यात में PEHCHAAN ID, व्यक्ति, प्रकार, भूमिका/विभाग, स्थिति, विश्वास, कैमरा, दिनांक/समय और घटना शामिल हैं।`,
+3. निर्यात में PEHCHAAN ID, व्यक्ति, Role, स्थिति, विश्वास, कैमरा, दिनांक/समय और घटना शामिल हैं।`,
     },
   },
   {
@@ -186,50 +182,40 @@ How to export data (honours all active filters):
     icon: '👤',
     title: { en: 'Register Person', hi: 'व्यक्ति पंजीकरण' },
     content: {
-      en: `The Register page adds new people in two tracks — Employee and Worker.
+      en: `The Register page adds a new person with just the details a factory floor actually needs.
 
 Step-by-step:
-1. SELECT TYPE — Choose Employee or Worker.
-2. ENTER DETAILS —
-   • Employee: Full Name, Employee ID, Grade (Manager / Supervisor / Operator) → Designation, Department, Unit. (Optional: service number, dates.)
-   • Worker: Full Name, Worker ID, Group, Class (NIP / IP / Apprentice / Outsourcing / Intern), Trade, Section.
+1. ENTER DETAILS — Full Name (required), Role, Phone, Email, Notes (all optional except Name).
+   • Role is a dropdown — Worker, Laborer, Supervisor, Manager, Technician, Operator, Security Guard, Visitor, or Other. Picking "Other" reveals a text box so you can type any role not in the list.
    As you type, a preview of the person's unique PEHCHAAN ID is shown.
-3. FACE PHOTOS (optional) — Upload photos, capture from the webcam, or upload a short 360° video. You may also click "Skip & Save" to register the details now and add the face later.
-4. DONE — The success screen shows the assigned PEHCHAAN ID and status.
+2. FACE PHOTOS (optional) — Upload photos, capture from the webcam, or upload a short 360° video. You may also click "Skip & Save" to register the details now and add the face later.
+3. DONE — The success screen shows the assigned PEHCHAAN ID and status.
 
 About the PEHCHAAN ID:
-• Every person gets a unique, searchable role-path ID, e.g. PEH/EME/509-ABW/OFFR/0042 (military),
-  PEH/HQ/IP/WELDER/0007 (civilian, Trade), or PEH/HQ/NIP/CLERK/0008 (civilian, Designation).
-• You can later search any segment (EME, OFFR, HQ, a unit, or the full ID) to find people.
+• Every person gets a unique, searchable ID built from their Role, e.g. a Supervisor becomes PEH/SUPERVISOR/0005, a Worker becomes PEH/WORKER/0012.
+• You can later search by name, phone, or the full ID to find people.
 
 Registration status:
 • Complete — details + at least one face photo.
 • Photo pending — details saved, no face yet (add it later from the directory or live at the gate).
-• Details pending — face captured live by number, details still to be filled in.
-
-Duplicate check: a Regimental / Personal Number that already exists is blocked, so the same person is never registered twice.`,
-      hi: `रजिस्टर पेज दो ट्रैक में नए लोगों को जोड़ता है — Employee और Worker।
+• Details pending — a legacy record (from before the current Role field) still missing its older required fields.`,
+      hi: `Register पेज सिर्फ़ उतने ही विवरण लेकर नया व्यक्ति जोड़ता है जितने फ़ैक्ट्री फ़्लोर के लिए वाक़ई ज़रूरी हैं।
 
 चरण-दर-चरण:
-1. TYPE चुनें — Employee या Worker चुनें।
-2. विवरण दर्ज करें —
-   • Employee: पूरा नाम, Employee ID, Grade (Manager / Supervisor / Operator) → Designation, Department, Unit।
-   • Worker: पूरा नाम, Worker ID, Group, Class (NIP / IP / Apprentice / Outsourcing / Intern), Trade, Section।
+1. विवरण दर्ज करें — पूरा नाम (अनिवार्य), Role, Phone, Email, Notes (नाम छोड़कर सभी वैकल्पिक)।
+   • Role एक dropdown है — Worker, Laborer, Supervisor, Manager, Technician, Operator, Security Guard, Visitor, या Other। "Other" चुनने पर एक टेक्स्ट बॉक्स खुलता है जिसमें आप लिस्ट से बाहर कोई भी role टाइप कर सकते हैं।
    टाइप करते समय व्यक्ति की अद्वितीय PEHCHAAN ID का पूर्वावलोकन दिखता है।
-3. फ़ोटो (वैकल्पिक) — फ़ोटो अपलोड करें, वेबकैम से कैप्चर करें, या छोटा 360° वीडियो अपलोड करें। आप "Skip & Save" दबाकर अभी विवरण सहेज सकते हैं और चेहरा बाद में जोड़ सकते हैं।
-4. पूर्ण — सफलता स्क्रीन असाइन की गई PEHCHAAN ID और स्थिति दिखाती है।
+2. फ़ोटो (वैकल्पिक) — फ़ोटो अपलोड करें, वेबकैम से कैप्चर करें, या छोटा 360° वीडियो अपलोड करें। आप "Skip & Save" दबाकर अभी विवरण सहेज सकते हैं और चेहरा बाद में जोड़ सकते हैं।
+3. पूर्ण — सफलता स्क्रीन असाइन की गई PEHCHAAN ID और स्थिति दिखाती है।
 
 PEHCHAAN ID के बारे में:
-• हर व्यक्ति को एक अद्वितीय, खोजने योग्य role-path ID मिलती है, जैसे PEH/EME/509-ABW/OFFR/0042 (military),
-  PEH/HQ/IP/WELDER/0007 (civilian, Trade), या PEH/HQ/NIP/CLERK/0008 (civilian, Designation)।
-• आप बाद में किसी भी खंड (EME, OFFR, HQ, यूनिट, या पूरी ID) से व्यक्तियों को खोज सकते हैं।
+• हर व्यक्ति को उसके Role से बनी एक अद्वितीय, खोजने योग्य ID मिलती है, जैसे एक Supervisor की ID PEH/SUPERVISOR/0005 बनती है, एक Worker की PEH/WORKER/0012।
+• आप बाद में नाम, फ़ोन, या पूरी ID से व्यक्तियों को खोज सकते हैं।
 
 पंजीकरण स्थिति:
 • Complete — विवरण + कम से कम एक चेहरा फ़ोटो।
 • Photo pending — विवरण सहेजे, अभी चेहरा नहीं।
-• Details pending — नंबर से लाइव चेहरा कैप्चर, विवरण भरना बाकी।
-
-डुप्लिकेट जाँच: पहले से मौजूद Regimental / Personal Number ब्लॉक किया जाता है, इसलिए एक ही व्यक्ति दो बार पंजीकृत नहीं होता।`,
+• Details pending — एक पुराना रिकॉर्ड (मौजूदा Role फ़ील्ड से पहले का) जिसमें अभी भी उसके पुराने अनिवार्य फ़ील्ड भरने बाकी हैं।`,
     },
   },
   {
@@ -237,43 +223,43 @@ PEHCHAAN ID के बारे में:
     icon: '👥',
     title: { en: 'Personnel Directory', hi: 'कार्मिक निर्देशिका' },
     content: {
-      en: `The Personnel directory lists all active personnel with their PEHCHAAN ID, rank/class, department and registration status.
+      en: `The Personnel directory lists all active personnel with their PEHCHAAN ID, Role, Section and registration status.
 
 Search & filter:
-• Search by PEHCHAAN ID, name, or number.
-• Filter by Type (Employee / Worker), then Grade / Department / Unit (Employee) or Group / Class (Worker).
+• Search by PEHCHAAN ID, name, or phone.
+• Filter by Role and Section.
 
 What you can do on each card:
 • + Photos — Add more face samples for better recognition.
 • Complete — (shown for "Details pending" records) fill in the remaining details of someone whose face was captured live.
-• Edit — Update any field, including Rank (a promotion). Every change is recorded in the person's history.
-• Transfer — Move the person to a new Unit / Arm / Section. The old and new values are logged and the PEHCHAAN ID is regenerated.
+• Edit — Update Name, Phone, or Role. Every change is recorded in the person's history.
+• Transfer — Move the person to a new Department / Section. The old and new values are logged.
 • Log — See all detections for that person.
 • Archive — Move the person to the Archived list (see the Archived section). Their face data is kept.
 
 Export / Report:
-• Click "⤓ Export / Report", choose how to group the data (by arm, unit, rank, group, etc.) and download as CSV, Excel, or PDF. The current filters are applied.
+• Click "⤓ Export / Report", choose how to group the data (by Role, Section, etc.) and download as CSV, Excel, or PDF. The current filters are applied.
 
 Status badges:
 • Complete — details + a face photo (recognition active).
 • Photo pending — details only; add a face to enable recognition.
 • Details pending — face captured live; complete the details.`,
-      hi: `कार्मिक निर्देशिका सभी सक्रिय कर्मियों को उनकी PEHCHAAN ID, rank/class, विभाग और पंजीकरण स्थिति के साथ सूचीबद्ध करती है।
+      hi: `कार्मिक निर्देशिका सभी सक्रिय कर्मियों को उनकी PEHCHAAN ID, Role, Section और पंजीकरण स्थिति के साथ सूचीबद्ध करती है।
 
 खोज और फ़िल्टर:
-• PEHCHAAN ID, नाम, या नंबर से खोजें।
-• Type (Employee / Worker) से फ़िल्टर करें, फिर Grade / Department / Unit (Employee) या Group / Class (Worker)।
+• PEHCHAAN ID, नाम, या फ़ोन से खोजें।
+• Role और Section से फ़िल्टर करें।
 
 प्रत्येक कार्ड पर आप क्या कर सकते हैं:
 • + Photos — बेहतर पहचान के लिए अधिक चेहरे के नमूने जोड़ें।
 • Complete — ("Details pending" रिकॉर्ड के लिए) उस व्यक्ति का शेष विवरण भरें जिसका चेहरा लाइव कैप्चर हुआ था।
-• Edit — कोई भी फ़ील्ड अपडेट करें, जैसे Rank (पदोन्नति)। हर बदलाव इतिहास में दर्ज होता है।
-• Transfer — व्यक्ति को नई Unit / Arm / Section में ले जाएँ। पुराने और नए मान लॉग होते हैं और PEHCHAAN ID पुनः बनती है।
+• Edit — Name, Phone, या Role अपडेट करें। हर बदलाव इतिहास में दर्ज होता है।
+• Transfer — व्यक्ति को नए Department / Section में ले जाएँ। पुराने और नए मान लॉग होते हैं।
 • Log — उस व्यक्ति की सभी पहचान देखें।
 • Archive — व्यक्ति को Archived सूची में ले जाएँ (Archived अनुभाग देखें)। उनका चेहरा डेटा रखा जाता है।
 
 निर्यात / रिपोर्ट:
-• "⤓ Export / Report" पर क्लिक करें, डेटा को समूहित करने का तरीका चुनें (arm, unit, rank, group आदि) और CSV, Excel, या PDF के रूप में डाउनलोड करें। वर्तमान फ़िल्टर लागू होते हैं।
+• "⤓ Export / Report" पर क्लिक करें, डेटा को समूहित करने का तरीका चुनें (Role, Section आदि) और CSV, Excel, या PDF के रूप में डाउनलोड करें। वर्तमान फ़िल्टर लागू होते हैं।
 
 स्थिति बैज:
 • Complete — विवरण + चेहरा फ़ोटो (पहचान सक्रिय)।
@@ -334,11 +320,10 @@ STEP 1 — Sessions (grouping detections into presence blocks)
      Example: seen at the gate at 9:38 AM, not seen again until 3:55 PM, no exit-camera sighting in between → the whole 9:38 AM–3:55 PM span counts as one working session.
      This rule only applies once at least one camera in the system is set to "Exit" — with no exit camera configured, gaps still behave as plain breaks (the older, conservative behaviour).
 
-STEP 2 — Late arrival & worker late deduction
+STEP 2 — Late arrival & late deduction
 • Grace Period (default 15 min) — arriving within this many minutes of the shift start is never late.
 • After the grace period, a late-fee deduction applies per 15-minute block: ₹50 for the first block, another ₹50 for each further block, capped at 4 blocks — ₹200 is the maximum possible fine for one day, however much later the person actually arrives:
      09:15 → ₹50    09:30 → +₹50 (₹100)    09:45 → +₹50 (₹150)    10:00 → +₹50 (₹200, capped)
-• On-roll employees are never deducted — their lateness is still shown, just with ₹0.
 • Late Cutoff (default 60 minutes after shift start, i.e. 10:00 for a 09:00 shift) — arriving after this time additionally marks the day LATE (After 10 AM) and highlights the whole row RED in every report (CSV / Excel / PDF and the on-screen table), with a "Came after 10 AM" note.
 • Grace Period, Late Cutoff, Entry Start Time, and the Late Deduction amount are all adjustable from System Settings → Attendance (Superadmin only).
 
@@ -358,7 +343,7 @@ Viewing attendance:
 How to export attendance:
 1. Select the date range and filters you want.
 2. Click "CSV", "Excel", or "PDF" to download.
-3. Every export includes a dedicated Fine (₹) column — not just buried inside the notes text — with all times in 12-hour AM/PM format and all dates as dd-mm-yyyy. Civilian rows for arrivals after the cutoff are shown in red in the PDF.
+3. Every export includes a dedicated Fine (₹) column — not just buried inside the notes text — with all times in 12-hour AM/PM format and all dates as dd-mm-yyyy. Rows for arrivals after the cutoff are shown in red in the PDF.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 FULL WORKED EXAMPLE — WORKER "RAMESH" (shift 09:00, Grace 15 min, Cutoff 60 min, Break Gap 12 min)
@@ -377,11 +362,9 @@ How this is worked out, step by step:
 2. Transit merge — session B ends on Corridor-1 (Exit) and session C starts on Gate-2 (Entry) only 35 minutes later — that's OVER the 30-minute Transit Buffer, so this does NOT merge; it is treated as a genuine exit-and-return (a lunch break).
 3. Gap-presence rule — session C → session D has a 4h10m gap with no exit-camera detection inside session C, so that gap is NOT a break — Ramesh is assumed to have stayed inside the whole afternoon. Session C and D are effectively one continuous afternoon presence for working-time purposes.
 4. Entry time = 09:32 AM. Arrived 32 minutes after the 09:00 shift start — that is past the 15-minute Grace Period, so this is a LATE arrival, but it is before the 60-minute Late Cutoff (10:00 AM), so the day is NOT flagged red — status is "⏰ LATE ARRIVAL", not "🔴 LATE (After 10 AM)".
-5. Civilian fine — 32 minutes late = 3 full 15-minute blocks past grace (15–30 = block 1, 30–45 = block 2 covers the 32-min mark... using the block table from Step 2 above): 09:15→₹50, 09:30→₹100. Since Ramesh arrived at 09:32 (just past the 09:30 mark), his fine is ₹100.
+5. Late fee — 32 minutes late = 3 full 15-minute blocks past grace (15–30 = block 1, 30–45 = block 2 covers the 32-min mark... using the block table from Step 2 above): 09:15→₹50, 09:30→₹100. Since Ramesh arrived at 09:32 (just past the 09:30 mark), his fine is ₹100.
 6. Exit time = 05:50 PM (last detection of the day, on the Exit camera — confirms he actually left).
 7. Final row: Status "⏰ LATE ARRIVAL", Entry 9:32 AM, Exit 5:50 PM, Working ≈ 7h48m minus the lunch break, Sessions 4, Fine ₹100, Note: "Late by 32m; Fine: ₹100 (2×15 min)".
-
-Same scenario but Ramesh is MILITARY instead of civilian: everything above is identical except step 5 — the fine is always ₹0 for military personnel, though the LATE ARRIVAL status and the 32-minute lateness are still shown for the record.
 
 If Ramesh had shown up at 10:05 AM instead of 09:32 AM: that is past the 60-minute Late Cutoff, so the status becomes "🔴 LATE (After 10 AM)", the whole row is highlighted red in every report, the note reads "Came after 10 AM", and — being over 45 minutes late — the fine is capped at the maximum ₹200 (4 blocks), regardless of exactly how much later than 10:00 he arrived.
 
@@ -397,13 +380,12 @@ If Corridor-1 had NOT been configured as an Exit camera at all (i.e. every camer
      उदाहरण: सुबह 9:38 बजे गेट पर दिखा, फिर दोपहर 3:55 बजे तक दोबारा नहीं दिखा, बीच में कोई exit-कैमरा डिटेक्शन नहीं → पूरा 9:38 AM–3:55 PM स्पैन एक कार्य-सेशन के रूप में गिना जाता है।
      यह नियम तभी लागू होता है जब सिस्टम में कम से कम एक कैमरा "Exit" पर सेट हो — कोई exit कैमरा कॉन्फ़िगर न होने पर, गैप पहले जैसा सामान्य ब्रेक ही माना जाता है।
 
-चरण 2 — लेट एंट्री और सिविलियन फाइन
+चरण 2 — लेट एंट्री और लेट फाइन
 • Grace Period (डिफ़ॉल्ट 15 मिनट) — शिफ्ट शुरू होने के इतने मिनट के अंदर आना कभी लेट नहीं माना जाता।
-• Grace Period के बाद, सिविलियन को हर 15-मिनट ब्लॉक पर फाइन लगता है: पहले ब्लॉक पर ₹50, हर अगले ब्लॉक पर +₹50, अधिकतम 4 ब्लॉक तक — यानी एक दिन में अधिकतम ₹200 फाइन, चाहे व्यक्ति कितना भी देर से क्यों न आए:
+• Grace Period के बाद, हर 15-मिनट ब्लॉक पर फाइन लगता है: पहले ब्लॉक पर ₹50, हर अगले ब्लॉक पर +₹50, अधिकतम 4 ब्लॉक तक — यानी एक दिन में अधिकतम ₹200 फाइन, चाहे व्यक्ति कितना भी देर से क्यों न आए:
      09:15 → ₹50    09:30 → +₹50 (₹100)    09:45 → +₹50 (₹150)    10:00 → +₹50 (₹200, अधिकतम)
-• Military कर्मियों पर कभी फाइन नहीं लगता — उनकी देरी फिर भी दिखेगी, बस कटौती ₹0 रहेगी।
 • Late Cutoff (डिफ़ॉल्ट शिफ्ट शुरू होने के 60 मिनट बाद, यानी 09:00 शिफ्ट के लिए 10:00) — इसके बाद आने पर दिन को LATE (After 10 AM) भी माना जाता है और हर रिपोर्ट (CSV / Excel / PDF और स्क्रीन पर टेबल) में पूरी पंक्ति RED दिखती है, साथ में "Came after 10 AM" नोट।
-• Grace Period, Late Cutoff, Entry Start Time, और Civilian Late Deduction राशि — ये सभी System Settings → Attendance (केवल Superadmin) से बदले जा सकते हैं।
+• Grace Period, Late Cutoff, Entry Start Time, और Late Deduction राशि — ये सभी System Settings → Attendance (केवल Superadmin) से बदले जा सकते हैं।
 
 चरण 3 — स्टेटस (क्या दिखता है)
 • ✓ PRESENT — असली सेशन दर्ज हुआ (2 या अधिक डिटेक्शन) और व्यक्ति समय पर आया।
@@ -421,10 +403,10 @@ If Corridor-1 had NOT been configured as an Exit camera at all (i.e. every camer
 उपस्थिति निर्यात कैसे करें:
 1. इच्छित तारीख रेंज और फ़िल्टर चुनें।
 2. डाउनलोड करने के लिए "CSV", "Excel", या "PDF" पर क्लिक करें।
-3. हर एक्सपोर्ट में एक अलग Fine (₹) कॉलम होता है — सिर्फ़ notes टेक्स्ट में छिपा नहीं — सभी समय 12-घंटे AM/PM फॉर्मेट में और सभी तारीखें dd-mm-yyyy में। cutoff के बाद आने वाले सिविलियन की पंक्तियाँ PDF में लाल दिखती हैं।
+3. हर एक्सपोर्ट में एक अलग Fine (₹) कॉलम होता है — सिर्फ़ notes टेक्स्ट में छिपा नहीं — सभी समय 12-घंटे AM/PM फॉर्मेट में और सभी तारीखें dd-mm-yyyy में। cutoff के बाद आने वाली पंक्तियाँ PDF में लाल दिखती हैं।
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-पूरा उदाहरण — सिविलियन "रमेश" (शिफ्ट 09:00, Grace 15 मिनट, Cutoff 60 मिनट, Break Gap 12 मिनट)
+पूरा उदाहरण — वर्कर "रमेश" (शिफ्ट 09:00, Grace 15 मिनट, Cutoff 60 मिनट, Break Gap 12 मिनट)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 कैमरे: Gate-1/Gate-2/Gate-3 = Entry, Corridor-1 = Exit।
 
@@ -440,11 +422,9 @@ If Corridor-1 had NOT been configured as an Exit camera at all (i.e. every camer
 2. Transit merge — सेशन B, Corridor-1 (Exit) पर खत्म होता है और सेशन C सिर्फ़ 35 मिनट बाद Gate-2 (Entry) पर शुरू होता है — यह 30-मिनट Transit Buffer से ज़्यादा है, इसलिए मर्ज नहीं होता; इसे असली exit-and-return (लंच ब्रेक) माना जाता है।
 3. Gap-presence नियम — सेशन C → सेशन D के बीच 4घं10मि का गैप है और सेशन C में कोई exit-कैमरा डिटेक्शन नहीं है, इसलिए यह गैप "ब्रेक" नहीं माना जाता — रमेश पूरी दोपहर अंदर ही रहा माना जाता है। काम के समय के हिसाब से सेशन C और D एक ही निरंतर उपस्थिति हैं।
 4. Entry समय = 09:32 AM। 09:00 शिफ्ट शुरू होने के 32 मिनट बाद आया — यह 15-मिनट Grace Period से ज़्यादा है, इसलिए यह LATE arrival है, लेकिन 60-मिनट Late Cutoff (10:00 AM) से पहले है, इसलिए दिन RED फ्लैग नहीं होता — स्थिति "⏰ LATE ARRIVAL" है, "🔴 LATE (After 10 AM)" नहीं।
-5. सिविलियन फाइन — grace के बाद 32 मिनट लेट = ऊपर STEP 2 वाली ब्लॉक टेबल के अनुसार: 09:15→₹50, 09:30→₹100। चूंकि रमेश 09:32 पर आया (09:30 के निशान से थोड़ा बाद), उसका फाइन ₹100 है।
+5. लेट फाइन — grace के बाद 32 मिनट लेट = ऊपर STEP 2 वाली ब्लॉक टेबल के अनुसार: 09:15→₹50, 09:30→₹100। चूंकि रमेश 09:32 पर आया (09:30 के निशान से थोड़ा बाद), उसका फाइन ₹100 है।
 6. Exit समय = 05:50 PM (दिन का आख़िरी डिटेक्शन, Exit कैमरे पर — पुष्टि करता है कि वह वाकई गया)।
 7. अंतिम पंक्ति: स्थिति "⏰ LATE ARRIVAL", Entry 9:32 AM, Exit 5:50 PM, Working ≈ 7घं48मि माइनस लंच ब्रेक, Sessions 4, Fine ₹100, नोट: "Late by 32m; Fine: ₹100 (2×15 min)"।
-
-वही स्थिति पर रमेश MILITARY हो, civilian नहीं: ऊपर सब कुछ same रहता है, सिर्फ़ चरण 5 बदलता है — military कर्मियों का फाइन हमेशा ₹0 रहता है, हालांकि LATE ARRIVAL स्थिति और 32 मिनट की देरी रिकॉर्ड में फिर भी दिखती है।
 
 अगर रमेश 09:32 की जगह 10:05 AM पर आता: यह 60-मिनट Late Cutoff से बाद है, इसलिए स्थिति "🔴 LATE (After 10 AM)" बन जाती है, हर रिपोर्ट में पूरी पंक्ति RED हाइलाइट होती है, नोट में "Came after 10 AM" लिखा होता है, और — 45 मिनट से ज़्यादा लेट होने के कारण — फाइन अधिकतम ₹200 (4 ब्लॉक) पर capped हो जाता है, चाहे वह 10:00 के बाद ठीक कितनी देर से आया हो।
 
@@ -647,7 +627,7 @@ Attendance (see the Attendance Report section for how these are used):
 • Grace Period (minutes) — how long after shift start an entry still counts as on-time.
 • Late Cutoff After (minutes) — how long after shift start an entry is marked LATE (After 10 AM) and highlighted red.
 • Entry Start Time — the official shift start time (HH:MM) used for every late calculation.
-• Civilian Late Deduction (₹) — the fine amount per 15-minute late block, for civilians only (capped at 4 blocks/day).
+• Late Deduction (₹) — the fine amount per 15-minute late block (capped at 4 blocks/day).
 
 Data Retention (see next section for full details):
 • Set how many days logs are kept.
@@ -670,7 +650,7 @@ Attendance (विस्तार से Attendance Report अनुभाग �
 • Grace Period (मिनट) — शिफ्ट शुरू होने के कितने मिनट बाद तक एंट्री ऑन-टाइम मानी जाए।
 • Late Cutoff After (मिनट) — शिफ्ट शुरू होने के कितने मिनट बाद एंट्री को LATE (After 10 AM) मानकर RED हाइलाइट किया जाए।
 • Entry Start Time — आधिकारिक शिफ्ट शुरू होने का समय (HH:MM), हर लेट कैलकुलेशन के लिए उपयोग होता है।
-• Civilian Late Deduction (₹) — केवल सिविलियन के लिए हर 15-मिनट लेट ब्लॉक पर फाइन राशि (अधिकतम 4 ब्लॉक/दिन)।`,
+• Late Deduction (₹) — हर 15-मिनट लेट ब्लॉक पर फाइन राशि (अधिकतम 4 ब्लॉक/दिन)।`,
     },
   },
   {
@@ -741,200 +721,82 @@ Note: Face embeddings (the recognition data for registered persons) are NEVER de
   {
     id: 'hierarchy',
     icon: '🏭',
-    title: { en: 'People Types & Field Reference', hi: 'लोगों के प्रकार और फ़ील्ड संदर्भ' },
+    title: { en: 'Roles & Field Reference', hi: 'Roles और फ़ील्ड संदर्भ' },
     content: {
-      en: `One combined reference: PART 1 maps exactly what the directory filters and quick-register ask for on each people type — this mirrors the live dropdowns in personnelData.js, not an illustrative example. PART 2 spells out every term and abbreviation. Fields marked (free text) accept any value you type (with autocomplete suggestions from past entries); everything else is a fixed dropdown.
+      en: `A short reference for the one field PEHCHAAN uses to describe a person's job on the floor: Role. This is the same dropdown offered on the Register page, the Data Log filter, every report's filter, and the Personnel Directory's Edit screen.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-PART 1 — PEOPLE TYPES & FIELD MAP
+THE ROLE LIST
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-PECHAAN registers four people types:
-
-  → Employee (EMP) — on-roll staff
-  → Worker (WRK) — floor workers
-  → Visitor (VIS) — plant visitors
-  → Restricted (RST) — flagged individuals
-
-Employee (EMP)
-│
-├── Grade *  (dropdown — also drives which Designations are offered)
-│   ├── Manager    → Designation *: Plant Manager (Plant Mgr) · Production Manager (Prod Mgr) ·
-│   │                       Quality Manager (Quality Mgr) · Floor Manager (Floor Mgr)
-│   ├── Supervisor → Designation *: Shift Supervisor (Shift Sup) · Line Supervisor (Line Sup) ·
-│   │                       Quality Supervisor (Quality Sup) · Maintenance Supervisor (Maint Sup)
-│   └── Operator   → Designation *: Machine Operator (Mach Op) · Assembly Operator (Assy Op) ·
-│                           Packing Operator (Pack Op) · Material Handler (Mat Handler)
-│
-├── Department *  (dropdown): Production · Maintenance · Quality Control · Warehouse & Stores ·
-│                   Dispatch & Logistics · Electrical · Mechanical · Instrumentation ·
-│                   Safety · Administration
-├── Unit *          (free text, e.g. "Unit 1")
-├── Appointment *   (free text, optional role note)
-├── Section         (free text, optional)
-└── Employee ID No. *  (free text, must end in a capital check-letter, e.g. "EMP14827A" —
-                        typed lowercase letters are auto-capitalised as you type)
-
-Worker (WRK)
-│
-├── Group *      (dropdown): HQ · WM · PM · ADM
-├── Class *      (dropdown): NIP (staff/designation track) · IP (skilled trade) ·
-│                  Apprentice · Outsourcing · Intern
-│
-├── If Class = IP (Industrial) →
-│   └── Trade *  (dropdown + "Other…"): Fitter · Fitter Mech · Welder · Electrician · Machinist ·
-│                 Turner · Grinder · Moulder · Instrument Mechanic · Electroplater · Boiler Attendant ·
-│                 Carpenter & Joiner · Pattern Maker · Tradesman Mate · Vehicle Mechanic (MV/AFV) · Others
-│
-├── If Class = Apprentice → Trade from the apprentice trade list (Fitter, Electrician,
-│   COPA, MMV, Welder, Diploma/B.Tech branches…) + Contract End Date
-├── If Class = Outsourcing → Contract Type (Security Staff, Canteen Staff, Housekeeping…) +
-│   Contractor Name
-├── If Class = Intern → Branch (ME / ECE / CSE…) + College
-│
-├── If Class = NIP (Non-Industrial) →
-│   ├── Designation Group *  (dropdown, pick first): Administrative Staff · Technical Staff ·
-│   │                          Multi Tasking Staff (MTS) · NCUE Staff · Contract / Outsourced
-│   └── Designation *  (dropdown, filtered by the group above), e.g.:
-│         Administrative Staff → Office Superintendent · Clerk · LDC · UDC · Stenographer ·
-│           Foreman · Chargeman · Lab Assistant · Store Keeper · Telephone Operator
-│         Technical Staff → Draughtsman · Surveyor · Fire Engine Driver · Fireman · Pharmacist
-│         Multi Tasking Staff (MTS) → Messenger · Orderly · Searcher · Watchman · Gardener (MTS)
-│         NCUE Staff → Safaiwala · Mali · Cook · Barber · Tailor
-│         Contract / Outsourced → Canteen Supervisor · Tea Vendor
-│
-├── Section  (free text, optional — e.g. shop floor / department)
-└── Worker ID No. *  (free text, e.g. "W-204517")
-
-Visitor (VIS)
-│
-├── Visitor Pass No. *  (free text, e.g. "VIS-2026-014")
-└── Visitor Type        (dropdown): Client / Customer · Vendor / Supplier ·
-                        Auditor / Inspector · Government Official · Other
-
-Restricted (RST)
-│
-├── Restricted Ref. No. *  (free text, e.g. "RST-2026-009")
-├── Alert Level            (dropdown): Low · Medium · High · Critical
-└── Reason for restriction (free text, optional)
-
-Notes:
-• "* " marks a required field. "Other…" lets you type a value not in the list — it's still
-  saved and searchable, just not pre-suggested next time.
-• Designation Group and Designation are stored on the same underlying columns the Employee
-  track uses for Grade/Appointment — this is an internal detail, invisible in the UI.
-• Unit, Appointment and Section are deliberately free text with autocomplete, not a locked
-  dropdown — real plants have far more unit/department names than any fixed list could cover.
-• Legacy records registered under older category names keep their stored values; the
-  dropdowns above are what new registrations offer.
+  Worker          — general floor worker
+  Laborer         — manual/labour work
+  Supervisor      — oversees a shift, line, or team
+  Manager         — oversees a department or plant area
+  Technician      — skilled maintenance/technical work
+  Operator        — runs a specific machine or process
+  Security Guard  — gate/premises security
+  Visitor         — non-staff, on-site temporarily
+  Other           — anything not in the list above; picking it reveals a text box
+                     so you can type the exact role (e.g. "Quality Inspector",
+                     "Contractor", "Electrician") — it is saved and searchable
+                     just like any of the preset roles.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-PART 2 — TERMS & ABBREVIATIONS
+WHERE ROLE IS USED
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Complete reference for every term used above.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-GRADES  (Employee track)
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-MGR       — Manager (Plant / Production / Quality / Floor)
-SUP       — Supervisor (Shift / Line / Quality / Maintenance)
-OPR       — Operator (Machine / Assembly / Packing / Material Handling)
-
-(These short forms appear in PEHCHAAN IDs; report Designation columns show
-the short form in brackets next to the full name.)
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-DEPARTMENTS  (Employee track)
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Production · Maintenance · Quality Control · Warehouse & Stores · Dispatch &
-Logistics · Electrical · Mechanical · Instrumentation · Safety · Administration
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-WORKER CLASSES
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-NIP       — Non-Industrial Personnel (staff with a Designation instead of a Trade)
-IP        — Industrial Personnel (skilled trade workers with a Trade)
-APPR      — Apprentice (trainee under a trade scheme)
-OUT       — Outsourcing (deployed via a contractor)
-INT       — Intern (student trainee — tracked by Branch + College)
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-GROUPS
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-HQ        — Headquarters
-WM        — Works / Workshop
-PM        — Production
-ADM       — Administration
-MTS       — Multi Tasking Staff (an NIP Designation Group)
-NCUE      — An NIP Designation Group (Safaiwala, Mali, Cook, Barber, Tailor)
+• Register — pick a Role when adding a new person (Step 1, alongside Name/Phone/Email).
+• Personnel Directory — Edit lets you change a person's Role later; Transfer moves them
+  to a new Department / Section.
+• Data Log — filter detections by Role.
+• Attendance Report & Premises Report — filter by Role and Section; every export
+  (CSV / Excel / PDF) includes a Role column.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 SYSTEM TERMS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-PEHCHAAN  — "Identity / Recognition" (Hindi: पहचान)
-PEHCHAAN ID — Unique role-path identifier auto-generated for every person.
-              Format: PEH / DEPARTMENT / UNIT / GRADE / SEQ
-              Example (Employee): PEH/PRODUCTION/UNIT-1/MGR/0042
-              Example (Worker, IP/Trade): PEH/HQ/IP/WELDER/0007
-              Example (Worker, NIP/Designation): PEH/HQ/NIP/CLERK/0008
-              Example (Visitor): PEH/VIS/VENDOR/0011
-              Example (Restricted): PEH/RST/HIGH/0013
-Embedding      — Mathematical face fingerprint stored for recognition (512-dimensional vector)
-Similarity %   — How closely a detected face matches a stored embedding (higher = more certain)`,
-      hi: `यह personnelData.js की असली dropdown लिस्ट को दर्शाता है — कोई काल्पनिक उदाहरण नहीं। "(free text)" फ़ील्ड में कुछ भी टाइप कर सकते हैं; बाकी सभी fixed dropdown हैं।
+PEHCHAAN     — "Identity / Recognition" (Hindi: पहचान)
+PEHCHAAN ID  — Unique identifier auto-generated for every person from their Role.
+               Format: PEH / ROLE / SEQ
+               Example: a Supervisor becomes PEH/SUPERVISOR/0005
+               Example: a Worker becomes PEH/WORKER/0012
+Embedding    — Mathematical face fingerprint stored for recognition (512-dimensional vector)
+Similarity % — How closely a detected face matches a stored embedding (higher = more certain)`,
+      hi: `PEHCHAAN किसी व्यक्ति के फ़्लोर पर काम को बताने के लिए एक ही फ़ील्ड इस्तेमाल करता है: Role। यही dropdown Register पेज, Data Log फ़िल्टर, हर रिपोर्ट के फ़िल्टर, और Personnel Directory की Edit स्क्रीन पर दिया जाता है।
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-भाग 1 — लोगों के प्रकार व फ़ील्ड मैप
+ROLE लिस्ट
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-PECHAAN में चार प्रकार के लोग रजिस्टर होते हैं:
-
-  → Employee (EMP) — रोल-आधारित स्टाफ
-  → Worker (WRK) — फ़्लोर वर्कर
-  → Visitor (VIS) — प्लांट विज़िटर
-  → Restricted (RST) — प्रतिबंधित व्यक्ति
-
-Employee (EMP)
-│
-├── Grade *  (dropdown — इसी से Designation लिस्ट तय होती है)
-│   ├── Manager    → Plant Manager · Production Manager · Quality Manager · Floor Manager
-│   ├── Supervisor → Shift Supervisor · Line Supervisor · Quality Supervisor · Maintenance Supervisor
-│   └── Operator   → Machine Operator · Assembly Operator · Packing Operator · Material Handler
-│
-├── Department *  (dropdown): Production · Maintenance · Quality Control · Warehouse & Stores ·
-│                   Dispatch & Logistics · Electrical · Mechanical · Instrumentation · Safety · Administration
-├── Unit *          (फ्री टेक्स्ट, जैसे "Unit 1")
-├── Section         (फ्री टेक्स्ट, वैकल्पिक)
-└── Employee ID No. *  (फ्री टेक्स्ट, आख़िर में capital letter अनिवार्य, जैसे "EMP14827A")
-
-Worker (WRK)
-│
-├── Group *     (dropdown): HQ · WM · PM · ADM
-├── Class *     (dropdown): NIP · IP · Apprentice · Outsourcing · Intern
-├── अगर Class = IP → Trade * (Fitter · Welder · Electrician · Machinist · Turner · Others…)
-├── अगर Class = Apprentice → Apprentice Trade + Contract End Date
-├── अगर Class = Outsourcing → Contract Type + Contractor Name
-├── अगर Class = Intern → Branch + College
-├── अगर Class = NIP → Designation Group * → Designation *
-└── Worker ID No. *  (फ्री टेक्स्ट, जैसे "W-204517")
-
-Visitor (VIS): Visitor Pass No. * + Visitor Type (Client · Vendor · Auditor · Government Official · Other)
-Restricted (RST): Restricted Ref. No. * + Alert Level (Low · Medium · High · Critical) + Reason
+  Worker          — सामान्य फ़्लोर वर्कर
+  Laborer         — शारीरिक श्रम कार्य
+  Supervisor      — शिफ्ट, लाइन, या टीम की देखरेख
+  Manager         — विभाग या प्लांट क्षेत्र की देखरेख
+  Technician      — कुशल रखरखाव/तकनीकी कार्य
+  Operator        — किसी विशेष मशीन या प्रक्रिया को चलाना
+  Security Guard  — गेट/परिसर सुरक्षा
+  Visitor         — गैर-स्टाफ, अस्थायी रूप से साइट पर
+  Other           — ऊपर की लिस्ट में न हो तो; चुनने पर एक टेक्स्ट बॉक्स खुलता है
+                     जिसमें आप सटीक role टाइप कर सकते हैं (जैसे "Quality Inspector",
+                     "Contractor", "Electrician") — यह बाकी roles की तरह ही सहेजा
+                     और खोजा जा सकता है।
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-भाग 2 — शब्द व संक्षेपाक्षर
+ROLE कहाँ-कहाँ इस्तेमाल होता है
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-MGR/SUP/OPR — Manager / Supervisor / Operator (Grade codes, PEHCHAAN ID में दिखते हैं)
-NIP         — गैर-औद्योगिक कर्मी (Trade की जगह Designation)
-IP          — औद्योगिक कर्मी (कुशल ट्रेड वर्कर)
-APPR        — Apprentice (प्रशिक्षु)
-OUT         — Outsourcing (ठेकेदार के माध्यम से)
-INT         — Intern (छात्र प्रशिक्षु)
-HQ/WM/PM/ADM — Headquarters · Works · Production · Administration
-MTS         — Multi Tasking Staff (एक NIP Designation Group)
-NCUE        — एक NIP Designation Group (Safaiwala, Mali, Cook, Barber, Tailor)
+• Register — नया व्यक्ति जोड़ते समय Role चुनें (चरण 1, Name/Phone/Email के साथ)।
+• Personnel Directory — Edit से बाद में Role बदल सकते हैं; Transfer से नए
+  Department / Section में ले जा सकते हैं।
+• Data Log — डिटेक्शन को Role से फ़िल्टर करें।
+• Attendance Report और Premises Report — Role और Section से फ़िल्टर करें; हर
+  एक्सपोर्ट (CSV / Excel / PDF) में Role कॉलम शामिल होता है।
 
-PEHCHAAN ID — हर व्यक्ति के लिए स्वतः-बनी अद्वितीय role-path पहचान।
-              प्रारूप: PEH / DEPARTMENT / UNIT / GRADE / SEQ
-              उदाहरण (Worker, IP/Trade): PEH/HQ/IP/WELDER/0007
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+सिस्टम शब्द
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PEHCHAAN     — "पहचान / Recognition"
+PEHCHAAN ID  — हर व्यक्ति के Role से स्वतः-बनी अद्वितीय पहचान।
+               प्रारूप: PEH / ROLE / SEQ
+               उदाहरण: एक Supervisor की ID PEH/SUPERVISOR/0005 बनती है
+               उदाहरण: एक Worker की ID PEH/WORKER/0012 बनती है
 Embedding    — पहचान के लिए संग्रहीत गणितीय चेहरा फिंगरप्रिंट
 Similarity % — पहचाने गए चेहरे और संग्रहीत embedding के बीच मिलान प्रतिशत`,
     },
@@ -984,7 +846,7 @@ Fix:
 • Check the camera was running on that day.
 • The attendance calculation depends on Shift Hours settings — confirm they are correct.
 • If a whole gap (e.g. a lunch break) is wrongly credited as working time, check the Cameras page — this happens when no camera is tagged "Exit", so the system has no proof the person ever left (see the Attendance Report and Cameras sections).
-• If a civilian's fine looks wrong, check the Grace Period / Late Cutoff / Entry Start Time / Civilian Late Deduction values in System Settings → Attendance.
+• If a fine looks wrong, check the Grace Period / Late Cutoff / Entry Start Time / Late Deduction values in System Settings → Attendance.
 
 Problem: Export CSV is empty
 Fix:
@@ -1027,7 +889,7 @@ Fix:
 • डेटा लॉग खोलें और सत्यापित करें कि उस व्यक्ति और तारीख के लिए पहचान घटनाएं दर्ज थीं।
 • जाँचें कि उस दिन कैमरा चल रहा था।
 • अगर कोई पूरा गैप (जैसे लंच ब्रेक) गलती से working time मान लिया गया है, तो Cameras पेज जाँचें — ऐसा तब होता है जब कोई कैमरा "Exit" पर टैग नहीं है, इसलिए सिस्टम के पास व्यक्ति के बाहर जाने का कोई सबूत नहीं होता (देखें Attendance Report और Cameras अनुभाग)।
-• अगर किसी सिविलियन का फाइन गलत लग रहा है, तो System Settings → Attendance में Grace Period / Late Cutoff / Entry Start Time / Civilian Late Deduction की वैल्यू जाँचें।
+• अगर किसी का फाइन गलत लग रहा है, तो System Settings → Attendance में Grace Period / Late Cutoff / Entry Start Time / Late Deduction की वैल्यू जाँचें।
 
 समस्या: Archive & Purge विफल होता है
 समाधान:

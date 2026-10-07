@@ -1,23 +1,8 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import * as XLSX from 'xlsx'
 import { to12h } from '../utils/time.js'
-import {
-  rankAbbr, CATEGORIES, RANKS_BY_CATEGORY, ARMS_SERVICES,
-  GROUPS, CLASSES, TRADES, DESIGNATION_GROUPS, DESIGNATIONS_BY_GROUP,
-  PERSONNEL_TYPES,
-} from '../personnelData.js'
+import { FACTORY_ROLES } from './Register.jsx'
 import Pager from '../components/Pager.jsx'
-
-// Same NA / pending convention as the Personnel Directory and Attendance
-// Report exports (backend/services/export_service.py).
-const NA_MARKER      = '--- NA ---'
-const PENDING_MARKER = 'Not entered yet'
-const MIL_ONLY_FIELDS = new Set(['rank', 'arm_service', 'unit'])
-const CIV_ONLY_FIELDS = new Set(['group_hq', 'personnel_class', 'trade'])
-const DETAIL_FIELDS   = new Set([
-  'category', 'rank', 'arm_service', 'unit', 'appointment',
-  'group_hq', 'personnel_class', 'trade', 'section',
-])
 
 const todayStr = () => new Date().toISOString().split('T')[0]
 
@@ -127,48 +112,21 @@ export default function Premises() {
   const [showShiftConfig, setShowShiftConfig] = useState(false)
   const [pdfLoading,  setPdfLoading]  = useState(false)
 
-  // Personnel filters — mirrors Register.jsx's Type branching exactly, same
-  // as AttendanceReport.jsx: the Employee track captures Grade → Designation,
-  // Department, Unit; the Worker track captures Group, Class (NIP/IP) → Trade
-  // (IP) or Designation Group → Designation (NIP).
-  const [filterPersonType, setFilterPersonType] = useState('')
-  const [filterUnit,       setFilterUnit]       = useState('')
-  const [filterSection,    setFilterSection]    = useState('')
-  const [filterGroupHq,    setFilterGroupHq]    = useState('')
-  const [filterCategory,   setFilterCategory]   = useState('')
-  const [filterRank,       setFilterRank]       = useState('')
-  const [filterArmSvc,     setFilterArmSvc]     = useState('')
-  const [filterMilAppointment, setFilterMilAppointment] = useState('')
-  const [filterPersonnelClass, setFilterPersonnelClass] = useState('')
-  const [filterTrade,      setFilterTrade]      = useState('')
-  const [filterDesignationGroup, setFilterDesignationGroup] = useState('')
-  const [filterAppointment, setFilterAppointment] = useState('')
+  // Personnel filters — Role + Section, same as Data Log / Attendance Report.
+  const [filterRole,    setFilterRole]    = useState('')
+  const [filterSection, setFilterSection] = useState('')
 
   const PAGE_SIZE = 20
 
-  const uniqueUnits      = useMemo(() => [...new Set(persons.filter(p => p.person_type !== 'civilian').map(p => p.unit).filter(Boolean))].sort(), [persons])
-  const uniqueSections   = useMemo(() => [...new Set(persons.map(p => p.section).filter(Boolean))].sort(), [persons])
-  const uniqueGroupHqs   = useMemo(() => [...new Set([...GROUPS, ...persons.map(p => p.group_hq).filter(Boolean)])], [persons])
-  const uniqueArmSvcs    = useMemo(() => [...new Set([...ARMS_SERVICES, ...persons.filter(p => p.person_type !== 'civilian').map(p => p.arm_service).filter(Boolean)])], [persons])
-  const uniqueTrades     = useMemo(() => [...new Set([...TRADES, ...persons.filter(p => p.personnel_class === 'IP').map(p => p.trade).filter(Boolean)])], [persons])
-  const uniqueMilAppointments = useMemo(() => [...new Set(persons.filter(p => p.person_type !== 'civilian').map(p => p.appointment).filter(Boolean))].sort(), [persons])
-  const uniqueDesignations   = useMemo(() =>
-    [...new Set(persons
-      .filter(p => p.person_type === 'civilian' && p.personnel_class === 'NIP' && (!filterDesignationGroup || p.category === filterDesignationGroup))
-      .map(p => p.appointment).filter(Boolean))].sort(),
-    [persons, filterDesignationGroup])
+  const uniqueSections = useMemo(() => [...new Set(persons.map(p => p.section).filter(Boolean))].sort(), [persons])
 
-  const hasFilters = !!(filterPersonType || filterCategory || filterRank || filterArmSvc || filterUnit || filterMilAppointment ||
-    filterGroupHq || filterPersonnelClass || filterTrade || filterDesignationGroup || filterAppointment || filterSection)
+  const hasFilters = !!(filterRole || filterSection)
 
   useEffect(() => { localStorage.setItem('pch_shift_start', shiftStart) }, [shiftStart])
   useEffect(() => { localStorage.setItem('pch_shift_end',   shiftEnd)   }, [shiftEnd])
 
   function clearFilters() {
-    setFilterPersonType('')
-    setFilterCategory(''); setFilterRank(''); setFilterArmSvc(''); setFilterUnit(''); setFilterMilAppointment('')
-    setFilterGroupHq(''); setFilterPersonnelClass(''); setFilterTrade(''); setFilterDesignationGroup(''); setFilterAppointment('')
-    setFilterSection('')
+    setFilterRole(''); setFilterSection('')
   }
 
   useEffect(() => {
@@ -179,16 +137,8 @@ export default function Premises() {
     setLoading(true); setError(null)
     try {
       const params = new URLSearchParams({ date: d, shift_start: ss.toFixed(2), shift_end: se.toFixed(2) })
-      if (filterPersonType)     params.set('person_type', filterPersonType)
-      if (filterUnit)           params.set('unit', filterUnit)
-      if (filterSection)        params.set('section', filterSection)
-      if (filterGroupHq)        params.set('group_hq', filterGroupHq)
-      if (filterCategory || filterDesignationGroup) params.set('category', filterCategory || filterDesignationGroup)
-      if (filterRank)           params.set('rank', filterRank)
-      if (filterArmSvc)         params.set('arm_service', filterArmSvc)
-      if (filterPersonnelClass) params.set('personnel_class', filterPersonnelClass)
-      if (filterTrade)          params.set('trade', filterTrade)
-      if (filterMilAppointment || filterAppointment) params.set('appointment', filterMilAppointment || filterAppointment)
+      if (filterRole)    params.set('role', filterRole)
+      if (filterSection) params.set('section', filterSection)
       const r = await fetch(`/api/reports/premises?${params}`)
       if (!r.ok) {
         const text = await r.text()
@@ -202,8 +152,7 @@ export default function Premises() {
     } finally {
       setLoading(false)
     }
-  }, [filterPersonType, filterUnit, filterSection, filterGroupHq, filterCategory, filterDesignationGroup,
-      filterRank, filterArmSvc, filterPersonnelClass, filterTrade, filterMilAppointment, filterAppointment])
+  }, [filterRole, filterSection])
 
   useEffect(() => {
     load(date, shiftStart, shiftEnd)
@@ -249,54 +198,16 @@ export default function Premises() {
 
   function _buildParams() {
     const p = new URLSearchParams({ date, shift_start: shiftStart.toFixed(2), shift_end: shiftEnd.toFixed(2) })
-    if (filterPersonType)     p.set('person_type', filterPersonType)
-    if (filterUnit)           p.set('unit', filterUnit)
-    if (filterSection)        p.set('section', filterSection)
-    if (filterGroupHq)        p.set('group_hq', filterGroupHq)
-    if (filterCategory || filterDesignationGroup) p.set('category', filterCategory || filterDesignationGroup)
-    if (filterRank)           p.set('rank', filterRank)
-    if (filterArmSvc)         p.set('arm_service', filterArmSvc)
-    if (filterPersonnelClass) p.set('personnel_class', filterPersonnelClass)
-    if (filterTrade)          p.set('trade', filterTrade)
-    if (filterMilAppointment || filterAppointment) p.set('appointment', filterMilAppointment || filterAppointment)
+    if (filterRole)    p.set('role', filterRole)
+    if (filterSection) p.set('section', filterSection)
     return p
   }
 
   function _activeFilterPairs() {
     return [
-      filterPersonType   && ['Type', filterPersonType === 'military' ? 'Employee' : 'Worker'],
-      filterCategory     && ['Category', filterCategory],
-      filterRank         && ['Rank', filterRank],
-      filterArmSvc       && ['Arm/Service', filterArmSvc],
-      filterUnit         && ['Unit', filterUnit],
-      filterMilAppointment && ['Appointment', filterMilAppointment],
-      filterSection      && ['Section', filterSection],
-      filterGroupHq      && ['Group/HQ', filterGroupHq],
-      filterPersonnelClass && ['Category (NIP/IP)', filterPersonnelClass],
-      filterTrade        && ['Trade', filterTrade],
-      filterDesignationGroup && ['Designation Group', filterDesignationGroup],
-      filterAppointment  && ['Designation', filterAppointment],
+      filterRole    && ['Role', filterRole],
+      filterSection && ['Section', filterSection],
     ].filter(Boolean)
-  }
-
-  // A Worker-only report has no Grade/Department/Unit, and an Employee-only
-  // report has no Group/Class/Trade — drop whichever would just be blank on
-  // every row. A field that doesn't apply to a row's type shows NA_MARKER;
-  // one that applies but was never filled in (pending_details) shows
-  // PENDING_MARKER — same convention as the other exports.
-  const hasMilEmp = employees.some(e => (e.person_type || 'military') !== 'civilian')
-  const hasCivEmp = employees.some(e => (e.person_type || '') === 'civilian')
-  const mixedEmp  = hasMilEmp && hasCivEmp
-  const empVal = (e, key) => {
-    const isCiv = (e.person_type || '') === 'civilian'
-    if (mixedEmp && ((MIL_ONLY_FIELDS.has(key) && isCiv) || (CIV_ONLY_FIELDS.has(key) && !isCiv))) return NA_MARKER
-    const v = e[key] || ''
-    if (!v && DETAIL_FIELDS.has(key) && e._needs_details) return PENDING_MARKER
-    return v
-  }
-  const empRank = e => {
-    const v = empVal(e, 'rank')
-    return v === NA_MARKER || v === PENDING_MARKER ? v : rankAbbr(v)
   }
 
   function exportCSV() {
@@ -308,26 +219,14 @@ export default function Premises() {
       rows.push(['Filters: ' + filterPairs.map(([k, v]) => `${k}: ${v}`).join('  |  ')])
       rows.push([])
     }
-    const headers = ['Date', 'Type']
-    if (hasMilEmp) headers.push('Rank')
-    headers.push('Workers')
-    if (hasMilEmp) headers.push('Arm/Svc', 'Unit')
-    headers.push('Category', 'Appointment/Designation')
-    if (hasCivEmp) headers.push('Group/HQ', 'Class', 'Trade')
-    headers.push('Section', 'First In', 'Last Out', 'Inside Time', 'Break Time', 'Sessions', 'Status')
-    rows.push(headers)
+    rows.push(['Date', 'Personnel', 'Role', 'Section', 'First In', 'Last Out', 'Inside Time', 'Break Time', 'Sessions', 'Status'])
     for (const e of employees) {
       const status = e.inside ? 'Inside' : (e.first_in ? 'Present' : 'Absent')
-      const row = [dmyDate, (e.person_type || '').charAt(0).toUpperCase() + (e.person_type || '').slice(1)]
-      if (hasMilEmp) row.push(empRank(e))
-      row.push(e.person_name)
-      if (hasMilEmp) row.push(empVal(e, 'arm_service'), empVal(e, 'unit'))
-      row.push(empVal(e, 'category'), empVal(e, 'appointment'))
-      if (hasCivEmp) row.push(empVal(e, 'group_hq'), empVal(e, 'personnel_class'), empVal(e, 'trade'))
-      row.push(empVal(e, 'section'),
+      rows.push([
+        dmyDate, e.person_name, e.role || '', e.section || '',
         e.first_in ? to12h(e.first_in) : '—', e.last_out ? to12h(e.last_out) : '—',
-        e.inside_str, e.total_break_str, e.session_count, status)
-      rows.push(row)
+        e.inside_str, e.total_break_str, e.session_count, status,
+      ])
     }
     const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n')
     const blob = new Blob(['﻿' + csv], { type: 'text/csv' })
@@ -345,36 +244,26 @@ export default function Premises() {
       ['CyberJoar PEHCHAAN — Premises Report'], ['Date', dmyDate], [], ...filterPairs,
     ])
     XLSX.utils.book_append_sheet(wb, wsInfo, 'Filters Applied')
-    const summaryRows = employees.map(e => {
-      const row = {
-        Date: dmyDate,
-        Type: (e.person_type || '').charAt(0).toUpperCase() + (e.person_type || '').slice(1),
-      }
-      if (hasMilEmp) row.Rank = empRank(e)
-      row.Personnel = e.person_name
-      if (hasMilEmp) { row['Arm/Svc'] = empVal(e, 'arm_service'); row.Unit = empVal(e, 'unit') }
-      row.Category = empVal(e, 'category')
-      row['Appointment/Designation'] = empVal(e, 'appointment')
-      if (hasCivEmp) { row['Group/HQ'] = empVal(e, 'group_hq'); row.Class = empVal(e, 'personnel_class'); row.Trade = empVal(e, 'trade') }
-      row.Section = empVal(e, 'section')
-      row['First In'] = e.first_in ? to12h(e.first_in) : '—'
-      row['Last Out'] = e.last_out ? to12h(e.last_out) : '—'
-      row['Inside Time'] = e.inside_str
-      row['Break Time'] = e.total_break_str
-      row.Sessions = e.session_count
-      row.Status = e.inside ? 'Inside' : (e.first_in ? 'Present' : 'Absent')
-      return row
-    })
+    const summaryRows = employees.map(e => ({
+      Date: dmyDate,
+      Personnel: e.person_name,
+      Role: e.role || '',
+      Section: e.section || '',
+      'First In': e.first_in ? to12h(e.first_in) : '—',
+      'Last Out': e.last_out ? to12h(e.last_out) : '—',
+      'Inside Time': e.inside_str,
+      'Break Time': e.total_break_str,
+      Sessions: e.session_count,
+      Status: e.inside ? 'Inside' : (e.first_in ? 'Present' : 'Absent'),
+    }))
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows), 'Premises')
     const sessRows = []
     employees.forEach(e => {
       e.sessions.forEach((s, i) => {
-        const row = { Date: dmyDate }
-        if (hasMilEmp) row.Rank = empRank(e)
-        row.Personnel = e.person_name
-        row['Session #'] = i + 1
-        row.IN = to12h(s.in); row.OUT = to12h(s.out); row.Duration = s.duration_str
-        sessRows.push(row)
+        sessRows.push({
+          Date: dmyDate, Personnel: e.person_name, 'Session #': i + 1,
+          IN: to12h(s.in), OUT: to12h(s.out), Duration: s.duration_str,
+        })
       })
     })
     if (sessRows.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sessRows), 'Sessions')
@@ -545,114 +434,14 @@ export default function Premises() {
         }}>
           <span style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#92400e', width: '100%', marginBottom: '-2px' }}>Worker Filters</span>
           <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Type</span>
-            <select value={filterPersonType} onChange={e => {
-                const v = e.target.value
-                setFilterPersonType(v)
-                setFilterCategory(''); setFilterRank(''); setFilterArmSvc(''); setFilterUnit(''); setFilterMilAppointment('')
-                setFilterGroupHq(''); setFilterPersonnelClass(''); setFilterTrade(''); setFilterDesignationGroup(''); setFilterAppointment('')
-              }} style={selFilterStyle}>
-              <option value="">All Types</option>
-              <option value="military">Employee</option>
-              <option value="civilian">Worker</option>
+            <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Role</span>
+            <select value={filterRole} onChange={e => setFilterRole(e.target.value)} style={selFilterStyle}>
+              <option value="">All Roles</option>
+              {FACTORY_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
             </select>
           </label>
 
-          {/* Military: Category → Rank, Arm/Service, Unit, Appointment */}
-          {filterPersonType !== 'civilian' && (
-            <>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Category</span>
-                <select value={filterCategory} onChange={e => { setFilterCategory(e.target.value); setFilterRank('') }} style={selFilterStyle}>
-                  <option value="">All Categories</option>
-                  {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Rank</span>
-                <select value={filterRank} onChange={e => setFilterRank(e.target.value)} style={selFilterStyle}>
-                  <option value="">{filterCategory ? 'All Ranks' : 'Pick category first'}</option>
-                  {(RANKS_BY_CATEGORY[filterCategory] || []).map(r => <option key={r} value={r}>{rankAbbr(r)}</option>)}
-                </select>
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Arm / Service</span>
-                <select value={filterArmSvc} onChange={e => setFilterArmSvc(e.target.value)} style={selFilterStyle}>
-                  <option value="">All Arms</option>
-                  {uniqueArmSvcs.map(a => <option key={a} value={a}>{a}</option>)}
-                </select>
-              </label>
-              {uniqueUnits.length > 0 && (
-                <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                  <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Unit</span>
-                  <select value={filterUnit} onChange={e => setFilterUnit(e.target.value)} style={selFilterStyle}>
-                    <option value="">All Units</option>
-                    {uniqueUnits.map(u => <option key={u} value={u}>{u}</option>)}
-                  </select>
-                </label>
-              )}
-              {uniqueMilAppointments.length > 0 && (
-                <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                  <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Appointment</span>
-                  <select value={filterMilAppointment} onChange={e => setFilterMilAppointment(e.target.value)} style={selFilterStyle}>
-                    <option value="">All Appointments</option>
-                    {uniqueMilAppointments.map(a => <option key={a} value={a}>{a}</option>)}
-                  </select>
-                </label>
-              )}
-            </>
-          )}
-
-          {/* Civilian: Group, Category (NIP/IP) → Trade or Designation Group → Designation */}
-          {filterPersonType !== 'military' && (
-            <>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Group / HQ</span>
-                <select value={filterGroupHq} onChange={e => setFilterGroupHq(e.target.value)} style={selFilterStyle}>
-                  <option value="">All Groups</option>
-                  {uniqueGroupHqs.map(g => <option key={g} value={g}>{g}</option>)}
-                </select>
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Category</span>
-                <select value={filterPersonnelClass} onChange={e => {
-                    setFilterPersonnelClass(e.target.value); setFilterTrade(''); setFilterDesignationGroup(''); setFilterAppointment('')
-                  }} style={selFilterStyle}>
-                  <option value="">All Categories</option>
-                  {CLASSES.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </label>
-              {filterPersonnelClass === 'IP' && (
-                <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                  <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Trade</span>
-                  <select value={filterTrade} onChange={e => setFilterTrade(e.target.value)} style={selFilterStyle}>
-                    <option value="">All Trades</option>
-                    {uniqueTrades.map(t => <option key={t} value={t}>{t}</option>)}
-                  </select>
-                </label>
-              )}
-              {filterPersonnelClass === 'NIP' && (
-                <>
-                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Designation Group</span>
-                    <select value={filterDesignationGroup} onChange={e => { setFilterDesignationGroup(e.target.value); setFilterAppointment('') }} style={selFilterStyle}>
-                      <option value="">All Designation Groups</option>
-                      {DESIGNATION_GROUPS.map(g => <option key={g} value={g}>{g}</option>)}
-                    </select>
-                  </label>
-                  <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Designation</span>
-                    <select value={filterAppointment} onChange={e => setFilterAppointment(e.target.value)} style={selFilterStyle}>
-                      <option value="">{filterDesignationGroup ? 'All Designations' : 'Pick group first'}</option>
-                      {(filterDesignationGroup ? (DESIGNATIONS_BY_GROUP[filterDesignationGroup] || []) : uniqueDesignations).map(d => <option key={d} value={d}>{d}</option>)}
-                    </select>
-                  </label>
-                </>
-              )}
-            </>
-          )}
-
-          {/* Section — captured for both tracks in Register */}
+          {/* Section — captured at Register */}
           {uniqueSections.length > 0 && (
             <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
               <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Section</span>
@@ -699,18 +488,8 @@ export default function Premises() {
           {hasFilters && (
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
               {[
-                filterPersonType && (filterPersonType === 'military' ? 'Employee' : 'Worker'),
-                filterCategory   && `Cat: ${filterCategory}`,
-                filterRank       && `Rank: ${rankAbbr(filterRank)}`,
-                filterArmSvc     && `Arm: ${filterArmSvc}`,
-                filterUnit       && `Unit: ${filterUnit}`,
-                filterMilAppointment && `Appt: ${filterMilAppointment}`,
-                filterSection    && `Section: ${filterSection}`,
-                filterGroupHq    && `Group: ${filterGroupHq}`,
-                filterPersonnelClass && `Class: ${filterPersonnelClass}`,
-                filterTrade      && `Trade: ${filterTrade}`,
-                filterDesignationGroup && `Desig. Grp: ${filterDesignationGroup}`,
-                filterAppointment && `Desig.: ${filterAppointment}`,
+                filterRole    && `Role: ${filterRole}`,
+                filterSection && `Section: ${filterSection}`,
               ].filter(Boolean).map((tag, i) => (
                 <span key={i} style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d', padding: '2px 8px', borderRadius: '999px', fontSize: '0.7rem', fontWeight: 700 }}>
                   {tag}
@@ -781,17 +560,8 @@ export default function Premises() {
                 }}>{emp.person_name.slice(0, 1).toUpperCase()}</span>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    {emp.person_type && (() => {
-                      const ti = PERSONNEL_TYPES.find(t => t.id === emp.person_type) || PERSONNEL_TYPES[0]
-                      return (
-                        <span style={{
-                          fontSize: '0.58rem', fontWeight: 800, padding: '2px 5px', borderRadius: '4px', flexShrink: 0,
-                          background: ti.color, color: '#fff', textTransform: 'uppercase',
-                        }}>{ti.abbr}</span>
-                      )
-                    })()}
                     <span style={{ fontWeight: 700, color: 'var(--text)', fontSize: '0.92rem' }}>
-                      {emp.rank ? <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>{rankAbbr(emp.rank)} </span> : null}{emp.person_name}
+                      {emp.person_name}
                     </span>
                     {emp.inside && (
                       <span style={{ fontSize: '0.6rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em',
@@ -800,7 +570,7 @@ export default function Premises() {
                     )}
                   </div>
                   <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: '2px', fontWeight: 600, display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    {(emp.unit || emp.section || emp.group_hq) && <span>{emp.unit || emp.section || emp.group_hq}</span>}
+                    {(emp.role || emp.section) && <span>{[emp.role, emp.section].filter(Boolean).join(' · ')}</span>}
                     {emp.first_in
                       ? <span>In {to12h(emp.first_in)} · Out {to12h(emp.last_out)} · Inside {emp.inside_str} · Break {emp.total_break_str}</span>
                       : <span>No activity</span>}

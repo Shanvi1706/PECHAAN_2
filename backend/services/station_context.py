@@ -87,6 +87,25 @@ def _nearest_station_distance(point, stations: List[dict], camera_id) -> Optiona
     return min(distance_to_polygon(point, s["polygon"]) for s in candidates)
 
 
+def _nearest_station(point, stations: List[dict], camera_id) -> "tuple[Optional[int], Optional[float]]":
+    """Same candidate set as _nearest_station_distance, but also returns
+    WHICH station was closest — needed so a worker who isn't inside any
+    zone can still be reported as "near <station name>" (a live-UI need
+    that plain distance-only output can't answer)."""
+    candidates = [
+        s for s in stations
+        if camera_id is None or s.get("camera_id") is None or s["camera_id"] == camera_id
+    ]
+    if not candidates:
+        return None, None
+    best_id, best_dist = None, None
+    for s in candidates:
+        d = distance_to_polygon(point, s["polygon"])
+        if best_dist is None or d < best_dist:
+            best_id, best_dist = s["id"], d
+    return best_id, best_dist
+
+
 def compute_worker_station_context(
     worker_track_id,
     worker_point,
@@ -99,6 +118,8 @@ def compute_worker_station_context(
 ) -> dict:
     """Returns a dict answering the exit criterion for one worker:
     {"worker_track_id", "station" (name or None), "station_id",
+    "nearest_station_id" (only set when station_id is None — which zone
+    this worker is closest to, for a live "near <zone>" UI label),
     "dwell_seconds", "distance_to_nearest_station", "machine_name",
     "machine_state", "hand_contact_with_workpiece", "nearby_workpiece",
     "nearby_tool", "relevant_prompts"}. All perception inputs are
@@ -113,7 +134,8 @@ def compute_worker_station_context(
     station = _find_station_for_point(worker_point, stations, camera_id)
     station_id = station["id"] if station else None
     dwell = dwell_tracker.update(worker_track_id, station_id, now)
-    distance = 0.0 if station else _nearest_station_distance(worker_point, stations, camera_id)
+    nearest_id, nearest_dist = (None, 0.0) if station else _nearest_station(worker_point, stations, camera_id)
+    distance = nearest_dist
 
     machine = station.get("machine") if station else None
 
@@ -143,6 +165,7 @@ def compute_worker_station_context(
         "worker_track_id": worker_track_id,
         "station": station["name"] if station else None,
         "station_id": station_id,
+        "nearest_station_id": nearest_id if not station else None,
         "cycle_seconds": station.get("cycle_seconds") if station else None,
         "dwell_seconds": round(dwell, 2),
         "distance_to_nearest_station": round(distance, 2) if distance is not None else None,

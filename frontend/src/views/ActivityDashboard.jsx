@@ -171,6 +171,7 @@ function DayBar({ rows = [] }) {
 export default function ActivityDashboard({ role = 'public' }) {
   const [liveData, setLiveData] = useState([])
   const [liveNow, setLiveNow] = useState([])       // /stream/status live_activity (all cameras)
+  const [liveZones, setLiveZones] = useState([])   // /stream/status zones — per-station occupant/nearby breakdown
   const [moveHist, setMoveHist] = useState({})     // name -> [move_score,...] sparkline
   const [summaryData, setSummaryData] = useState([])
   const [todayData, setTodayData] = useState([])
@@ -189,8 +190,11 @@ export default function ActivityDashboard({ role = 'public' }) {
   const [factoryAnalytics, setFactoryAnalytics] = useState(null)
 
   // Phase 4 — additive: the simpler WORKING/IDLE/WAITING taxonomy, a
-  // separate table/endpoint from the 6-state one above.
-  const [workZoneStates, setWorkZoneStates] = useState([])
+  // separate table/endpoint from the 6-state one above. The per-worker
+  // "latest closed interval" list (workZoneStates) that used to back this
+  // card's badges was replaced by the live, zone-named liveZones
+  // breakdown above — only the aggregate time-breakdown endpoint is still
+  // used here.
   const [workZoneAnalytics, setWorkZoneAnalytics] = useState(null)
 
   // Merged Daily Review — one page, two tabs (per the user's own "combine
@@ -265,6 +269,7 @@ export default function ActivityDashboard({ role = 'public' }) {
         const j = await s.json()
         const la = Array.isArray(j.live_activity) ? j.live_activity : []
         setLiveNow(la)
+        setLiveZones(Array.isArray(j.zones) ? j.zones : [])
         setMoveHist(prev => {
           const next = { ...prev }
           la.forEach(a => {
@@ -292,14 +297,13 @@ export default function ActivityDashboard({ role = 'public' }) {
     } catch {}
   }
 
-  // Phase 4 — additive: current per-worker WORKING/IDLE/WAITING state +
-  // a recent analytics window, from its own dedicated intelligence
-  // endpoints (never merged with the 6-state ones above).
+  // Phase 4 — additive: a recent WORKING/IDLE/WAITING analytics window,
+  // from its own dedicated intelligence endpoint (never merged with the
+  // 6-state ones above). The per-worker "current state" half of this used
+  // to come from /work-zone-states here too, but that only ever gave the
+  // worker's last CLOSED interval with no zone name — replaced by the
+  // live, zone-named breakdown in fetchLive()'s /stream/status read.
   const fetchWorkZoneIntelligence = async () => {
-    try {
-      const r = await fetch(`${API}/api/intelligence/work-zone-states`)
-      if (r.ok) setWorkZoneStates(await r.json())
-    } catch {}
     try {
       const nowSec = Date.now() / 1000
       const params = new URLSearchParams({ start_ts_from: String(nowSec - 3600), start_ts_to: String(nowSec) })
@@ -460,22 +464,6 @@ export default function ActivityDashboard({ role = 'public' }) {
     [factoryStates]
   )
 
-  // Phase 4 — same collapse-by-person_id pattern, over the separate
-  // WORKING/IDLE/WAITING table.
-  const identifiedWorkZoneStates = useMemo(() => {
-    const byPerson = new Map()
-    for (const s of workZoneStates) {
-      if (!s.person_id) continue
-      const existing = byPerson.get(s.person_id)
-      if (!existing || (s.end_ts || 0) > (existing.end_ts || 0)) byPerson.set(s.person_id, s)
-    }
-    return [...byPerson.values()]
-  }, [workZoneStates])
-  const unidentifiedWorkZoneTrackCount = useMemo(
-    () => new Set(workZoneStates.filter(s => !s.person_id).map(s => s.worker_track_id)).size,
-    [workZoneStates]
-  )
-
   const handleAssignRole = async (personId, roleValue) => {
     try {
       const r = await fetch(`${API}/api/activity/roles`, {
@@ -630,42 +618,70 @@ export default function ActivityDashboard({ role = 'public' }) {
 
       {/* Phase 4 — additive: the simpler WORKING/IDLE/WAITING taxonomy
           (machine-zone presence + tool interaction), a separate card and
-          data source from Factory Activity State above — never merged. */}
+          data source from Factory Activity State above — never merged.
+          Reworked to lead with the marked zones themselves (by name) and
+          who's inside/near each one, live — the aggregate durations below
+          only ever showed unlabeled totals with no zone identity at all. */}
       <CardRaised style={{ padding: '18px 20px' }}>
         <Text3D as="h3" style={{ margin: '0 0 4px', fontSize: '0.95rem' }}>Zone Work State</Text3D>
         <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginBottom: '14px' }}>
-          Working / idle / waiting — last hour, from machine-zone presence + detected-tool interaction.
+          Live — who's inside or near each marked zone right now, refreshed every few seconds.
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: workZoneAnalytics ? '16px' : 0 }}>
+          {liveZones.length === 0 && (
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-subtle)' }}>No zones configured yet — draw one on Live Feed to get started.</div>
+          )}
+          {liveZones.map(z => (
+            <div key={z.id} className="glass-inset" style={{ padding: '10px 12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' }}>
+                <span style={{ fontWeight: 800, fontSize: '0.85rem' }}>{z.name}</span>
+                <span style={{ fontSize: '0.65rem', fontWeight: 700, textTransform: 'uppercase', color: z.occupants.length ? 'var(--success)' : 'var(--text-subtle)' }}>
+                  {z.occupants.length ? `${z.occupants.length} inside` : 'empty'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
+                {z.occupants.map(o => (
+                  <span key={`occ-${o.camera_id}-${o.worker_track_id}`}
+                    onClick={() => o.person_id && openDailyReview(o.person_id)}
+                    style={{ cursor: o.person_id ? 'pointer' : 'default' }}
+                    title={o.person_id ? 'Open Daily Review for this person' : undefined}>
+                    <NeuBadge
+                      text={`${o.person_name || `Unidentified #${o.worker_track_id}`} · in zone ${o.dwell_seconds != null ? fmtMinutes(o.dwell_seconds) : ''}`}
+                      color="var(--success)"
+                    />
+                  </span>
+                ))}
+                {z.nearby.map(o => (
+                  <span key={`near-${o.camera_id}-${o.worker_track_id}`}
+                    onClick={() => o.person_id && openDailyReview(o.person_id)}
+                    style={{ cursor: o.person_id ? 'pointer' : 'default' }}
+                    title={o.person_id ? 'Open Daily Review for this person' : undefined}>
+                    <NeuBadge text={`${o.person_name || `Unidentified #${o.worker_track_id}`} · nearby`} color="var(--warning)" />
+                  </span>
+                ))}
+                {z.occupants.length === 0 && z.nearby.length === 0 && (
+                  <span style={{ fontSize: '0.7rem', color: 'var(--text-subtle)' }}>No one here right now</span>
+                )}
+              </div>
+            </div>
+          ))}
         </div>
         {workZoneAnalytics && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '10px', marginBottom: '16px' }}>
-            {Object.entries(WORK_ZONE_STATE_LABELS).map(([key, label]) => {
-              const metricKey = `${key.toLowerCase()}_time`
-              const seconds = workZoneAnalytics.work_zone_time_breakdown?.[metricKey] ?? 0
-              return (
-                <DayStat key={key} label={label} value={fmtMinutes(seconds)} accent={WORK_ZONE_STATE_COLORS[key]} />
-              )
-            })}
-          </div>
+          <>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-subtle)', margin: '4px 0 10px', borderTop: '1px solid var(--glass-border)', paddingTop: '12px' }}>
+              Working / idle / waiting totals — last hour, from machine-zone presence + detected-tool interaction.
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '10px' }}>
+              {Object.entries(WORK_ZONE_STATE_LABELS).map(([key, label]) => {
+                const metricKey = `${key.toLowerCase()}_time`
+                const seconds = workZoneAnalytics.work_zone_time_breakdown?.[metricKey] ?? 0
+                return (
+                  <DayStat key={key} label={label} value={fmtMinutes(seconds)} accent={WORK_ZONE_STATE_COLORS[key]} />
+                )
+              })}
+            </div>
+          </>
         )}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-          {workZoneStates.length === 0 && (
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-subtle)' }}>No worker states recorded yet — draw a machine zone on Live Feed to get started.</div>
-          )}
-          {identifiedWorkZoneStates.map(s => (
-            <span key={s.person_id} onClick={() => openDailyReview(s.person_id)} style={{ cursor: 'pointer' }} title="Open Daily Review for this person">
-              <NeuBadge
-                text={`${s.person_name} · ${WORK_ZONE_STATE_LABELS[s.state] || s.state}`}
-                color={WORK_ZONE_STATE_COLORS[s.state] || 'var(--text-subtle)'}
-              />
-            </span>
-          ))}
-          {unidentifiedWorkZoneTrackCount > 0 && (
-            <NeuBadge
-              text={`${unidentifiedWorkZoneTrackCount} unidentified track${unidentifiedWorkZoneTrackCount === 1 ? '' : 's'}`}
-              color="var(--text-subtle)"
-            />
-          )}
-        </div>
       </CardRaised>
 
       {/* Live — who is working right now (posture + movement + time still) */}

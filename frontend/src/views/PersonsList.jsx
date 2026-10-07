@@ -3,12 +3,8 @@ import { createPortal } from 'react-dom'
 import Pager from '../components/Pager.jsx'
 import LoadingSplash from '../components/LoadingSplash.jsx'
 import WebcamCapture from '../components/WebcamCapture.jsx'
-import {
-  CATEGORIES, RANKS_BY_CATEGORY, ARMS_SERVICES, GROUPS, CLASSES, TRADES,
-  APPRENTICE_TRADES, CONTRACT_TYPES, BRANCH_SEED, COLLEGE_SEED,
-  DESIGNATION_GROUPS, DESIGNATIONS_BY_GROUP, rankAbbr, STATUS_BADGES,
-  VIP_CATEGORIES, THREAT_LEVELS, PERSONNEL_TYPES,
-} from '../personnelData.js'
+import { STATUS_BADGES, rankAbbr } from '../personnelData.js'
+import { FACTORY_ROLES } from './Register.jsx'
 import { CardRaised, Button3D, BtnTxt, Text3D, NeuInput, NeuSelect, ErrorState } from '../components/Neumorph.jsx'
 import {
   Camera, Edit3, List, Move, Archive, Check, X,
@@ -19,6 +15,10 @@ const LOG_PAGE = 15
 
 /* department / role summary line for a person */
 function deptOf(p) {
+  // The simple factory Role field (current Register flow) takes priority —
+  // everything below is the legacy derivation for already-registered people
+  // who have no Role set.
+  if (p.role) return p.role
   if (p.person_type === 'civilian') {
     // Industrial Personnel show their Trade; Non-Industrial Personnel have no
     // Trade, so fall back to Designation (stored on `appointment`); Interns
@@ -263,15 +263,6 @@ function PersonCard({ person, onAddPhotos, onArchive, onViewLog, onTransfer, onE
               overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {rc ? `${rc} ` : ''}{person.name}
             </span>
-            {(() => {
-              const ti = PERSONNEL_TYPES.find(t => t.id === person.person_type) || PERSONNEL_TYPES[0]
-              return (
-                <span style={{ fontSize: '0.58rem', fontWeight: 700, padding: '2px 6px', borderRadius: '999px',
-                  background: ti.bg, color: ti.color, border: `1px solid ${ti.border}`, textTransform: 'uppercase' }}>
-                  {ti.abbr}
-                </span>
-              )
-            })()}
           </div>
           {person.pehchaan_id && (
             <div style={{ fontFamily: 'monospace', fontSize: '0.68rem', fontWeight: 700,
@@ -772,10 +763,7 @@ function LogModal({ person, onClose }) {
 /* ── Transfer modal ────────────────────────────────────────────────────────── */
 
 function TransferModal({ person, onClose, onDone }) {
-  const isMil = person.person_type !== 'civilian'
-  const [f, setF] = useState(isMil
-    ? { arm_service: person.arm_service || '', unit: person.unit || '', appointment: person.appointment || '' }
-    : { group_hq: person.group_hq || '', section: person.section || '', trade: person.trade || '' })
+  const [f, setF] = useState({ section: person.section || '' })
   const [history, setHistory] = useState([])
   const [busy, setBusy] = useState(false)
   const set = k => e => setF(p => ({ ...p, [k]: e.target.value }))
@@ -802,25 +790,9 @@ function TransferModal({ person, onClose, onDone }) {
           <div style={modalKicker}>Transfer / Posting</div>
           <div style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text)' }}>{person.name}</div>
         </div>
-        {isMil ? (
-          <>
-            <ModalField label="Arm / Service">
-              <input value={f.arm_service} onChange={set('arm_service')} list="t-arms" style={modalInput} />
-              <datalist id="t-arms">{ARMS_SERVICES.map(a => <option key={a} value={a} />)}</datalist>
-            </ModalField>
-            <ModalField label="Unit"><input value={f.unit} onChange={set('unit')} style={modalInput} /></ModalField>
-            <ModalField label="Appointment"><input value={f.appointment} onChange={set('appointment')} style={modalInput} /></ModalField>
-          </>
-        ) : (
-          <>
-            <ModalField label="Group">
-              <input value={f.group_hq} onChange={set('group_hq')} list="tr-group" style={modalInput} />
-              <datalist id="tr-group">{GROUPS.map(g => <option key={g} value={g} />)}</datalist>
-            </ModalField>
-            <ModalField label="Section"><input value={f.section} onChange={set('section')} style={modalInput} /></ModalField>
-            <ModalField label="Trade"><input value={f.trade} onChange={set('trade')} style={modalInput} /></ModalField>
-          </>
-        )}
+        <ModalField label="Department / Section">
+          <input value={f.section} onChange={set('section')} style={modalInput} />
+        </ModalField>
 
         {history.length > 0 && (
           <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '8px', padding: '10px 12px', maxHeight: '120px', overflowY: 'auto' }}>
@@ -845,72 +817,26 @@ function TransferModal({ person, onClose, onDone }) {
 /* ── Edit / Complete details modal ────────────────────────────────────────── */
 
 function EditModal({ person, onClose, onDone }) {
-  const isMil     = person.person_type === 'military' || !person.person_type
-  const isCiv     = person.person_type === 'civilian'
-  const isVip     = person.person_type === 'vip'
-  const isSuspect = person.person_type === 'suspect'
   const complete = person.registration_status === 'pending_details'
   const [f, setF] = useState({
-    name: person.name || '',
-    regimental_number: person.regimental_number || '', category: person.category || '', rank: person.rank || '',
-    arm_service: person.arm_service || '', unit: person.unit || '', appointment: person.appointment || '',
-    section: person.section || '',
-    personal_number: person.personal_number || '', group_hq: person.group_hq || '',
-    personnel_class: person.personnel_class || '', trade: person.trade || '',
-    // Non-Industrial Personnel store Designation Group / Designation on the
-    // same `category` / `appointment` columns military uses — pre-fill from
-    // there when editing an existing NIP record.
-    designation_group: isCiv ? (person.category || '') : '',
-    designation:       isCiv ? (person.appointment || '') : '',
-    contract_end_date: person.contract_end_date || '', contractor_name: person.contractor_name || '',
-    branch: person.branch || '', college: person.college || '', phone: person.phone || '',
-    vip_number: person.vip_number || '', vip_category: person.vip_category || '', vip_notes: person.vip_notes || '',
-    suspect_number: person.suspect_number || '', threat_level: person.threat_level || '',
-    suspect_reason: person.suspect_reason || '', case_reference: person.case_reference || '',
+    name: person.name || '', phone: person.phone || '', role: person.role || '',
   })
+  const [roleIsOther, setRoleIsOther] = useState(!!person.role && !FACTORY_ROLES.includes(person.role))
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const set = k => e => setF(p => ({ ...p, [k]: e.target.value }))
-  // Employee IDs end in a mandatory check-letter (e.g. "14827634L") — any
-  // lowercase keystroke is upper-cased live, matching the Register form.
-  const setRegimentalNumber = e => setF(p => ({ ...p, regimental_number: e.target.value.toUpperCase() }))
-  const ranks = RANKS_BY_CATEGORY[f.category] || []
-  const isIP          = f.personnel_class === 'IP'
-  const isNIP         = f.personnel_class === 'NIP'
-  const isApprentice  = f.personnel_class === 'Apprentice'
-  const isOutsourcing = f.personnel_class === 'Outsourcing'
-  const isIntern      = f.personnel_class === 'Intern'
-  const designations = DESIGNATIONS_BY_GROUP[f.designation_group] || []
+  const handleRoleSelect = e => {
+    const v = e.target.value
+    if (v === 'Other') { setRoleIsOther(true); setF(p => ({ ...p, role: '' })) }
+    else { setRoleIsOther(false); setF(p => ({ ...p, role: v })) }
+  }
 
   const submit = async () => {
-    if (isMil && f.regimental_number.trim() && !/[A-Za-z]$/.test(f.regimental_number.trim())) {
-      setErr('Employee ID must end with a letter (e.g. EMP14827A)')
-      return
-    }
     setBusy(true); setErr('')
-    const payload = {}
-    let fields = []
-    if (isMil) {
-      fields = ['name', 'regimental_number', 'category', 'rank', 'arm_service', 'unit', 'appointment', 'section']
-    } else if (isCiv) {
-      // Interns have no unique-number field — skip 'personal_number'.
-      fields = ['name', ...(isIntern ? [] : ['personal_number']),
-                 'group_hq', 'personnel_class', 'section',
-                 'contract_end_date', 'contractor_name', 'branch', 'college']
-    } else if (isVip) {
-      fields = ['name', 'vip_number', 'vip_category', 'vip_notes']
-    } else if (isSuspect) {
-      fields = ['name', 'suspect_number', 'threat_level', 'suspect_reason', 'case_reference']
-    }
-    fields.forEach(k => { payload[k] = f[k] })
-    payload.phone = f.phone
-    if (isCiv) {
-      if (isIP || isApprentice || isOutsourcing) payload.trade = f.trade
-      if (isNIP) { payload.category = f.designation_group; payload.appointment = f.designation }
-    }
     try {
       const r = await fetch(`/persons/${person.id}`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: f.name, phone: f.phone, role: f.role }),
       })
       if (!r.ok) { const m = await r.json().catch(() => ({})); throw new Error(m.detail || 'Save failed') }
       onDone()
@@ -927,136 +853,15 @@ function EditModal({ person, onClose, onDone }) {
         </div>
         <ModalField label="Full Name"><input value={f.name} onChange={set('name')} style={modalInput} /></ModalField>
         <ModalField label="Phone"><input value={f.phone} onChange={set('phone')} placeholder="optional" style={modalInput} /></ModalField>
-        {isMil ? (
-          <>
-            <ModalField label="Employee ID No."><input value={f.regimental_number} onChange={setRegimentalNumber} style={modalInput} /></ModalField>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-              <ModalField label="Category">
-                <select value={f.category} onChange={e => setF(p => ({ ...p, category: e.target.value, rank: '' }))} style={modalInput}>
-                  <option value="">—</option>{CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </ModalField>
-              <ModalField label="Rank">
-                <select value={f.rank} onChange={set('rank')} style={modalInput}>
-                  <option value="">—</option>{ranks.map(r => <option key={r} value={r}>{r} ({rankAbbr(r)})</option>)}
-                </select>
-              </ModalField>
-            </div>
-            <ModalField label="Arm / Service">
-              <input value={f.arm_service} onChange={set('arm_service')} list="e-arms" style={modalInput} />
-              <datalist id="e-arms">{ARMS_SERVICES.map(a => <option key={a} value={a} />)}</datalist>
-            </ModalField>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-              <ModalField label="Unit"><input value={f.unit} onChange={set('unit')} style={modalInput} /></ModalField>
-              <ModalField label="Appointment"><input value={f.appointment} onChange={set('appointment')} style={modalInput} /></ModalField>
-            </div>
-            <ModalField label="Section"><input value={f.section} onChange={set('section')} style={modalInput} /></ModalField>
-          </>
-        ) : isCiv ? (
-          <>
-            {!isIntern && (
-              <ModalField label="Personal Number"><input value={f.personal_number} onChange={set('personal_number')} style={modalInput} /></ModalField>
-            )}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-              <ModalField label="Group">
-                <input value={f.group_hq} onChange={set('group_hq')} list="e-group" style={modalInput} />
-                <datalist id="e-group">{GROUPS.map(g => <option key={g} value={g} />)}</datalist>
-              </ModalField>
-              <ModalField label="Category">
-                <select value={f.personnel_class}
-                  onChange={e => setF(p => ({ ...p, personnel_class: e.target.value, trade: '', designation_group: '', designation: '' }))}
-                  style={modalInput}>
-                  <option value="">—</option>{CLASSES.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </ModalField>
-            </div>
-            {isIP && (
-              <ModalField label="Trade">
-                <select value={f.trade} onChange={set('trade')} style={modalInput}>
-                  <option value="">—</option>{TRADES.map(t => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </ModalField>
-            )}
-            {isNIP && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                <ModalField label="Designation Group">
-                  <select value={f.designation_group}
-                    onChange={e => setF(p => ({ ...p, designation_group: e.target.value, designation: '' }))}
-                    style={modalInput}>
-                    <option value="">—</option>{DESIGNATION_GROUPS.map(g => <option key={g} value={g}>{g}</option>)}
-                  </select>
-                </ModalField>
-                <ModalField label="Designation">
-                  <select value={f.designation} onChange={set('designation')} style={modalInput} disabled={!f.designation_group}>
-                    <option value="">—</option>{designations.map(d => <option key={d} value={d}>{d}</option>)}
-                  </select>
-                </ModalField>
-              </div>
-            )}
-            {isApprentice && (
-              <>
-                <ModalField label="Trade">
-                  <select value={f.trade} onChange={set('trade')} style={modalInput}>
-                    <option value="">—</option>{APPRENTICE_TRADES.map(t => <option key={t} value={t}>{t}</option>)}
-                  </select>
-                </ModalField>
-                <ModalField label="Contract End Date">
-                  <input type="date" value={f.contract_end_date} onChange={set('contract_end_date')} style={modalInput} />
-                </ModalField>
-              </>
-            )}
-            {isOutsourcing && (
-              <>
-                <ModalField label="Contract Type">
-                  <select value={f.trade} onChange={set('trade')} style={modalInput}>
-                    <option value="">—</option>{CONTRACT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                  </select>
-                </ModalField>
-                <ModalField label="Contractor / Firm Name">
-                  <input value={f.contractor_name} onChange={set('contractor_name')} style={modalInput} />
-                </ModalField>
-              </>
-            )}
-            {isIntern && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                <ModalField label="Branch">
-                  <input value={f.branch} onChange={set('branch')} list="e-branch" style={modalInput} />
-                  <datalist id="e-branch">{BRANCH_SEED.map(b => <option key={b} value={b} />)}</datalist>
-                </ModalField>
-                <ModalField label="College">
-                  <input value={f.college} onChange={set('college')} list="e-college" style={modalInput} />
-                  <datalist id="e-college">{COLLEGE_SEED.map(c => <option key={c} value={c} />)}</datalist>
-                </ModalField>
-              </div>
-            )}
-            {!isIntern && (
-              <ModalField label={isOutsourcing ? 'Location' : 'Section'}>
-                <input value={f.section} onChange={set('section')} style={modalInput} />
-              </ModalField>
-            )}
-          </>
-        ) : isVip ? (
-          <>
-            <ModalField label="Visitor Pass No."><input value={f.vip_number} onChange={set('vip_number')} style={modalInput} /></ModalField>
-            <ModalField label="Visitor Type">
-              <select value={f.vip_category} onChange={set('vip_category')} style={modalInput}>
-                <option value="">—</option>{VIP_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-              </select>
-            </ModalField>
-            <ModalField label="Notes"><input value={f.vip_notes} onChange={set('vip_notes')} style={modalInput} /></ModalField>
-          </>
-        ) : (
-          <>
-            <ModalField label="Restricted Ref. No."><input value={f.suspect_number} onChange={set('suspect_number')} style={modalInput} /></ModalField>
-            <ModalField label="Alert Level">
-              <select value={f.threat_level} onChange={set('threat_level')} style={modalInput}>
-                <option value="">—</option>{THREAT_LEVELS.map(t => <option key={t} value={t}>{t}</option>)}
-              </select>
-            </ModalField>
-            <ModalField label="Reason"><input value={f.suspect_reason} onChange={set('suspect_reason')} style={modalInput} /></ModalField>
-            <ModalField label="Case / FIR Reference"><input value={f.case_reference} onChange={set('case_reference')} style={modalInput} /></ModalField>
-          </>
-        )}
+        <ModalField label="Role">
+          <select value={roleIsOther ? 'Other' : f.role} onChange={handleRoleSelect} style={modalInput}>
+            <option value="">—</option>{FACTORY_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
+          </select>
+          {roleIsOther && (
+            <input value={f.role} onChange={set('role')} placeholder="Type the role"
+              style={{ ...modalInput, marginTop: '8px' }} />
+          )}
+        </ModalField>
 
         {err && <div style={{ color: 'var(--danger)', fontSize: '0.8rem', fontWeight: 600 }}>{err}</div>}
         <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
@@ -1537,20 +1342,7 @@ export default function PersonsList() {
   const [loading,  setLoading]  = useState(true)
   const [error,    setError]    = useState(null)
   const [search,   setSearch]   = useState('')
-  const [typeF,    setTypeF]    = useState('')
-  // Employee track — Department/Unit/Grade/Designation fields
-  const [armF,     setArmF]     = useState('')
-  const [catF,     setCatF]     = useState('')
-  const [rankF,    setRankF]    = useState('')
-  const [unitF,    setUnitF]    = useState('')
-  const [milApptF, setMilApptF] = useState('')
-  // Worker track — Group, Class (NIP/IP/Apprentice/etc.) → Trade or Designation
-  const [grpF,     setGrpF]     = useState('')
-  const [clsF,     setClsF]     = useState('')
-  const [tradeF,   setTradeF]   = useState('')
-  const [dsgGrpF,  setDsgGrpF]  = useState('')
-  const [apptF,    setApptF]    = useState('')
-  // Shared (Section is captured for both tracks in Register.jsx)
+  const [roleF,    setRoleF]    = useState('')
   const [sectionF, setSectionF] = useState('')
   const [statusF,  setStatusF]  = useState('') // '' | 'complete' | 'pending'
   // Single exclusive state (not two independent booleans) — otherwise turning
@@ -1597,26 +1389,12 @@ export default function PersonsList() {
   }
 
   // Freeform-field option lists, derived from what's actually on record — same
-  // approach as Register.jsx's Datalists (Unit/Appointment are free-text there).
-  const uniqueUnits    = useMemo(() => [...new Set(persons.filter(p => p.person_type !== 'civilian').map(p => p.unit).filter(Boolean))].sort(), [persons])
-  const uniqueMilAppts = useMemo(() => [...new Set(persons.filter(p => p.person_type !== 'civilian').map(p => p.appointment).filter(Boolean))].sort(), [persons])
+  // approach as Register.jsx's Datalists (Section is free-text there).
   const uniqueSections = useMemo(() => [...new Set(persons.map(p => p.section).filter(Boolean))].sort(), [persons])
 
   const s = search.toLowerCase()
-  // `excludeCls` lets the Category filter's own option counts reflect every
-  // *other* active filter without zeroing themselves out the moment one is picked.
-  const passesFilters = (p, { excludeCls } = {}) => {
-    if (typeF && (p.person_type || 'military') !== typeF) return false
-    if (armF && p.arm_service !== armF) return false
-    if (catF && p.category !== catF) return false
-    if (rankF && p.rank !== rankF) return false
-    if (unitF && p.unit !== unitF) return false
-    if (milApptF && p.appointment !== milApptF) return false
-    if (grpF && p.group_hq !== grpF) return false
-    if (!excludeCls && clsF && p.personnel_class !== clsF) return false
-    if (tradeF && p.trade !== tradeF) return false
-    if (dsgGrpF && p.category !== dsgGrpF) return false
-    if (apptF && p.appointment !== apptF) return false
+  const passesFilters = (p) => {
+    if (roleF && (p.role || '') !== roleF) return false
     if (sectionF && p.section !== sectionF) return false
     if (statusF === 'complete' && p.registration_status !== 'complete') return false
     if (statusF === 'pending' && p.registration_status === 'complete') return false
@@ -1628,15 +1406,6 @@ export default function PersonsList() {
       .filter(Boolean).some(v => String(v).toLowerCase().includes(s))
   }
   const filtered = persons.filter(p => passesFilters(p))
-
-  const clsCounts = useMemo(() => {
-    const counts = {}
-    persons.filter(p => passesFilters(p, { excludeCls: true })).forEach(p => {
-      if (p.personnel_class) counts[p.personnel_class] = (counts[p.personnel_class] || 0) + 1
-    })
-    return counts
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [persons, typeF, armF, catF, rankF, unitF, milApptF, grpF, tradeF, dsgGrpF, apptF, sectionF, statusF, missingF, s])
 
   // Overall directory status breakdown — independent of active filters, so it
   // always reads as "what does the whole directory look like" (the filtered
@@ -1658,18 +1427,13 @@ export default function PersonsList() {
   const safePage  = Math.min(page, pageCount)
   const pageItems = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
-  const hasFilters = !!(search || typeF || catF || rankF || armF || unitF || milApptF ||
-    grpF || clsF || tradeF || dsgGrpF || apptF || sectionF || statusF || missingF)
+  const hasFilters = !!(search || roleF || sectionF || statusF || missingF)
 
   const clearFilters = () => {
-    setSearch(''); setTypeF(''); setCatF(''); setRankF(''); setArmF(''); setUnitF(''); setMilApptF('')
-    setGrpF(''); setClsF(''); setTradeF(''); setDsgGrpF(''); setApptF(''); setSectionF(''); setStatusF('')
-    setMissingF(''); setPage(1)
+    setSearch(''); setRoleF(''); setSectionF(''); setStatusF(''); setMissingF(''); setPage(1)
   }
 
-  const reportFilters = { q: search, person_type: typeF, arm_service: armF, category: catF || dsgGrpF,
-    group_hq: grpF, rank: rankF, unit: unitF, personnel_class: clsF, trade: tradeF,
-    appointment: milApptF || apptF, section: sectionF }
+  const reportFilters = { q: search, role: roleF, section: sectionF }
 
   return (
     <div style={{ padding: '32px', maxWidth: '1280px', margin: '0 auto' }}>
@@ -1712,45 +1476,11 @@ export default function PersonsList() {
         </div>
       </div>
 
-      {/* Filter bar — Employee captures Grade → Designation, Department, Unit;
-          Worker captures
-          Group, Category (NIP/IP) → Trade (IP) or Designation Group → Designation (NIP). */}
+      {/* Filter bar — Role matches exactly what Register/the edit modal offer. */}
       <div style={{ display: 'flex', gap: '8px', marginBottom: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
         <FilterSelect value={statusF} onChange={setStatusF}
           options={[['', 'All status'], ['complete', `Completed (${statusCounts.complete})`], ['pending', `Pending (${pendingTotal})`]]} />
-        <FilterSelect value={typeF} onChange={v => {
-            setTypeF(v); setArmF(''); setCatF(''); setRankF(''); setUnitF(''); setMilApptF('')
-            setGrpF(''); setClsF(''); setTradeF(''); setDsgGrpF(''); setApptF('')
-          }}
-          options={[['', 'All types'], ['military', 'Employee'], ['civilian', 'Worker']]} />
-        {typeF !== 'civilian' && (
-          <>
-            <FilterSelect value={catF} onChange={v => { setCatF(v); setRankF('') }} options={[['', 'All categories'], ...CATEGORIES.map(c => [c, c])]} />
-            <FilterSelect value={rankF} onChange={setRankF}
-              options={[['', catF ? 'All ranks' : 'Pick category first'], ...(RANKS_BY_CATEGORY[catF] || []).map(r => [r, rankAbbr(r)])]} />
-            <FilterSelect value={armF} onChange={setArmF} options={[['', 'All arms'], ...ARMS_SERVICES.map(a => [a, a])]} />
-            <FilterSelect value={unitF} onChange={setUnitF} options={[['', 'All units'], ...uniqueUnits.map(u => [u, u])]} />
-            <FilterSelect value={milApptF} onChange={setMilApptF} options={[['', 'All appointments'], ...uniqueMilAppts.map(a => [a, a])]} />
-          </>
-        )}
-        {typeF !== 'military' && (
-          <>
-            <FilterSelect value={grpF} onChange={setGrpF} options={[['', 'All groups'], ...GROUPS.map(g => [g, g])]} />
-            <FilterSelect value={clsF} onChange={v => { setClsF(v); setTradeF(''); setDsgGrpF(''); setApptF('') }}
-              options={[['', 'All categories'], ...CLASSES.map(c => [c, `${c} (${clsCounts[c] || 0})`])]} />
-            {clsF === 'IP' && (
-              <FilterSelect value={tradeF} onChange={setTradeF} options={[['', 'All trades'], ...TRADES.map(t => [t, t])]} />
-            )}
-            {clsF === 'NIP' && (
-              <>
-                <FilterSelect value={dsgGrpF} onChange={v => { setDsgGrpF(v); setApptF('') }}
-                  options={[['', 'All designation groups'], ...DESIGNATION_GROUPS.map(g => [g, g])]} />
-                <FilterSelect value={apptF} onChange={setApptF}
-                  options={[['', dsgGrpF ? 'All designations' : 'Pick group first'], ...(DESIGNATIONS_BY_GROUP[dsgGrpF] || []).map(d => [d, d])]} />
-              </>
-            )}
-          </>
-        )}
+        <FilterSelect value={roleF} onChange={setRoleF} options={[['', 'All roles'], ...FACTORY_ROLES.map(r => [r, r])]} />
         <FilterSelect value={sectionF} onChange={setSectionF} options={[['', 'All sections'], ...uniqueSections.map(sec => [sec, sec])]} />
         {hasFilters && (
           <GhostBtn onClick={clearFilters}><X size={14} strokeWidth={2} /> Clear</GhostBtn>

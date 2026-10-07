@@ -28,6 +28,7 @@ class PersonBase(BaseModel):
     college:            Optional[str] = None   # Intern only
     # Shared (any person_type)
     phone:              Optional[str] = None
+    role:               Optional[str] = None   # factory role: Worker, Laborer, Supervisor, Manager, ... or free text
     # VIP
     vip_number:         Optional[str] = None
     vip_category:       Optional[str] = None   # Dignitary | Senior Official | Celebrity/Media | Business Executive | Other
@@ -59,7 +60,12 @@ class _RegimentalNumberValidatorMixin(BaseModel):
 class PersonCreate(PersonBase, _RegimentalNumberValidatorMixin):
     name:        str
     notes:       Optional[str] = None
-    person_type: Optional[str] = 'military'   # 'civilian' | 'military'
+    # Was 'military' — person_type != 'civilian' is exempt from late-fee
+    # calculation entirely (_calculate_late_fee, backend/routers/reports.py),
+    # and the simplified Register flow never sent person_type at all, so
+    # every person registered through it was silently late-fee-exempt by
+    # accident. 'civilian' is the correct default for a factory roster.
+    person_type: Optional[str] = 'civilian'   # 'civilian' | 'military'
 
 
 class PersonUpdate(PersonBase, _RegimentalNumberValidatorMixin):

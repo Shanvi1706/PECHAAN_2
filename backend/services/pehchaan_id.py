@@ -71,6 +71,15 @@ def build_pehchaan_id(person) -> str:
     seq = f'{int(person.id):04d}'
     ptype = str(getattr(person, 'person_type', '') or '').strip().lower()
 
+    # Factory role (Register's current, simplified field) takes priority over
+    # every legacy branch below — new registrations only ever set this, never
+    # group_hq/personnel_class/trade/category/arm_service/etc, so without this
+    # check every new person's ID would fall through to one of those branches
+    # with every slugged segment empty (e.g. "PEH/NA/GEN/NA/0042").
+    role = getattr(person, 'role', None)
+    if role:
+        return '/'.join([PREFIX, slug(role), seq])
+
     if ptype == 'vip':
         return '/'.join([PREFIX, 'VIS', slug(person.vip_category), seq])
 

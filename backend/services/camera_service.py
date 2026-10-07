@@ -3018,6 +3018,22 @@ class CameraManager:
         # flat set (not grouped per camera) is all the Live Feed overlay
         # needs to color a zone green.
         occupied_station_ids = set()
+        # Zone Work State card rework: per-configured-zone occupant/nearby
+        # breakdown by NAME, not just an aggregate WORKING/IDLE/WAITING
+        # duration with no zone identity at all. Seeded from every
+        # configured station (so an empty zone still shows up), then
+        # filled in per camera below by joining live_station_context
+        # (worker_track_id, station_id/nearest_station_id, distance,
+        # dwell) with live_activity (track_id -> person name/id) on
+        # track_id — both are computed in the same tick, same camera.
+        from ..config import ZONE_NEARBY_MAX_DISTANCE
+        zones_by_id = {
+            s['id']: {
+                'id': s['id'], 'name': s['name'], 'camera_id': s.get('camera_id'),
+                'occupants': [], 'nearby': [],
+            }
+            for s in get_cached_stations()
+        }
         for sid, src in self._sources.items():
             for f in src.live_faces:
                 live_faces.append({**f, 'camera': src.label, 'camera_id': sid})
@@ -3034,9 +3050,34 @@ class CameraManager:
                 if o.get('class_label') == 'person':
                     continue
                 live_objects.append({**o, 'camera': src.label, 'camera_id': sid})
+
+            activity_by_track = {
+                a.get('track_id'): a for a in getattr(src, 'live_activity', []) if a.get('track_id') is not None
+            }
             for c in getattr(src, 'live_station_context', []):
-                if c.get('station_id') is not None:
-                    occupied_station_ids.add(c['station_id'])
+                station_id = c.get('station_id')
+                if station_id is not None:
+                    occupied_station_ids.add(station_id)
+                act = activity_by_track.get(c.get('worker_track_id'), {})
+                who = {
+                    'worker_track_id': c.get('worker_track_id'),
+                    'person_id': act.get('person_id'),
+                    'person_name': act.get('name'),
+                    'identified': bool(act.get('identified')),
+                    'state': act.get('verdict'),
+                    'posture': act.get('posture'),
+                    'camera_id': sid,
+                    'camera': src.label,
+                }
+                if station_id is not None and station_id in zones_by_id:
+                    who['dwell_seconds'] = c.get('dwell_seconds')
+                    zones_by_id[station_id]['occupants'].append(who)
+                else:
+                    nearest_id = c.get('nearest_station_id')
+                    dist = c.get('distance_to_nearest_station')
+                    if nearest_id is not None and nearest_id in zones_by_id and dist is not None and dist <= ZONE_NEARBY_MAX_DISTANCE:
+                        who['distance'] = dist
+                        zones_by_id[nearest_id]['nearby'].append(who)
 
         # Report the *real* active execution provider and threshold rather than
         # static config, so Super-Admin sees whether the GPU is actually in use.
@@ -3062,6 +3103,7 @@ class CameraManager:
             'pose_enabled':   get_pose_enabled(),
             'object_detector_enabled': get_object_detector_enabled(),
             'occupied_station_ids': sorted(occupied_station_ids),
+            'zones': list(zones_by_id.values()),
         }
 
     def _position(self, sid: int) -> int:

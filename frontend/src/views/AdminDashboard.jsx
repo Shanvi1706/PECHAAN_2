@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import PersonsList       from './PersonsList.jsx'
 import ArchivedPersons   from './ArchivedPersons.jsx'
 import VideoAnalyze      from './VideoAnalyze.jsx'
+import VehicleIntelligence from './VehicleIntelligence.jsx'
+import CheckInOut        from './CheckInOut.jsx'
 import Settings          from './Settings.jsx'
 import SystemInfo        from './SystemInfo.jsx'
 import AttendanceReport  from './AttendanceReport.jsx'
@@ -784,6 +786,8 @@ export default function AdminDashboard({ role, section = 'persons' }) {
           {section === 'premises' && <Premises />}
           {section === 'cameras'  && <CameraControls />}
           {section === 'analyze'  && <VideoAnalyze />}
+          {section === 'vehicle-intel' && <VehicleIntelligence />}
+          {section === 'checkinout' && <CheckInOut role={role} />}
           {section === 'system'   && role === 'superadmin' && <Settings />}
           {section === 'sysinfo'  && role === 'superadmin' && <SystemInfo />}
         </div>

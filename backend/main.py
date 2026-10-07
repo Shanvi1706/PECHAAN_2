@@ -55,6 +55,7 @@ from .routers.named_objects import router as named_objects_router
 from .routers.auth import router as auth_router
 from .routers.fingerprint_attendance import router as fingerprint_attendance_router
 from .video_analysis.router import router as video_analysis_router
+from .vehicle_intel.router import router as vehicle_intel_router
 
 # ── DB tables ─────────────────────────────────────────────────────────────────
 Base.metadata.create_all(bind=engine)
@@ -82,6 +83,7 @@ app.include_router(named_objects_router)
 app.include_router(auth_router)
 app.include_router(fingerprint_attendance_router)
 app.include_router(video_analysis_router)
+app.include_router(vehicle_intel_router)
 
 # Static: face snapshots
 if STORAGE_DIR.is_dir():
@@ -138,6 +140,7 @@ def _run_migrations():
             'college':            'TEXT',
             'contract_end_date':  'TEXT',
             'contractor_name':    'TEXT',
+            'role':               'TEXT',
         }
         for col, ddl in _PERSON_V2_COLUMNS.items():
             if col not in cols:
@@ -934,6 +937,7 @@ async def export_persons(
     trade:           Optional[str] = Query(None),
     section:         Optional[str] = Query(None),
     appointment:     Optional[str] = Query(None),  # military Appointment, or civilian Designation
+    role:            Optional[str] = Query(None),  # factory Role (Register's current field)
     db: Session = Depends(get_db),
 ):
     from .services import export_service as ex
@@ -949,6 +953,7 @@ async def export_persons(
     if trade:           query = query.filter(Person.trade == trade)
     if section:         query = query.filter(Person.section == section)
     if appointment:     query = query.filter(Person.appointment == appointment)
+    if role:            query = query.filter(Person.role == role)
     if q:
         like = f'%{q.strip()}%'
         query = query.filter(
@@ -964,12 +969,7 @@ async def export_persons(
     base  = f'PEHCHAAN_personnel_{stamp}'
     fmt   = (format or 'csv').lower()
 
-    filters = {
-        'Type': person_type, 'Category/Designation Group': category, 'Rank': rank,
-        'Arm/Service': arm_service, 'Unit': unit, 'Group': group_hq, 'Class': personnel_class,
-        'Trade': trade, 'Section': section, 'Appointment/Designation': appointment,
-        'Search': q,
-    }
+    filters = {'Role': role, 'Section': section, 'Search': q}
 
     try:
         if fmt == 'xlsx':
@@ -1194,7 +1194,7 @@ async def quick_register_from_camera(
     """
     Register the ONE unknown face the user clicked — using that face's own
     pixels. The flow is plain: an unknown is on screen, the user clicks
-    + Register, picks a type and confirms. No photo upload, no choosing between
+    + Register, picks a Role and confirms. No photo upload, no choosing between
     people in the frame: we register exactly the clicked individual.
 
     The face crop is resolved, in order, from:
@@ -1209,17 +1209,10 @@ async def quick_register_from_camera(
     import datetime as _dt
     from concurrent.futures import ThreadPoolExecutor as _TPE
 
-    person_type = (body.get('person_type') or 'military').strip().lower()
+    role_val    = (body.get('role') or '').strip() or None
     notes_val   = (body.get('notes') or '').strip() or None
     detection_id = body.get('detection_id')
     box          = body.get('box')
-    # Unique number used to link this face to an already-registered (details-only)
-    # record. If it matches, we attach the face to that person; otherwise a new
-    # minimal record is created and details are filled in later.
-    _NUMBER_FIELD = {
-        'civilian': 'personal_number', 'vip': 'vip_number', 'suspect': 'suspect_number',
-    }.get(person_type, 'regimental_number')
-    number_in     = (body.get(_NUMBER_FIELD) or body.get('number') or '').strip()
 
     manager = get_camera_manager()
 
@@ -1262,48 +1255,21 @@ async def quick_register_from_camera(
     except FileNotFoundError as e:
         raise HTTPException(status_code=503, detail=str(e))
 
-    # ── Resolve the target person: link by number, or create a minimal record ───
-    created_new = False
-    linked      = False
-    new_person  = None
-    if number_in:
-        col = getattr(Person, _NUMBER_FIELD)
-        new_person = db.query(Person).filter(col == number_in).first()
-        if new_person is not None:
-            linked = True   # complete a pending_face record by attaching the face
+    # Name is optional — auto-generate one if blank so registration is one click.
+    name = (body.get('name') or '').strip()
+    if not name:
+        name = _dt.datetime.now().strftime('Person %Y%m%d-%H%M%S')
+    if db.query(Person).filter(Person.name == name).first():
+        raise HTTPException(status_code=400, detail='A person with this name already exists')
 
-    if new_person is None:
-        # Name is optional — auto-generate one if blank so registration is one click.
-        name = (body.get('name') or '').strip()
-        if not name:
-            name = _dt.datetime.now().strftime('Person %Y%m%d-%H%M%S')
-        # Same name alone isn't a duplicate (see create_person) — a number was
-        # already checked above (no collision, or we wouldn't be here), so it
-        # already distinguishes this person from any namesake.
-        if not number_in and db.query(Person).filter(Person.name == name).first():
-            raise HTTPException(status_code=400, detail='A person with this name already exists')
-
-        new_person = Person(name=name, notes=notes_val, person_type=person_type)
-        if number_in:
-            setattr(new_person, _NUMBER_FIELD, number_in)
-        db.add(new_person)
-        db.commit()
-        db.refresh(new_person)
-        new_person.pehchaan_id = build_pehchaan_id(new_person)
-        db.commit()
-        db.refresh(new_person)
-        created_new = True
-
-    # Quick Register only ever sends a short optional detail or two (the fuller
-    # VIP/Suspect field set lives in the full Register form and the Edit modal)
-    # — apply whichever of these the caller actually sent.
-    _DETAIL_FIELDS = ('vip_category', 'vip_notes', 'threat_level', 'suspect_reason', 'case_reference')
-    if any(f in body for f in _DETAIL_FIELDS):
-        for f in _DETAIL_FIELDS:
-            if f in body:
-                setattr(new_person, f, (body.get(f) or '').strip() or None)
-        db.commit()
-        db.refresh(new_person)
+    new_person = Person(name=name, notes=notes_val, person_type='civilian', role=role_val)
+    db.add(new_person)
+    db.commit()
+    db.refresh(new_person)
+    new_person.pehchaan_id = build_pehchaan_id(new_person)
+    db.commit()
+    db.refresh(new_person)
+    created_new = True
 
     from .config import get_threshold
     # "Same person" bar for collecting extra shots — a bit above the recognition
@@ -1407,8 +1373,7 @@ async def quick_register_from_camera(
         await loop.run_in_executor(pool, _process)
 
     if accepted == 0:
-        # Only remove a record we created in this call — never delete an existing
-        # (linked) person just because this capture failed.
+        # Only remove the record we created in this call.
         if created_new:
             db.delete(new_person)
             db.commit()
@@ -1416,11 +1381,6 @@ async def quick_register_from_camera(
             status_code=422,
             detail='Could not read that face — please try again.',
         )
-
-    if linked:
-        _log_history(db, new_person.id, 'edit', 'face',
-                     'no face', f'{accepted} embedding(s) added via live feed')
-        db.commit()
 
     try:
         manager.refresh()

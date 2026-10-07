@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import LoadingSplash from '../components/LoadingSplash.jsx'
 import SystemLogManager from '../components/SystemLogManager.jsx'
-import { CATEGORIES, ARMS_SERVICES, GROUPS, RANKS_BY_CATEGORY, TRADES, ALL_DESIGNATIONS, rankAbbr } from '../personnelData.js'
+import { FACTORY_ROLES } from './Register.jsx'
 import { CardRaised, SunkenTray, Button3D, BtnTxt, NeuInput, NeuSelect, Text3D, SegmentedControl } from '../components/Neumorph.jsx'
 
 const STATIC = ''  // relative/same-origin — see LiveFeed.jsx note
@@ -31,15 +31,7 @@ function buildParams(f, extra = {}) {
   if (f.camera)     p.set('camera',       f.camera)
   if (f.dateFrom)   p.set('date_from',    f.dateFrom)
   if (f.dateTo)     p.set('date_to',      f.dateTo)
-  if (f.personType) p.set('person_type',  f.personType)
-  if (f.category)   p.set('category',     f.category)
-  if (f.armService) p.set('arm_service',  f.armService)
-  if (f.groupHq)    p.set('group_hq',     f.groupHq)
-  if (f.rank)        p.set('rank',        f.rank)
-  if (f.unit)        p.set('unit',        f.unit)
-  if (f.trade)       p.set('trade',       f.trade)
-  if (f.section)     p.set('section',     f.section)
-  if (f.appointment) p.set('appointment', f.appointment)
+  if (f.role)       p.set('role',         f.role)
   return p.toString()
 }
 
@@ -392,15 +384,7 @@ export default function DataLog({ role }) {
     personId: '',
     status:   '',
     camera:   '',
-    personType: '',
-    category:   '',
-    armService: '',
-    groupHq:    '',
-    rank:        '',
-    unit:        '',
-    trade:       '',
-    section:     '',
-    appointment: '',
+    role:     '',
   })
   const [applied, setApplied] = useState({ ...filters })
 
@@ -453,8 +437,7 @@ export default function DataLog({ role }) {
   const applyFilters = () => { setApplied({ ...filters }); setPage(1) }
   const resetFilters = () => {
     const fresh = { dateFrom: iso7DaysAgo(), dateTo: isoToday(), personId: '', status: '',
-      camera: '', personType: '', category: '', armService: '', groupHq: '',
-      rank: '', unit: '', trade: '', section: '', appointment: '' }
+      camera: '', role: '' }
     setFilters(fresh); setApplied(fresh); setPage(1)
   }
 
@@ -688,81 +671,13 @@ export default function DataLog({ role }) {
               {cameras.map(c => <option key={c.id} value={c.label}>{c.label}</option>)}
             </select>
           </Label>
-          <Label text="Type">
-            <select value={filters.personType}
-              onChange={e => setFilters(f => ({ ...f, personType: e.target.value, category: '', armService: '', groupHq: '', rank: '', unit: '', trade: '', appointment: '' }))}
+          <Label text="Role">
+            <select value={filters.role}
+              onChange={e => setFilters(f => ({ ...f, role: e.target.value }))}
               style={inputStyle}>
-              <option value=''>All types</option>
-              <option value='military'>Employee</option>
-              <option value='civilian'>Worker</option>
+              <option value=''>All roles</option>
+              {FACTORY_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
             </select>
-          </Label>
-          {filters.personType !== 'civilian' && (
-            <>
-              <Label text="Category">
-                <select value={filters.category}
-                  onChange={e => setFilters(f => ({ ...f, category: e.target.value, rank: '' }))}
-                  style={inputStyle}>
-                  <option value=''>All categories</option>
-                  {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </Label>
-              <Label text="Rank">
-                <select value={filters.rank}
-                  onChange={e => setFilters(f => ({ ...f, rank: e.target.value }))}
-                  disabled={!filters.category}
-                  style={inputStyle}>
-                  <option value=''>{filters.category ? 'All ranks' : 'Pick category first'}</option>
-                  {(RANKS_BY_CATEGORY[filters.category] || []).map(r => <option key={r} value={r}>{rankAbbr(r)}</option>)}
-                </select>
-              </Label>
-              <Label text="Arm / Service">
-                <select value={filters.armService}
-                  onChange={e => setFilters(f => ({ ...f, armService: e.target.value }))}
-                  style={inputStyle}>
-                  <option value=''>All arms</option>
-                  {ARMS_SERVICES.map(a => <option key={a} value={a}>{a}</option>)}
-                </select>
-              </Label>
-              <Label text="Unit">
-                <input value={filters.unit}
-                  onChange={e => setFilters(f => ({ ...f, unit: e.target.value }))}
-                  placeholder="Any unit" style={inputStyle} />
-              </Label>
-            </>
-          )}
-          {filters.personType !== 'military' && (
-            <>
-              <Label text="Group">
-                <select value={filters.groupHq}
-                  onChange={e => setFilters(f => ({ ...f, groupHq: e.target.value }))}
-                  style={inputStyle}>
-                  <option value=''>All groups</option>
-                  {GROUPS.map(g => <option key={g} value={g}>{g}</option>)}
-                </select>
-              </Label>
-              <Label text="Trade">
-                <select value={filters.trade}
-                  onChange={e => setFilters(f => ({ ...f, trade: e.target.value }))}
-                  style={inputStyle}>
-                  <option value=''>All trades</option>
-                  {TRADES.map(t => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </Label>
-              <Label text="Designation">
-                <select value={filters.appointment}
-                  onChange={e => setFilters(f => ({ ...f, appointment: e.target.value }))}
-                  style={inputStyle}>
-                  <option value=''>All designations</option>
-                  {ALL_DESIGNATIONS.map(d => <option key={d} value={d}>{d}</option>)}
-                </select>
-              </Label>
-            </>
-          )}
-          <Label text="Section">
-            <input value={filters.section}
-              onChange={e => setFilters(f => ({ ...f, section: e.target.value }))}
-              placeholder="Any section" style={inputStyle} />
           </Label>
           <div style={{ display: 'flex', gap: '10px', marginTop: 'auto', flexWrap: 'wrap' }}>
             <Button3D onClick={applyFilters} style={{ padding: '10px 20px', borderRadius: '8px', boxShadow: '6px 6px 14px var(--neu-dark), -6px -6px 14px var(--neu-light)' }}><BtnTxt style={{ fontWeight: 800 }}>▶ Apply</BtnTxt></Button3D>

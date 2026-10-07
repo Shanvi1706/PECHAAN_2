@@ -1,0 +1,20 @@
+# Ultralytics ByteTrack tracker config, tuned for this feature's hard case:
+# nadir/aerial drone footage, confirmed via direct testing to score real
+# cars as low as 0.06-0.2 confidence — well below the stock bytetrack.yaml's
+# new_track_thresh (0.25), which was silently discarding every detection in
+# that footage (model.track() returned boxes.id=None for the whole frame,
+# even though a real car WAS detected — YOLO proposed the box, but
+# ByteTrack declined to confirm it as a new track). Lowering these three
+# thresholds lets a weak-but-real detection actually become a tracked,
+# color-assigned box. track_buffer raised slightly too: low-confidence
+# detections are also more intermittent frame-to-frame, so a track needs
+# to survive a few more "lost" frames before being dropped, or the same
+# car keeps getting a NEW id (and therefore a new color) every time it
+# flickers in and out of detection.
+tracker_type: bytetrack
+track_high_thresh: 0.12
+track_low_thresh: 0.04
+new_track_thresh: 0.12
+track_buffer: 45
+match_thresh: 0.8
+fuse_score: True

@@ -163,14 +163,19 @@ async def detections_stats(db: Session = Depends(get_db)):
 def _filtered_detections(db, *, person_id=None, status=None, date_from=None, date_to=None,
                          camera=None, person_type=None, category=None, arm_service=None,
                          group_hq=None, rank=None, unit=None, trade=None, section=None,
-                         appointment=None):
+                         appointment=None, role=None):
     """Build a filtered DetectionLog query. Personnel-category filters
     (person_type/category/arm_service/group_hq/rank/unit/trade/section/
-    appointment) join the persons table — these only ever match known
-    persons, so 'unknown' rows fall away when used."""
+    appointment/role) join the persons table — these only ever match known
+    persons, so 'unknown' rows fall away when used. The military-style
+    filters (category/arm_service/.../appointment) are no longer exposed in
+    Data Log's UI (replaced by the simpler `role` filter, matching Register)
+    but are left accepted here — removing them server-side would strand
+    already-registered people's old Category/Trade/etc. data with no way to
+    query it at all, for no benefit."""
     q = db.query(DetectionLog)
 
-    needs_join = any([category, arm_service, group_hq, rank, unit, trade, section, appointment]) \
+    needs_join = any([category, arm_service, group_hq, rank, unit, trade, section, appointment, role]) \
         or (person_type and person_type != '')
     if needs_join:
         q = q.join(Person, DetectionLog.person_id == Person.id)
@@ -183,6 +188,7 @@ def _filtered_detections(db, *, person_id=None, status=None, date_from=None, dat
         if trade:       q = q.filter(Person.trade == trade)
         if section:     q = q.filter(Person.section == section)
         if appointment: q = q.filter(Person.appointment == appointment)
+        if role:        q = q.filter(Person.role == role)
 
     if person_id is not None:
         q = q.filter(DetectionLog.person_id == person_id)
@@ -220,6 +226,7 @@ async def detections_list(
     trade:       Optional[str] = Query(None),
     section:     Optional[str] = Query(None),
     appointment: Optional[str] = Query(None),
+    role:        Optional[str] = Query(None),
     page:        int           = Query(1,  ge=1),
     page_size:   int           = Query(20, ge=1, le=10000),
     db: Session = Depends(get_db),
@@ -227,7 +234,8 @@ async def detections_list(
     q = _filtered_detections(db, person_id=person_id, status=status, date_from=date_from,
                              date_to=date_to, camera=camera, person_type=person_type,
                              category=category, arm_service=arm_service, group_hq=group_hq,
-                             rank=rank, unit=unit, trade=trade, section=section, appointment=appointment)
+                             rank=rank, unit=unit, trade=trade, section=section, appointment=appointment,
+                             role=role)
 
     total  = q.count()
     offset = (page - 1) * page_size
@@ -253,6 +261,7 @@ async def detections_export(
     trade:       Optional[str] = Query(None),
     section:     Optional[str] = Query(None),
     appointment: Optional[str] = Query(None),
+    role:        Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     """Export the filtered detection log to CSV / Excel / PDF."""
@@ -263,13 +272,12 @@ async def detections_export(
     q = _filtered_detections(db, person_id=person_id, status=status, date_from=date_from,
                              date_to=date_to, camera=camera, person_type=person_type,
                              category=category, arm_service=arm_service, group_hq=group_hq,
-                             rank=rank, unit=unit, trade=trade, section=section, appointment=appointment)
+                             rank=rank, unit=unit, trade=trade, section=section, appointment=appointment,
+                             role=role)
     rows_db = q.order_by(desc(DetectionLog.detected_at)).limit(50000).all()
 
     filters = {
-        'Type': person_type, 'Category/Designation Group': category, 'Rank': rank,
-        'Arm/Service': arm_service, 'Unit': unit, 'Group': group_hq, 'Trade': trade,
-        'Section': section, 'Appointment/Designation': appointment, 'Status': status,
+        'Role': role, 'Status': status,
         'Camera': camera, 'From': date_from, 'To': date_to,
     }
 
@@ -277,9 +285,14 @@ async def detections_export(
     pids = {r.person_id for r in rows_db if r.person_id}
     pmap = {p.id: p for p in db.query(Person).filter(Person.id.in_(pids)).all()} if pids else {}
 
-    def role(p):
+    def _role_display(p):
+        """Prefers the simple factory Role field; falls back to the legacy
+        military/civilian derivation for already-registered people who have
+        no Role set (never written by the current Register flow)."""
         if not p:
             return ''
+        if p.role:
+            return p.role
         if (p.person_type or '') == 'civilian':
             # Industrial Personnel show Trade; Non-Industrial show Designation
             # (stored on `appointment`).
@@ -291,7 +304,7 @@ async def detections_export(
     def _dt_12h(dt):
         return _shared_dt_12h(dt) if dt else ''
 
-    headers = ['#', 'PEHCHAAN ID', 'Person', 'Type', 'Role / Dept', 'Status',
+    headers = ['#', 'PEHCHAAN ID', 'Person', 'Role', 'Status',
                'Confidence', 'Camera', 'Date/Time', 'Event']
     rows = []
     for i, r in enumerate(rows_db, 1):
@@ -299,7 +312,7 @@ async def detections_export(
         conf = '100%' if r.status == 'unknown' else (f'{(r.similarity_score or 0) * 100:.1f}%')
         rows.append([
             i, (p.pehchaan_id if p else '') or '', r.person_name,
-            (p.person_type if p else r.person_type) or '', role(p), r.status, conf,
+            _role_display(p), r.status, conf,
             r.camera_source, _dt_12h(r.detected_at),
             r.event_type,
         ])

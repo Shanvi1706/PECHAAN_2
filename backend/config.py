@@ -1,19 +1,47 @@
 import os
+import sys
 import logging
 from pathlib import Path
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-# Mirrors the packaged build's config.py (windows-exe/overrides/backend/config.py
-# etc.), which points RESOURCE_DIR at the frozen bundle's read-only assets. In
-# dev everything lives under the repo root, so this is just an alias for BASE_DIR —
-# but it lets shared code (e.g. export_service's logo lookup) use one name that
-# resolves correctly in both dev and frozen builds.
-RESOURCE_DIR = BASE_DIR
 
-env_path = BASE_DIR / '.env'
-if env_path.exists():
-    load_dotenv(dotenv_path=env_path)
+# ── Path resolution — works in 3 modes ──────────────────────────────────────
+#   1. Dev (running from source)        → everything next to the repo (BASE_DIR)
+#   2. Frozen by PyInstaller (onedir)   → read-only assets next to the exe / _MEIPASS
+#   3. Packaged in the Electron app     → Electron injects PEHCHAAN_RESOURCE_DIR
+#                                          (read-only bundle) and PEHCHAN_DATA_DIR
+#                                          (writable, e.g. %APPDATA%\Pehchan)
+#
+# RESOURCE_DIR: read-only, ships with the app (models/, frontend/dist, .env).
+# DATA_DIR: writable, per-user (instance/, storage/, logs/).
+#
+# This used to live only in a separate windows-exe/overrides/backend/config.py
+# that the Windows build Copy-Item'd OVER this entire file — meaning every
+# setting below this point (and there are hundreds) silently did not exist in
+# the packaged .exe, because that override was a stale, long-unmaintained
+# snapshot of a much earlier version of this file. Merged inline instead, so
+# there is exactly one config.py and it can't drift out of sync with itself.
+def _frozen_base() -> Path:
+    """Directory of bundled read-only resources when frozen by PyInstaller."""
+    meipass = getattr(sys, '_MEIPASS', None)  # onedir build: data sits next to the exe
+    return Path(meipass) if meipass else BASE_DIR
+
+
+_is_frozen = getattr(sys, 'frozen', False)
+
+_res_env = os.getenv('PEHCHAN_RESOURCE_DIR')
+RESOURCE_DIR = Path(_res_env) if _res_env else (_frozen_base() if _is_frozen else BASE_DIR)
+
+_data_env = os.getenv('PEHCHAN_DATA_DIR')
+DATA_DIR = Path(_data_env) if _data_env else BASE_DIR
+
+# Load the bundled default .env first, then any user .env in DATA_DIR (overrides).
+# In dev, RESOURCE_DIR == DATA_DIR == BASE_DIR, so this is just BASE_DIR/.env
+# loaded once — identical to this file's previous behavior.
+for _ep in (RESOURCE_DIR / '.env', DATA_DIR / '.env'):
+    if _ep.exists():
+        load_dotenv(dotenv_path=_ep, override=True)
 
 # Use all available CPU cores for ONNX Runtime, OpenCV, NumPy, and OpenMP
 CPU_COUNT = os.cpu_count() or 1
@@ -77,10 +105,14 @@ CCTV_RTSP_URLS = [u.strip() for u in _rtsp_raw.split(',') if u.strip()] if _rtsp
 
 # ── System ────────────────────────────────────────────────────────────────────
 USE_CUDA     = os.getenv('USE_CUDA', '0') == '1'
-MODEL_DIR    = BASE_DIR / 'models'
-STORAGE_DIR  = BASE_DIR / 'storage'
-INSTANCE_DIR = BASE_DIR / 'instance'
-LOG_DIR      = BASE_DIR / 'logs'
+# Read-only, ships with the app (pre-populated model packs, built frontend).
+MODEL_DIR     = RESOURCE_DIR / 'models'
+FRONTEND_DIST = RESOURCE_DIR / 'frontend' / 'dist'   # built React SPA; main.py's catch-all serves this
+# Writable, per-user (identical to RESOURCE_DIR-based paths in dev, where
+# RESOURCE_DIR == DATA_DIR == BASE_DIR — this split only matters once frozen).
+STORAGE_DIR  = DATA_DIR / 'storage'
+INSTANCE_DIR = DATA_DIR / 'instance'
+LOG_DIR      = DATA_DIR / 'logs'
 
 os.makedirs(MODEL_DIR,    exist_ok=True)
 os.makedirs(STORAGE_DIR,  exist_ok=True)
@@ -200,6 +232,13 @@ OBJECT_DETECTOR_CONFIDENCE = float(os.getenv('OBJECT_DETECTOR_CONFIDENCE', '0.4'
 # object with a worker track or an open hand contact — see
 # object_detection_normalizer.py's associate().
 OBJECT_ASSOCIATION_MAX_DISTANCE = float(os.getenv('OBJECT_ASSOCIATION_MAX_DISTANCE', '150'))
+# Max pixel distance (worker's foot point to nearest station polygon edge)
+# for the live Zone Work State card to label a worker "near <station>"
+# rather than just "elsewhere" — a worker inside no zone but within this
+# distance of one. Twice OBJECT_ASSOCIATION_MAX_DISTANCE above: station
+# polygons are drawn much larger than a hand-object contact radius, so the
+# same threshold would call almost everyone "elsewhere".
+ZONE_NEARBY_MAX_DISTANCE = float(os.getenv('ZONE_NEARBY_MAX_DISTANCE', '300'))
 # Config-driven remap from the loaded model's raw class names to the app's
 # own taxonomy — this is the "make the class list model/config driven" the
 # roadmap asks for. Only classes present here get remapped; everything else

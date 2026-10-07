@@ -3,7 +3,7 @@ import {
   Radio, ScrollText, UserPlus, BookOpen, Users, Archive, CalendarCheck,
   Building2, Cctv, FileVideo, Activity as ActivityIcon, SlidersHorizontal,
   LogIn, LogOut, Sun, Moon, ChevronLeft, ChevronRight, ShieldCheck, Star, Menu,
-  Cpu, Fingerprint,
+  Cpu, Fingerprint, Car,
 } from 'lucide-react'
 import logo from './assets/logo.png'
 import LiveFeed       from './views/LiveFeed.jsx'
@@ -13,7 +13,6 @@ import Login          from './views/Login.jsx'
 import AdminDashboard from './views/AdminDashboard.jsx'
 import UserGuide      from './views/UserGuide.jsx'
 import ActivityDashboard from './views/ActivityDashboard.jsx'
-import CheckInOut     from './views/CheckInOut.jsx'
 import { useTheme }   from './theme.jsx'
 import { PulseDot }   from './components/Neumorph.jsx'
 import InfoButton     from './components/InfoButton.jsx'
@@ -23,7 +22,6 @@ const PUBLIC_ITEMS = [
   { id: 'live',     label: 'Live Monitoring', icon: 'live'     },
   { id: 'datalog',  label: 'Data Log',        icon: 'datalog'  },
   { id: 'register', label: 'Register',        icon: 'register' },
-  { id: 'checkinout', label: 'Check In / Out', icon: 'checkinout' },
 ]
 const ADMIN_ITEMS = [
   { id: 'persons',  label: 'Workers',       icon: 'persons'  },
@@ -33,6 +31,8 @@ const ADMIN_ITEMS = [
   { id: 'cameras',  label: 'Cameras',       icon: 'cameras'  },
   { id: 'analyze',  label: 'Analyse Video', icon: 'analyze'  },
   { id: 'activity', label: 'Activity',      icon: 'activity' },
+  { id: 'vehicle-intel', label: 'Vehicle Intelligence', icon: 'vehicle-intel' },
+  { id: 'checkinout', label: 'Check In / Out', icon: 'checkinout' },
 ]
 const SUPERADMIN_ITEMS = [
   { id: 'system', label: 'Settings', icon: 'system' },
@@ -78,6 +78,7 @@ const ICONS = {
   cameras: Cctv,
   analyze: FileVideo,
   activity: ActivityIcon,
+  'vehicle-intel': Car,
   checkinout: Fingerprint,
   system: SlidersHorizontal,
   sysinfo: Cpu,
@@ -204,7 +205,7 @@ export default function App() {
   const showLogin      = view === 'login' || (needsAuth && role === 'public')
   const adminSection   = ['system', 'sysinfo'].includes(view) && role !== 'superadmin' ? 'persons' : view
   const sectionAllowed = adminPageAllowed(adminSection, role, adminFeatures)
-  const opsItems       = navItems.filter(i => ['live','datalog','register','checkinout','login'].includes(i.id))
+  const opsItems       = navItems.filter(i => ['live','datalog','register','login'].includes(i.id))
   const adminItemsList = navItems.filter(i => ADMIN_ITEM_IDS.has(i.id))
   const sysItems       = navItems.filter(i => i.id === 'system')
 
@@ -403,13 +404,12 @@ export default function App() {
         )}
         {!showLogin && <InfoButton pageKey={needsAuth ? adminSection : view} top={isMobile ? 68 : 16}
           side={['live', 'datalog'].includes(view) ? 'left' : 'right'} />}
-        <div style={{ flex: 1, overflowY: ['register','datalog','guide','activity','analyze','checkinout','login'].includes(view) ? 'auto' : 'hidden', overflowX: 'hidden' }}>
+        <div style={{ flex: 1, overflowY: ['register','datalog','guide','activity','analyze','vehicle-intel','checkinout','login'].includes(view) ? 'auto' : 'hidden', overflowX: 'hidden' }}>
           {view === 'live'     && <LiveFeed role={role} />}
           {view === 'datalog'  && <DataLog role={role} />}
           {view === 'register' && <Register onPersonCreated={() => { window.location.hash = 'persons' }} />}
           {view === 'guide'    && <UserGuide />}
           {view === 'activity' && <ActivityDashboard role={role} />}
-          {view === 'checkinout' && <CheckInOut role={role} />}
           {showLogin && <Login onLogin={nr => { setRole(nr); localStorage.setItem('pehchan_role', nr); window.location.hash = 'persons' }} />}
           {needsAuth && role !== 'public' && sectionAllowed && !STANDALONE_ADMIN_VIEWS.has(view) && <AdminDashboard role={role} section={adminSection} />}
         </div>

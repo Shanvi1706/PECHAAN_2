@@ -5,16 +5,25 @@ import { CardRaised, Button3D, BtnTxt, Text3D, NeuInput } from '../components/Ne
 let _uid = 0
 const uid = () => ++_uid
 
+// Factory roles offered at registration — mirrored exactly in PersonsList.jsx's
+// edit modal and DataLog.jsx's Role filter, so the three stay in sync.
+export const FACTORY_ROLES = [
+  'Worker', 'Laborer', 'Supervisor', 'Manager', 'Technician',
+  'Operator', 'Security Guard', 'Visitor', 'Other',
+]
+
+const EMPTY_PERSON = { name: '', phone: '', email: '', notes: '', role: '' }
+
 export default function Register({ onPersonCreated }) {
   const [step, setStep] = useState(0) // 0: details, 1: photos, 2: success
-  const [personData, setPersonData] = useState({ name: '', phone: '', email: '', notes: '' })
+  const [personData, setPersonData] = useState(EMPTY_PERSON)
   const [createdPerson, setCreatedPerson] = useState(null)
   const [acceptedCount, setAcceptedCount] = useState(0)
   const [error, setError] = useState('')
 
   const handleStep0Done = (data) => { setPersonData(data); setStep(1) }
   const handleSaved = (person, count) => { setCreatedPerson(person); setAcceptedCount(count); setStep(2) }
-  const handleReset = () => { setStep(0); setPersonData({ name: '', phone: '', email: '', notes: '' }); setCreatedPerson(null); setAcceptedCount(0); setError('') }
+  const handleReset = () => { setStep(0); setPersonData(EMPTY_PERSON); setCreatedPerson(null); setAcceptedCount(0); setError('') }
 
   return (
     <>
@@ -49,10 +58,24 @@ function StepDot({ n, active, label }) {
 
 /* Step 0 — Basic Details */
 function Step0({ onNext }) {
-  const [f, setF] = useState({ name: '', phone: '', email: '', notes: '' })
+  const [f, setF] = useState(EMPTY_PERSON)
+  // 'Other' needs its own text box, shown only when selected — the select
+  // itself stores that typed value once chosen, not the literal word 'Other'.
+  const [roleIsOther, setRoleIsOther] = useState(false)
   const [err, setErr] = useState('')
 
   const set = (k) => (e) => setF(prev => ({ ...prev, [k]: e.target.value }))
+
+  const handleRoleSelect = (e) => {
+    const v = e.target.value
+    if (v === 'Other') {
+      setRoleIsOther(true)
+      setF(prev => ({ ...prev, role: '' }))
+    } else {
+      setRoleIsOther(false)
+      setF(prev => ({ ...prev, role: v }))
+    }
+  }
 
   const validate = () => {
     if (!f.name.trim() || f.name.trim().length < 2) return 'Name must be at least 2 characters'
@@ -77,6 +100,17 @@ function Step0({ onNext }) {
       <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
         <Field label="Full Name *">
           <input value={f.name} onChange={set('name')} placeholder="e.g. John Doe" autoFocus style={inputStyle} />
+        </Field>
+
+        <Field label="Role">
+          <select value={roleIsOther ? 'Other' : f.role} onChange={handleRoleSelect} style={inputStyle}>
+            <option value="">Select a role (optional)</option>
+            {FACTORY_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
+          </select>
+          {roleIsOther && (
+            <input value={f.role} onChange={set('role')} placeholder="Type the role"
+              autoFocus style={{ ...inputStyle, marginTop: '8px' }} />
+          )}
         </Field>
 
         <Field label="Phone">

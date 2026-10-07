@@ -565,6 +565,7 @@ def _build_day_record(emp, day, times, cam_types, shift_start_dt, shift_end_dt,
                                           len(sess_out), break_mins, deficit_mins,
                                           late_fee),
         # Person metadata
+        'role':        emp.role or '',
         'rank':        emp.rank or '',
         'unit':        emp.unit or '',
         'section':     emp.section or '',
@@ -611,6 +612,7 @@ def _absent_record(emp, day, total_shift_mins) -> dict:
         'deficit_str':       _fmt(total_shift_mins),
         'notes':             'No detection logs',
         # Person metadata
+        'role':        emp.role or '',
         'rank':        emp.rank or '',
         'unit':        emp.unit or '',
         'section':     emp.section or '',
@@ -785,37 +787,18 @@ def _attn_rank(r: dict, mixed: bool):
 
 
 def _attendance_columns(records) -> list:
-    """Person-metadata columns for the attendance CSV, adapted to whichever
-    personnel type(s) are actually present in the filtered report — mirrors
-    the Register.jsx Type branching (Military: Rank/Arm-Service/Unit;
-    Civilian: Group/Class/Trade)."""
-    has_mil, has_civ = _mil_civ_flags(records)
-    mixed = has_mil and has_civ
+    """Person-metadata columns for the attendance CSV. Simplified to the
+    factory Role field — was previously adapted to whichever of Military/
+    Civilian was present (Rank/Arm-Service/Unit vs Group/Class/Trade),
+    mirroring Register.jsx's old Type branching; Register no longer collects
+    any of that, so this no longer branches on person_type either."""
     cols = [
         ('Date',     lambda r: _dmy(r['date'])),
         ('Day',      lambda r: r['day_name']),
-        ('Type',     lambda r: (r['person_type'] or '').title()),
-    ]
-    if has_mil:
-        cols.append(('Rank', lambda r: _attn_rank(r, mixed)))
-    cols += [
         ('Employee', lambda r: r['person_name']),
-        ('No.',      lambda r: _attn_val(r, 'number', mixed)),
-        ('Category', lambda r: _attn_val(r, 'category', mixed)),
+        ('Role',     lambda r: r.get('role') or ''),
+        ('Section',  lambda r: r.get('section') or ''),
     ]
-    if has_mil:
-        cols += [
-            ('Arm/Svc', lambda r: _attn_val(r, 'arm_service', mixed)),
-            ('Unit',    lambda r: _attn_val(r, 'unit', mixed)),
-        ]
-    cols.append(('Appointment/Designation', lambda r: _attn_val(r, 'appointment', mixed)))
-    if has_civ:
-        cols += [
-            ('Group/HQ', lambda r: _attn_val(r, 'group_hq', mixed)),
-            ('Class',    lambda r: _attn_val(r, 'personnel_class', mixed)),
-            ('Trade',    lambda r: _attn_val(r, 'trade', mixed)),
-        ]
-    cols.append(('Section', lambda r: _attn_val(r, 'section', mixed)))
     cols += _ZONE_COLUMNS
     return cols
 
@@ -840,6 +823,7 @@ def _calc_attendance(
     trade_f:         Optional[str] = None,
     appointment_f:   Optional[str] = None,  # military Appointment, or civilian Designation
     personnel_class_f: Optional[str] = None,  # civilian NIP / IP
+    role_f:          Optional[str] = None,  # factory Role (Register's current field)
 ) -> dict:
     q = db.query(Person).filter(Person.is_archived == 0)
     if person_id is not None:
@@ -864,6 +848,8 @@ def _calc_attendance(
         q = q.filter(Person.appointment == appointment_f)
     if personnel_class_f:
         q = q.filter(Person.personnel_class == personnel_class_f)
+    if role_f:
+        q = q.filter(Person.role == role_f)
     employees = q.order_by(Person.name).all()
 
     shift_start_mins = shift_start_h * 60
@@ -1007,6 +993,7 @@ async def get_attendance(
     trade:         Optional[str] = Query(None),
     appointment:   Optional[str] = Query(None),
     personnel_class: Optional[str] = Query(None),
+    role:          Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     s, e = _parse_dates(date, start, end)
@@ -1016,7 +1003,7 @@ async def get_attendance(
         raise HTTPException(400, 'shift_end must be after shift_start')
     return _calc_attendance(db, s, e, shift_start, shift_end, skip_weekends, person_id,
                             person_type, unit, section, group_hq, rank, arm_service, category,
-                            trade, appointment, personnel_class)
+                            trade, appointment, personnel_class, role)
 
 
 @router.get('/late-fee-summary')
@@ -1199,7 +1186,7 @@ def _query_premises(db, date_str, shift_start, shift_end,
                     person_type_f=None, unit_f=None, section_f=None,
                     group_hq_f=None, category_f=None, rank_f=None,
                     arm_service_f=None, trade_f=None, appointment_f=None,
-                    personnel_class_f=None):
+                    personnel_class_f=None, role_f=None):
     """Shared computation for /premises and its download endpoints."""
     if shift_end <= shift_start:
         raise HTTPException(400, 'shift_end must be after shift_start')
@@ -1227,6 +1214,7 @@ def _query_premises(db, date_str, shift_start, shift_end,
     if trade_f:       q = q.filter(Person.trade == trade_f)
     if appointment_f: q = q.filter(Person.appointment == appointment_f)
     if personnel_class_f: q = q.filter(Person.personnel_class == personnel_class_f)
+    if role_f:        q = q.filter(Person.role == role_f)
     employees = q.order_by(Person.name).all()
 
     if not employees:
@@ -1312,6 +1300,7 @@ def _query_premises(db, date_str, shift_start, shift_end,
             'person_id':        emp.id,
             'person_name':      emp.name,
             'person_type':      emp.person_type or '',
+            'role':             emp.role or '',
             'rank':             emp.rank or '',
             'unit':             emp.unit or '',
             'section':          emp.section or '',
@@ -1358,6 +1347,7 @@ async def premises(
     trade:       Optional[str] = Query(None),
     appointment: Optional[str] = Query(None),
     personnel_class: Optional[str] = Query(None),
+    role:        Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     """
@@ -1369,34 +1359,17 @@ async def premises(
     shift_end_i   = int(shift_end)
     return _query_premises(db, date, shift_start_i, shift_end_i,
                            person_type, unit, section, group_hq, category,
-                           rank, arm_service, trade, appointment, personnel_class)
+                           rank, arm_service, trade, appointment, personnel_class, role)
 
 
 def _premises_columns(employees) -> list:
-    """Person-metadata columns for the premises CSV/PDF, adapted to whichever
-    personnel type(s) are actually present — same convention as
-    `_attendance_columns` (Military: Rank/Arm-Service/Unit; Civilian:
-    Group/Class/Trade; NA / 'Not entered yet' markers for the rest)."""
-    has_mil, has_civ = _mil_civ_flags(employees)
-    mixed = has_mil and has_civ
-    cols = [('Type', lambda e: (e['person_type'] or '').title())]
-    if has_mil:
-        cols.append(('Rank', lambda e: _attn_rank(e, mixed)))
-    cols.append(('Personnel', lambda e: e['person_name']))
-    if has_mil:
-        cols += [
-            ('Arm/Svc', lambda e: _attn_val(e, 'arm_service', mixed)),
-            ('Unit',    lambda e: _attn_val(e, 'unit', mixed)),
-        ]
-    cols.append(('Category', lambda e: _attn_val(e, 'category', mixed)))
-    cols.append(('Appointment/Designation', lambda e: _attn_val(e, 'appointment', mixed)))
-    if has_civ:
-        cols += [
-            ('Group/HQ', lambda e: _attn_val(e, 'group_hq', mixed)),
-            ('Class',    lambda e: _attn_val(e, 'personnel_class', mixed)),
-            ('Trade',    lambda e: _attn_val(e, 'trade', mixed)),
-        ]
-    cols.append(('Section', lambda e: _attn_val(e, 'section', mixed)))
+    """Person-metadata columns for the premises CSV/PDF — simplified to the
+    factory Role field, same change as `_attendance_columns` above."""
+    cols = [
+        ('Personnel', lambda e: e['person_name']),
+        ('Role',      lambda e: e.get('role') or ''),
+        ('Section',   lambda e: e.get('section') or ''),
+    ]
     cols += _ZONE_COLUMNS
     return cols
 
@@ -1416,20 +1389,18 @@ async def download_premises(
     trade:       Optional[str] = Query(None),
     appointment: Optional[str] = Query(None),
     personnel_class: Optional[str] = Query(None),
+    role:        Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     data = await run_in_threadpool(
         _query_premises, db, date, int(shift_start), int(shift_end),
         person_type, unit, section, group_hq, category,
-        rank, arm_service, trade, appointment, personnel_class,
+        rank, arm_service, trade, appointment, personnel_class, role,
     )
     buf = io.StringIO()
     w = csv.writer(buf)
     active_filters = ', '.join(f'{k}: {v}' for k, v in [
-        ('Type', person_type), ('Unit', unit), ('Section', section),
-        ('Group/HQ', group_hq), ('Category', category), ('Rank', rank),
-        ('Arm/Svc', arm_service), ('Class', personnel_class), ('Trade', trade),
-        ('Appointment/Designation', appointment),
+        ('Role', role), ('Section', section),
     ] if v)
     if active_filters:
         w.writerow([f'Filters: {active_filters}'])
@@ -1470,17 +1441,15 @@ async def download_premises_pdf(
     trade:       Optional[str] = Query(None),
     appointment: Optional[str] = Query(None),
     personnel_class: Optional[str] = Query(None),
+    role:        Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     data = await run_in_threadpool(
         _query_premises, db, date, int(shift_start), int(shift_end),
         person_type, unit, section, group_hq, category,
-        rank, arm_service, trade, appointment, personnel_class,
+        rank, arm_service, trade, appointment, personnel_class, role,
     )
-    filters = {'Type': person_type, 'Unit': unit, 'Section': section,
-               'Group/HQ': group_hq, 'Category': category, 'Rank': rank,
-               'Arm/Svc': arm_service, 'Class': personnel_class, 'Trade': trade,
-               'Appointment/Designation': appointment}
+    filters = {'Role': role, 'Section': section}
     try:
         pdf_bytes = await run_in_threadpool(_build_premises_pdf, data, filters)
     except ImportError:
@@ -1641,44 +1610,22 @@ def _build_premises_pdf(data: dict, filters: dict = None) -> bytes:
         return P(text) if wrap else str(text or '')
 
     # ── Data table ─────────────────────────────────────────────────────────────
-    # Widths sum to 277mm; Personnel, Unit/Section, Details cols use Paragraph
-    # for wrapping. Rank is Military-only — drop it for a Civilian-only report
-    # and give the freed width to Personnel/Details.
-    has_mil, has_civ = _mil_civ_flags(data['employees'])
-    mixed = has_mil and has_civ
-    if has_mil:
-        col_w = [w*mm for w in [10, 18, 42, 28, 17, 17, 22, 20, 16, 19, 14, 54]]
-        headers = ['Type', 'Rank', 'Personnel', 'Unit/Section',
-                   'First In', 'Last Out', 'Inside Time', 'Break Time',
-                   'Sess.', 'Status', 'Zone Flags', 'Details']
-    else:
-        col_w = [w*mm for w in [10, 52, 28, 17, 17, 22, 20, 16, 19, 14, 62]]
-        headers = ['Type', 'Personnel', 'Unit/Section',
-                   'First In', 'Last Out', 'Inside Time', 'Break Time',
-                   'Sess.', 'Status', 'Zone Flags', 'Details']
+    # Widths sum to 277mm; Personnel/Role/Zone Flags cols use Paragraph for wrapping.
+    col_w = [w*mm for w in [52, 28, 17, 17, 22, 20, 16, 19, 14, 72]]
+    headers = ['Personnel', 'Role/Section',
+               'First In', 'Last Out', 'Inside Time', 'Break Time',
+               'Sess.', 'Status', 'Zone Flags', 'Phone']
     rows = [headers]
     for e in data['employees']:
-        is_civ = (e['person_type'] or '') == 'civilian'
-        needs_details = e.get('_needs_details')
-        unit_sec = ' · '.join(p for p in ([e['group_hq'], e['section']] if is_civ else [e['unit'], e['section']]) if p)
-        if not unit_sec and needs_details:
-            unit_sec = PENDING_MARKER
-        details = ' · '.join(p for p in ([e['personnel_class'], e['trade'] or e['appointment'] or e.get('branch')] if is_civ
-                                          else [e['category'], e['arm_service']]) if p)
-        if not details and needs_details:
-            details = PENDING_MARKER
+        role_sec = ' · '.join(p for p in [e.get('role'), e.get('section')] if p)
         status   = 'Inside ●' if e['inside'] else ('Present' if e['first_in'] else 'Absent')
-        type_lbl = {'military': 'Mil', 'civilian': 'Civ'}.get(e['person_type'] or '', (e['person_type'] or '').title()[:3])
-        row = [type_lbl]
-        if has_mil:
-            row.append(cell(_attn_rank(e, mixed), wrap=False))
-        row += [P(e['person_name']), cell(unit_sec)]
+        row = [P(e['person_name']), cell(role_sec)]
         row += [
             _hhmm_to_12h(e['first_in']) if e['first_in'] else '—',
             _hhmm_to_12h(e['last_out']) if e['last_out'] else '—',
             e['inside_str'], e['total_break_str'],
             str(e['session_count']),
-            status, cell(', '.join(e.get('zone_flags') or []) or '—'), cell(details),
+            status, cell(', '.join(e.get('zone_flags') or []) or '—'), cell(e.get('phone') or '—'),
         ]
         rows.append(row)
 
@@ -1755,19 +1702,15 @@ def _attendance_csv_bytes(data: dict, s, e, filters: dict = None) -> bytes:
             r['deficit_str'], r['notes'],
         ])
 
-    has_mil_sess, has_civ_sess = _mil_civ_flags(data['records'])
-    mixed_sess = has_mil_sess and has_civ_sess
     writer.writerow([])
     writer.writerow(['— Session Detail —'])
-    writer.writerow((['Date', 'Day', 'Type'] + (['Rank'] if has_mil_sess else []) +
-                     ['Employee', 'Session #', 'IN', 'OUT', 'Duration']))
+    writer.writerow(['Date', 'Day', 'Employee', 'Role', 'Session #', 'IN', 'OUT', 'Duration'])
     for r in data['records']:
         for idx, sess in enumerate(r['sessions'], 1):
-            writer.writerow(
-                [_dmy(r['date']), r['day_name'], (r['person_type'] or '').title()] +
-                ([_attn_rank(r, mixed_sess)] if has_mil_sess else []) +
-                [r['person_name'], idx, _hhmm_to_12h(sess['in']), _hhmm_to_12h(sess['out']), sess['duration_str']]
-            )
+            writer.writerow([
+                _dmy(r['date']), r['day_name'], r['person_name'], r.get('role') or '',
+                idx, _hhmm_to_12h(sess['in']), _hhmm_to_12h(sess['out']), sess['duration_str']
+            ])
 
     return buf.getvalue().encode('utf-8-sig')
 
@@ -1846,11 +1789,8 @@ def _attendance_xlsx_bytes(data: dict, s, e, filters: dict = None) -> bytes:
             r['deficit_str'], r['notes'],
         ])
 
-    has_mil_sess, has_civ_sess = _mil_civ_flags(data['records'])
-    mixed_sess = has_mil_sess and has_civ_sess
     ws2 = wb.create_sheet('Session Detail')
-    sess_headers = (['Date', 'Day', 'Type'] + (['Rank'] if has_mil_sess else []) +
-                    ['Employee', 'Session #', 'IN', 'OUT', 'Duration'])
+    sess_headers = ['Date', 'Day', 'Employee', 'Role', 'Session #', 'IN', 'OUT', 'Duration']
     ws2.append(sess_headers)
     for c in range(1, len(sess_headers) + 1):
         hcell = ws2.cell(row=1, column=c)
@@ -1858,10 +1798,8 @@ def _attendance_xlsx_bytes(data: dict, s, e, filters: dict = None) -> bytes:
         hcell.fill = fill
     for r in data['records']:
         for idx, sess in enumerate(r['sessions'], 1):
-            row = [_dmy(r['date']), r['day_name'], (r['person_type'] or '').title()]
-            if has_mil_sess:
-                row.append(_attn_rank(r, mixed_sess))
-            row += [r['person_name'], idx, _hhmm_to_12h(sess['in']), _hhmm_to_12h(sess['out']), sess['duration_str']]
+            row = [_dmy(r['date']), r['day_name'], r['person_name'], r.get('role') or '',
+                   idx, _hhmm_to_12h(sess['in']), _hhmm_to_12h(sess['out']), sess['duration_str']]
             _append_marking_pending(ws2, row)
 
     for sheet in (ws, ws2):
@@ -1893,19 +1831,16 @@ async def download_attendance(
     trade:         Optional[str] = Query(None),
     appointment:   Optional[str] = Query(None),
     personnel_class: Optional[str] = Query(None),
+    role:          Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     s, e = _parse_dates(date, start, end)
     data = await run_in_threadpool(
         _calc_attendance, db, s, e, shift_start, shift_end, skip_weekends, person_id,
         person_type, unit, section, group_hq, rank, arm_service, category,
-        trade, appointment, personnel_class,
+        trade, appointment, personnel_class, role,
     )
-    filters = {
-        'Type': person_type, 'Unit': unit, 'Section': section,
-        'Group/HQ': group_hq, 'Rank': rank, 'Arm/Svc': arm_service, 'Category': category,
-        'Class': personnel_class, 'Trade': trade, 'Appointment/Designation': appointment,
-    }
+    filters = {'Role': role, 'Section': section}
     csv_bytes = await run_in_threadpool(_attendance_csv_bytes, data, s, e, filters)
 
     filename = f'attendance_{s}_{e}.csv'
@@ -2053,21 +1988,11 @@ def _build_attendance_pdf(data: dict, s, e, filters: dict = None) -> bytes:
 
     # ── Data table ────────────────────────────────────────────────────────────
     # All widths in mm, must sum to 277mm (avail_w for landscape A4 + 10mm margins).
-    # Long-text columns (Employee, Unit/Section, Status, Notes) use Paragraph so
-    # text wraps inside the cell. Rank is Military-only — a Civilian-only report
-    # drops the (otherwise always-blank) column and gives its width to Employee.
-    has_mil, has_civ = _mil_civ_flags(data['records'])
-    mixed = has_mil and has_civ
-    if has_mil:
-        col_w = [w*mm for w in [16, 10, 9, 15, 30, 23, 15, 15, 14, 13, 10, 8, 14, 23, 15, 47]]
-        headers = ['Date', 'Day', 'Type', 'Rank', 'Employee',
-                   'Unit/Section', 'Entry', 'Exit',
-                   'Working', 'Break', 'Att%', 'Sess.', f'Fine ({_PDF_RUPEE})', 'Status', 'Zone Flags', 'Notes']
-    else:
-        col_w = [w*mm for w in [16, 10, 9, 45, 23, 15, 15, 14, 13, 10, 8, 14, 23, 15, 47]]
-        headers = ['Date', 'Day', 'Type', 'Employee',
-                   'Unit/Section', 'Entry', 'Exit',
-                   'Working', 'Break', 'Att%', 'Sess.', f'Fine ({_PDF_RUPEE})', 'Status', 'Zone Flags', 'Notes']
+    # Long-text columns (Employee, Role, Status, Notes) use Paragraph so
+    # text wraps inside the cell.
+    col_w = [w*mm for w in [16, 10, 45, 23, 15, 15, 14, 13, 10, 8, 14, 23, 15, 47]]
+    headers = ['Date', 'Day', 'Employee', 'Role/Section', 'Entry', 'Exit',
+               'Working', 'Break', 'Att%', 'Sess.', f'Fine ({_PDF_RUPEE})', 'Status', 'Zone Flags', 'Notes']
 
     # Day names abbreviated to 3 letters (Mon/Tue/Wed…) to fit the narrow column
     DAY_ABBR = {'Monday':'Mon','Tuesday':'Tue','Wednesday':'Wed','Thursday':'Thu',
@@ -2078,17 +2003,7 @@ def _build_attendance_pdf(data: dict, s, e, filters: dict = None) -> bytes:
     RED_FG = colors.HexColor('#DC2626')  # red text
     late_cutoff_rows = []  # track indices of late_cutoff rows for red coloring
     for idx, r in enumerate(data['records']):
-        # Civilians show Group/Class/Trade-or-Designation instead of Unit/Appointment.
-        # (Interns have neither Trade nor Appointment, so fall back to Branch.)
-        if (r['person_type'] or '') == 'civilian':
-            parts = [r['group_hq'], r['personnel_class'],
-                     r['trade'] or r['appointment'] or r.get('branch'), r['section']]
-        else:
-            parts = [r['unit'], r['appointment'], r['section']]
-        unit_sec = ' · '.join(p for p in parts if p)
-        if not unit_sec and r.get('_needs_details'):
-            unit_sec = PENDING_MARKER
-        type_lbl = {'military': 'Mil', 'civilian': 'Civ'}.get(r['person_type'] or '', (r['person_type'] or '').title()[:3])
+        role_sec = ' · '.join(p for p in [r.get('role'), r.get('section')] if p)
         is_cutoff = r['status'] == 'late_cutoff'
         if is_cutoff:
             late_cutoff_rows.append(idx + 1)  # +1 for header row offset
@@ -2101,13 +2016,8 @@ def _build_attendance_pdf(data: dict, s, e, filters: dict = None) -> bytes:
         row = [
             _dmy(r['date']),
             DAY_ABBR.get(r['day_name'], r['day_name'][:3]),
-            type_lbl,
-        ]
-        if has_mil:
-            row.append(cell(_attn_rank(r, mixed)))
-        row += [
             P(r['person_name']),
-            cell(unit_sec, wrap=True),
+            cell(role_sec, wrap=True),
             P(_hhmm_to_12h(r['entry_time'])) if r['entry_time'] else '—',
             P(_hhmm_to_12h(r['exit_time']))  if r['exit_time']  else '—',
             r['working_str'],
@@ -2347,17 +2257,16 @@ async def download_attendance_pdf(
     trade:         Optional[str] = Query(None),
     appointment:   Optional[str] = Query(None),
     personnel_class: Optional[str] = Query(None),
+    role:          Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     s, e = _parse_dates(date, start, end)
     data = await run_in_threadpool(
         _calc_attendance, db, s, e, shift_start, shift_end, skip_weekends, person_id,
         person_type, unit, section, group_hq, rank, arm_service, category,
-        trade, appointment, personnel_class,
+        trade, appointment, personnel_class, role,
     )
-    filters = {'Type': person_type, 'Unit': unit, 'Section': section,
-               'Group/HQ': group_hq, 'Rank': rank, 'Arm/Svc': arm_service, 'Category': category,
-               'Class': personnel_class, 'Trade': trade, 'Appointment/Designation': appointment}
+    filters = {'Role': role, 'Section': section}
     try:
         pdf_bytes = await run_in_threadpool(_build_attendance_pdf, data, s, e, filters)
     except ImportError:
@@ -2427,7 +2336,7 @@ async def person_detail_pdf(
 # ── Monthly attendance report ──────────────────────────────────────────────────
 
 def _calc_monthly_attendance(
-    db, year, month, person_type, unit, section, group_hq, category,
+    db, year, month, person_type, unit, section, group_hq, category, role=None,
 ):
     """Shared logic for monthly attendance. Returns the monthly data dict."""
     today = datetime.date.today()
@@ -2442,6 +2351,7 @@ def _calc_monthly_attendance(
     data = _calc_attendance(
         db, start_date, end_date, 9, 17, True, None,
         person_type, unit, section, group_hq, None, None, category,
+        role_f=role,
     )
 
     # Aggregate per person
@@ -2454,6 +2364,7 @@ def _calc_monthly_attendance(
         pr = person_records[pid]
         pr['person_name'] = r['person_name']
         pr['person_type'] = r['person_type']
+        pr['role'] = r.get('role')
         pr['rank'] = r['rank']
         pr['unit'] = r['unit']
         pr['section'] = r['section']
@@ -2514,11 +2425,12 @@ async def get_attendance_monthly(
     section:     Optional[str] = Query(None),
     group_hq:    Optional[str] = Query(None),
     category:    Optional[str] = Query(None),
+    role:        Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     """Monthly attendance summary — per-person present/absent/late counts."""
     monthly = _calc_monthly_attendance(db, year, month, person_type, unit,
-                                       section, group_hq, category)
+                                       section, group_hq, category, role)
     pr = monthly['person_records']
 
     sorted_persons = sorted(pr.values(), key=lambda p: p['person_name'])
@@ -2552,12 +2464,13 @@ async def download_attendance_monthly(
     section:     Optional[str] = Query(None),
     group_hq:    Optional[str] = Query(None),
     category:    Optional[str] = Query(None),
+    role:        Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     """Download monthly attendance as CSV."""
     monthly = await run_in_threadpool(
         _calc_monthly_attendance, db, year, month, person_type, unit,
-        section, group_hq, category,
+        section, group_hq, category, role,
     )
     pr = monthly['person_records']
     sorted_persons = sorted(pr.values(), key=lambda p: p['person_name'])
@@ -2587,19 +2500,17 @@ async def download_attendance_monthly(
 
     day_headers = [d[-2:] for d in calendar_days]
     writer.writerow([
-        'Name', 'Type', 'Rank', 'Unit/Section',
+        'Name', 'Role', 'Section',
         'Present', 'Absent', 'Late', 'Fine (₹)',
         'Zone Working', 'Zone Idle', 'Zone Waiting', 'Zone Flags',
     ] + day_headers)
 
     for p in sorted_persons:
-        unit_sec = p.get('unit') or p.get('section') or p.get('group_hq') or ''
         day_codes = [d_info['code'] for d_info in p['days']]
         writer.writerow([
             p['person_name'],
-            (p.get('person_type') or '').title(),
-            _rank_abbr(p.get('rank')),
-            unit_sec,
+            p.get('role') or '',
+            p.get('section') or '',
             p['present_days'], p['absent_days'], p['late_days'],
             p['total_fine'],
             _fmt(p.get('zone_working_seconds', 0) / 60),

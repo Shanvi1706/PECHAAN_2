@@ -18,11 +18,17 @@ from ..config import INSTANCE_DIR, logger
 FEATURES_FILE = INSTANCE_DIR / 'admin_features.json'
 
 # Sidebar page ids that can be toggled for the `admin` role.
-PAGES = ['persons', 'archived', 'report', 'premises', 'cameras', 'analyze']
+PAGES = ['persons', 'archived', 'report', 'premises', 'cameras', 'analyze', 'checkinout', 'vehicle-intel']
+
+# These three aren't used in real deployments (per the user's own call) — they
+# default OFF for admins, unlike every other page here (which defaults True).
+# Still toggleable either way from Settings, and superadmin always sees them
+# regardless of this flag (gating is applied in the frontend).
+_DEFAULT_OFF = {'analyze', 'checkinout', 'vehicle-intel'}
 
 
 def _defaults() -> dict:
-    return {p: True for p in PAGES}
+    return {p: (p not in _DEFAULT_OFF) for p in PAGES}
 
 
 def load_features() -> dict:

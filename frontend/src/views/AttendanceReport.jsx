@@ -2,10 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import * as XLSX from 'xlsx'
 import { to12h, fmtTimeIST } from '../utils/time.js'
-import {
-  rankAbbr, CATEGORIES, RANKS_BY_CATEGORY, ARMS_SERVICES,
-  GROUPS, CLASSES, TRADES, DESIGNATION_GROUPS, DESIGNATIONS_BY_GROUP,
-} from '../personnelData.js'
+import { FACTORY_ROLES } from './Register.jsx'
 import Pager from '../components/Pager.jsx'
 import { CardRaised, Button3D, BtnTxt, Text3D, NeuInput, NeuSelect } from '../components/Neumorph.jsx'
 import {
@@ -15,18 +12,6 @@ import {
 } from 'lucide-react'
 
 const ICON = { size: 18, stroke: 1.5 }
-
-// Same convention as the Personnel Directory export: a field that doesn't
-// apply to a row's type shows NA_MARKER; one that applies but was never
-// filled in (pending_details) shows PENDING_MARKER.
-const NA_MARKER      = '--- NA ---'
-const PENDING_MARKER = 'Not entered yet'
-const MIL_ONLY_FIELDS = new Set(['rank', 'arm_service', 'unit'])
-const CIV_ONLY_FIELDS = new Set(['group_hq', 'personnel_class', 'trade'])
-const DETAIL_FIELDS   = new Set([
-  'number', 'category', 'rank', 'arm_service', 'unit', 'appointment',
-  'group_hq', 'personnel_class', 'trade', 'section',
-])
 
 /* ── Personnel filter panel field styles ────────────────────────────────────── */
 const filterLabelStyle = { fontSize: '0.72rem', fontWeight: 700, color: 'var(--warning)', display: 'block', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.08em' }
@@ -898,23 +883,9 @@ export default function AttendanceReport({ role } = {}) {
   const [recPage,      setRecPage]      = useState(1)
   const REC_PAGE_SIZE = 25
 
-  // Personnel filters — mirrors Register.jsx's Type→Details branching exactly:
-  // The Employee track captures Grade → Designation, Department, Unit.
-  // The Worker track captures Group, Class (NIP/IP) → Trade (IP) or Designation (NIP).
-  const [filterPersonType, setFilterPersonType] = useState('')
-  // Military
-  const [filterCategory,   setFilterCategory]   = useState('')
-  const [filterRank,       setFilterRank]       = useState('')
-  const [filterArmSvc,     setFilterArmSvc]     = useState('')
-  const [filterUnit,       setFilterUnit]       = useState('')
-  const [filterMilAppointment, setFilterMilAppointment] = useState('')
-  // Civilian
-  const [filterGroupHq,    setFilterGroupHq]    = useState('')
-  const [filterPersonnelClass, setFilterPersonnelClass] = useState('')
-  const [filterTrade,      setFilterTrade]      = useState('')
-  const [filterDesignationGroup, setFilterDesignationGroup] = useState('')
-  const [filterAppointment, setFilterAppointment] = useState('')
-  // Shared (Section is captured for both tracks in Register.jsx)
+  // Personnel filters — Role matches exactly what Register/the Workers edit
+  // modal offer; Section is still free-text, captured in Register too.
+  const [filterRole,       setFilterRole]       = useState('')
   const [filterSection,    setFilterSection]    = useState('')
 
   useEffect(() => { localStorage.setItem('pch_shift_start', shiftStart) }, [shiftStart])
@@ -929,28 +900,13 @@ export default function AttendanceReport({ role } = {}) {
       .catch(() => {})
   }, [])
 
-  // Derive unique dropdown values from the persons list. Unit/Arm-Service/Trade
-  // are free-text in Register (with a suggested list), so the fixed catalog is
-  // unioned with whatever custom values are actually on record.
-  const uniqueUnits      = useMemo(() => [...new Set(employees.filter(p => p.person_type !== 'civilian').map(p => p.unit).filter(Boolean))].sort(), [employees])
+  // Derive unique dropdown values from the persons list.
   const uniqueSections   = useMemo(() => [...new Set(employees.map(p => p.section).filter(Boolean))].sort(), [employees])
-  const uniqueGroupHqs   = useMemo(() => [...new Set([...GROUPS, ...employees.map(p => p.group_hq).filter(Boolean)])], [employees])
-  const uniqueArmSvcs    = useMemo(() => [...new Set([...ARMS_SERVICES, ...employees.filter(p => p.person_type !== 'civilian').map(p => p.arm_service).filter(Boolean)])], [employees])
-  const uniqueTrades     = useMemo(() => [...new Set([...TRADES, ...employees.filter(p => p.personnel_class === 'IP').map(p => p.trade).filter(Boolean)])], [employees])
-  const uniqueMilAppointments = useMemo(() => [...new Set(employees.filter(p => p.person_type !== 'civilian').map(p => p.appointment).filter(Boolean))].sort(), [employees])
-  const uniqueDesignations    = useMemo(() =>
-    [...new Set(employees
-      .filter(p => p.person_type === 'civilian' && p.personnel_class === 'NIP' && (!filterDesignationGroup || p.category === filterDesignationGroup))
-      .map(p => p.appointment).filter(Boolean))].sort(),
-    [employees, filterDesignationGroup])
 
-  const hasPersonnelFilters = filterPersonType || filterCategory || filterRank || filterArmSvc || filterUnit || filterMilAppointment ||
-    filterGroupHq || filterPersonnelClass || filterTrade || filterDesignationGroup || filterAppointment || filterSection
+  const hasPersonnelFilters = filterRole || filterSection
 
   function clearPersonnelFilters() {
-    setFilterPersonType('')
-    setFilterCategory(''); setFilterRank(''); setFilterArmSvc(''); setFilterUnit(''); setFilterMilAppointment('')
-    setFilterGroupHq(''); setFilterPersonnelClass(''); setFilterTrade(''); setFilterDesignationGroup(''); setFilterAppointment('')
+    setFilterRole('')
     setFilterSection('')
   }
 
@@ -969,16 +925,8 @@ export default function AttendanceReport({ role } = {}) {
         skip_weekends: skW,
       })
       if (pId) params.set('person_id', pId)
-      if (filterPersonType)     params.set('person_type', filterPersonType)
-      if (filterUnit)           params.set('unit', filterUnit)
+      if (filterRole)           params.set('role', filterRole)
       if (filterSection)        params.set('section', filterSection)
-      if (filterGroupHq)        params.set('group_hq', filterGroupHq)
-      if (filterRank)           params.set('rank', filterRank)
-      if (filterArmSvc)         params.set('arm_service', filterArmSvc)
-      if (filterCategory || filterDesignationGroup) params.set('category', filterCategory || filterDesignationGroup)
-      if (filterPersonnelClass) params.set('personnel_class', filterPersonnelClass)
-      if (filterTrade)          params.set('trade', filterTrade)
-      if (filterMilAppointment || filterAppointment) params.set('appointment', filterMilAppointment || filterAppointment)
       const r = await fetch(`/api/reports/attendance?${params}`)
       if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`)
       setReport(await r.json())
@@ -987,9 +935,7 @@ export default function AttendanceReport({ role } = {}) {
     } finally {
       setLoading(false)
     }
-  }, [startDate, endDate, shiftStart, shiftEnd, skipWeekends, personId,
-      filterPersonType, filterUnit, filterSection, filterGroupHq, filterRank, filterArmSvc, filterCategory,
-      filterPersonnelClass, filterTrade, filterDesignationGroup, filterMilAppointment, filterAppointment])
+  }, [startDate, endDate, shiftStart, shiftEnd, skipWeekends, personId, filterRole, filterSection])
 
   useEffect(() => { fetchReport() }, []) // eslint-disable-line
 
@@ -1027,16 +973,8 @@ export default function AttendanceReport({ role } = {}) {
       shift_start: shiftStart, shift_end: shiftEnd, skip_weekends: skipWeekends,
     })
     if (personId)             params.set('person_id', personId)
-    if (filterPersonType)     params.set('person_type', filterPersonType)
-    if (filterUnit)           params.set('unit', filterUnit)
+    if (filterRole)           params.set('role', filterRole)
     if (filterSection)        params.set('section', filterSection)
-    if (filterGroupHq)        params.set('group_hq', filterGroupHq)
-    if (filterRank)           params.set('rank', filterRank)
-    if (filterArmSvc)         params.set('arm_service', filterArmSvc)
-    if (filterCategory || filterDesignationGroup) params.set('category', filterCategory || filterDesignationGroup)
-    if (filterPersonnelClass) params.set('personnel_class', filterPersonnelClass)
-    if (filterTrade)          params.set('trade', filterTrade)
-    if (filterMilAppointment || filterAppointment) params.set('appointment', filterMilAppointment || filterAppointment)
     return params
   }
 
@@ -1078,59 +1016,21 @@ export default function AttendanceReport({ role } = {}) {
     const activeFilters = [
       ['Period', `${fmtDate(startDate)} to ${fmtDate(endDate)}`],
       ['Shift', `${to12h(String(shiftStart).padStart(2,'0') + ':00')} – ${to12h(String(shiftEnd).padStart(2,'0') + ':00')}`],
-      filterPersonType   && ['Type', filterPersonType === 'military' ? 'Employee' : 'Worker'],
-      filterCategory     && ['Category', filterCategory],
-      filterRank         && ['Rank', filterRank],
-      filterArmSvc       && ['Arm/Service', filterArmSvc],
-      filterUnit         && ['Unit', filterUnit],
-      filterMilAppointment && ['Appointment', filterMilAppointment],
+      filterRole         && ['Role', filterRole],
       filterSection      && ['Section', filterSection],
-      filterGroupHq      && ['Group/HQ', filterGroupHq],
-      filterPersonnelClass && ['Category (NIP/IP)', filterPersonnelClass],
-      filterTrade        && ['Trade', filterTrade],
-      filterDesignationGroup && ['Designation Group', filterDesignationGroup],
-      filterAppointment  && ['Designation', filterAppointment],
       filterStatus !== 'all' && ['Status', filterStatus],
     ].filter(Boolean)
     const wsInfo = XLSX.utils.aoa_to_sheet([['CyberJoar PEHCHAAN — Attendance Report'], [], ...activeFilters])
     XLSX.utils.book_append_sheet(wb, wsInfo, 'Filters Applied')
 
-    // A Worker-only report has no Grade/Department/Unit, and an Employee-only
-    // report has no Group/Class/Trade — drop whichever would just be blank on
-    // every row, mirroring the Register.jsx Type branching. Same NA / pending
-    // convention as the Personnel Directory export: a field that doesn't
-    // apply to this row's type shows '--- NA ---'; one that applies but was
-    // never filled in (person is still pending_details) shows 'Not entered
-    // yet' — plain text here since the free xlsx library can't color cells.
-    const hasMil = filteredRecords.some(r => (r.person_type || 'military') !== 'civilian')
-    const hasCiv = filteredRecords.some(r => (r.person_type || '') === 'civilian')
-    const mixed  = hasMil && hasCiv
-    const val = (r, key) => {
-      const isCiv = (r.person_type || '') === 'civilian'
-      if (mixed && ((MIL_ONLY_FIELDS.has(key) && isCiv) || (CIV_ONLY_FIELDS.has(key) && !isCiv))) return NA_MARKER
-      const v = r[key] || ''
-      if (!v && DETAIL_FIELDS.has(key) && r._needs_details) return PENDING_MARKER
-      return v
-    }
-    const rankVal = r => {
-      const v = val(r, 'rank')
-      return v === NA_MARKER || v === PENDING_MARKER ? v : rankAbbr(v)
-    }
-
     const summaryRows = filteredRecords.map(r => {
       const row = {
         Date: fmtDate(r.date),
         Day:  r.day_name,
-        Type: r.person_type ? r.person_type.charAt(0).toUpperCase() + r.person_type.slice(1) : '',
+        Employee: r.person_name,
+        Role: r.role || '',
+        Section: r.section || '',
       }
-      if (hasMil) row.Rank = rankVal(r)
-      row.Employee = r.person_name
-      row['No.']   = val(r, 'number')
-      row.Category = val(r, 'category')
-      if (hasMil) { row['Arm/Svc'] = val(r, 'arm_service'); row.Unit = val(r, 'unit') }
-      row['Appointment/Designation'] = val(r, 'appointment')
-      if (hasCiv) { row['Group/HQ'] = val(r, 'group_hq'); row.Class = val(r, 'personnel_class'); row.Trade = val(r, 'trade') }
-      row.Section = val(r, 'section')
       row.Entry = r.entry_time ? to12h(r.entry_time) : '—'
       row.Exit  = r.exit_time  ? to12h(r.exit_time)  : '—'
       row['Working Time']     = r.working_str
@@ -1154,11 +1054,10 @@ export default function AttendanceReport({ role } = {}) {
         const row = {
           Date: fmtDate(r.date),
           Day:  r.day_name,
-          Type: r.person_type ? r.person_type.charAt(0).toUpperCase() + r.person_type.slice(1) : '',
+          Employee: r.person_name,
+          Role: r.role || '',
+          Section: r.section || '',
         }
-        if (hasMil) row.Rank = rankVal(r)
-        row.Employee = r.person_name
-        row.Unit     = r.unit || r.section || r.group_hq || (r._needs_details ? PENDING_MARKER : '')
         row['Session #'] = idx + 1
         row.IN       = to12h(s.in)
         row.OUT      = to12h(s.out)
@@ -1904,114 +1803,14 @@ export default function AttendanceReport({ role } = {}) {
               willChange: 'transform, opacity'
             }}>
               <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
-                {/* Person Type */}
+                {/* Role — matches exactly what Register/the Workers edit modal offer */}
                 <div>
-                  <label style={filterLabelStyle}>Type</label>
-                  <select value={filterPersonType} onChange={e => {
-                      const v = e.target.value
-                      setFilterPersonType(v)
-                      setFilterCategory(''); setFilterRank(''); setFilterArmSvc(''); setFilterUnit(''); setFilterMilAppointment('')
-                      setFilterGroupHq(''); setFilterPersonnelClass(''); setFilterTrade(''); setFilterDesignationGroup(''); setFilterAppointment('')
-                    }} style={filterSelectStyle(120)}>
-                    <option value=''>All Types</option>
-                    <option value='military'>Employee</option>
-                    <option value='civilian'>Worker</option>
+                  <label style={filterLabelStyle}>Role</label>
+                  <select value={filterRole} onChange={e => setFilterRole(e.target.value)} style={filterSelectStyle(130)}>
+                    <option value=''>All Roles</option>
+                    {FACTORY_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
                   </select>
                 </div>
-
-                {/* ── Military: Category → Rank, Arm/Service, Unit, Appointment ── */}
-                {filterPersonType !== 'civilian' && (
-                  <>
-                    <div>
-                      <label style={filterLabelStyle}>Category</label>
-                      <select value={filterCategory} onChange={e => { setFilterCategory(e.target.value); setFilterRank('') }} style={filterSelectStyle(120)}>
-                        <option value=''>All Categories</option>
-                        {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label style={filterLabelStyle}>Rank</label>
-                      <select value={filterRank} onChange={e => setFilterRank(e.target.value)} style={filterSelectStyle(120)}>
-                        <option value=''>{filterCategory ? 'All Ranks' : 'Pick category first'}</option>
-                        {(RANKS_BY_CATEGORY[filterCategory] || []).map(r => <option key={r} value={r}>{rankAbbr(r)}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label style={filterLabelStyle}>Arm / Service</label>
-                      <select value={filterArmSvc} onChange={e => setFilterArmSvc(e.target.value)} style={filterSelectStyle(130)}>
-                        <option value=''>All Arms</option>
-                        {uniqueArmSvcs.map(a => <option key={a} value={a}>{a}</option>)}
-                      </select>
-                    </div>
-                    {uniqueUnits.length > 0 && (
-                      <div>
-                        <label style={filterLabelStyle}>Unit</label>
-                        <select value={filterUnit} onChange={e => setFilterUnit(e.target.value)} style={filterSelectStyle(150)}>
-                          <option value=''>All Units</option>
-                          {uniqueUnits.map(u => <option key={u} value={u}>{u}</option>)}
-                        </select>
-                      </div>
-                    )}
-                    {uniqueMilAppointments.length > 0 && (
-                      <div>
-                        <label style={filterLabelStyle}>Appointment</label>
-                        <select value={filterMilAppointment} onChange={e => setFilterMilAppointment(e.target.value)} style={filterSelectStyle(150)}>
-                          <option value=''>All Appointments</option>
-                          {uniqueMilAppointments.map(a => <option key={a} value={a}>{a}</option>)}
-                        </select>
-                      </div>
-                    )}
-                  </>
-                )}
-
-                {/* ── Civilian: Group, Category (NIP/IP) → Trade or Designation Group → Designation ── */}
-                {filterPersonType !== 'military' && (
-                  <>
-                    <div>
-                      <label style={filterLabelStyle}>Group / HQ</label>
-                      <select value={filterGroupHq} onChange={e => setFilterGroupHq(e.target.value)} style={filterSelectStyle(120)}>
-                        <option value=''>All Groups</option>
-                        {uniqueGroupHqs.map(g => <option key={g} value={g}>{g}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label style={filterLabelStyle}>Category</label>
-                      <select value={filterPersonnelClass} onChange={e => {
-                          setFilterPersonnelClass(e.target.value); setFilterTrade(''); setFilterDesignationGroup(''); setFilterAppointment('')
-                        }} style={filterSelectStyle(120)}>
-                        <option value=''>All Categories</option>
-                        {CLASSES.map(c => <option key={c} value={c}>{c}</option>)}
-                      </select>
-                    </div>
-                    {filterPersonnelClass === 'IP' && (
-                      <div>
-                        <label style={filterLabelStyle}>Trade</label>
-                        <select value={filterTrade} onChange={e => setFilterTrade(e.target.value)} style={filterSelectStyle(130)}>
-                          <option value=''>All Trades</option>
-                          {uniqueTrades.map(t => <option key={t} value={t}>{t}</option>)}
-                        </select>
-                      </div>
-                    )}
-                    {filterPersonnelClass === 'NIP' && (
-                      <>
-                        <div>
-                          <label style={filterLabelStyle}>Designation Group</label>
-                          <select value={filterDesignationGroup} onChange={e => { setFilterDesignationGroup(e.target.value); setFilterAppointment('') }} style={filterSelectStyle(150)}>
-                            <option value=''>All Designation Groups</option>
-                            {DESIGNATION_GROUPS.map(g => <option key={g} value={g}>{g}</option>)}
-                          </select>
-                        </div>
-                        <div>
-                          <label style={filterLabelStyle}>Designation</label>
-                          <select value={filterAppointment} onChange={e => setFilterAppointment(e.target.value)} style={filterSelectStyle(150)}>
-                            <option value=''>{filterDesignationGroup ? 'All Designations' : 'Pick group first'}</option>
-                            {(filterDesignationGroup ? (DESIGNATIONS_BY_GROUP[filterDesignationGroup] || []) : uniqueDesignations).map(d => <option key={d} value={d}>{d}</option>)}
-                          </select>
-                        </div>
-                      </>
-                    )}
-                  </>
-                )}
 
                 {/* Section — captured for both tracks in Register */}
                 {uniqueSections.length > 0 && (
@@ -2108,15 +1907,8 @@ export default function AttendanceReport({ role } = {}) {
                   </span>
                 )}
                 {[
-                  filterPersonType && (filterPersonType === 'military' ? 'Employee' : 'Worker'),
-                  filterRank && `Rank: ${rankAbbr(filterRank)}`,
-                  filterUnit && `Unit: ${filterUnit}`,
+                  filterRole && `Role: ${filterRole}`,
                   filterSection && `Section: ${filterSection}`,
-                  filterGroupHq && `Group: ${filterGroupHq}`,
-                  filterArmSvc && `Arm: ${filterArmSvc}`,
-                  filterCategory && `Cat: ${filterCategory}`,
-                  filterTrade && `Trade: ${filterTrade}`,
-                  filterAppointment && `Desig./Appt: ${filterAppointment}`,
                 ].filter(Boolean).map((tag, i) => (
                   <span key={i} style={{
                     background: 'var(--warning-soft)', color: 'var(--warning)',
@@ -2201,18 +1993,13 @@ export default function AttendanceReport({ role } = {}) {
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: '160px' }}>
-                        {r.person_type && (
-                          <span style={{ fontSize: '0.58rem', fontWeight: 800, padding: '1px 4px', borderRadius: '3px', background: r.person_type === 'military' ? 'var(--accent-strong)' : 'var(--text-muted)', color: '#fff', textTransform: 'uppercase', flexShrink: 0 }}>
-                            {r.person_type === 'military' ? 'EMP' : 'WRK'}
-                          </span>
-                        )}
                         <div>
                           <div style={{ fontWeight: 800, color: 'var(--text)', fontSize: '0.82rem' }}>
-                            {r.rank ? <span style={{ color: 'var(--text-muted)' }}>{rankAbbr(r.rank)} </span> : null}{r.person_name}
+                            {r.person_name}
                           </div>
-                          {(r.unit || r.section || r.group_hq) && (
+                          {(r.role || r.section) && (
                             <div style={{ fontSize: '0.66rem', color: 'var(--text-subtle)', fontWeight: 500 }}>
-                              {r.unit || r.section || r.group_hq}
+                              {[r.role, r.section].filter(Boolean).join(' · ')}
                             </div>
                           )}
                         </div>
@@ -2390,23 +2177,13 @@ export default function AttendanceReport({ role } = {}) {
                         </td>
                         <td style={{ padding: '11px 14px' }}>
                           <div style={{ display: 'flex', alignItems: 'flex-start', gap: '7px' }}>
-                            {r.person_type && (
-                              <span style={{
-                                fontSize: '0.58rem', fontWeight: 800, padding: '2px 5px',
-                                borderRadius: '4px', flexShrink: 0, marginTop: '2px',
-                                background: r.person_type === 'military' ? 'var(--accent-strong)' : 'var(--text-muted)',
-                                color: '#fff', textTransform: 'uppercase', letterSpacing: '0.3px',
-                              }}>
-                                {r.person_type === 'military' ? 'EMP' : 'WRK'}
-                              </span>
-                            )}
                             <div>
                               <div style={{ fontWeight: 800, color: 'var(--text)', fontSize: '0.85rem' }}>
-                                {r.rank ? <span style={{ color: 'var(--text-muted)', fontWeight: 700 }}>{rankAbbr(r.rank)} </span> : null}{r.person_name}
+                                {r.person_name}
                               </div>
-                              {(r.unit || r.section || r.group_hq || r.arm_service) && (
+                              {(r.role || r.section) && (
                                 <div style={{ fontSize: '0.68rem', color: 'var(--text-subtle)', marginTop: '2px', fontWeight: 500 }}>
-                                  {[r.unit || r.section || r.group_hq, r.arm_service].filter(Boolean).join(' · ')}
+                                  {[r.role, r.section].filter(Boolean).join(' · ')}
                                 </div>
                               )}
                             </div>

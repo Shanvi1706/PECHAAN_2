@@ -20,13 +20,25 @@ def person_number(p: Person):
 
 
 def has_required_details(p: Person) -> bool:
-    """Mirrors Register.jsx Step1's validation for this person_type — a quick
-    Live Feed / Quick Register registration only ever supplies name/type/number,
-    so it must NOT count as complete just because it has a number."""
+    """A person registered through the current (factory Role) Register form
+    only ever supplies Name + an optional Role — there is no further "missing
+    details" state to gate on, so such records are complete as soon as they
+    have a face photo (see registration_status below).
+
+    Older records registered under the retired military/VIP/suspect taxonomy
+    (identified by still having one of those legacy fields set) keep the
+    original per-type validation so their existing status doesn't change."""
     ptype = (p.person_type or '').lower()
-    # Interns have no unique-number field at all (see Register.jsx) — their
-    # PEHCHAAN ID is derived from Group/Branch instead, so don't gate their
-    # completeness on a number that's never collected.
+    is_legacy = bool(
+        p.personnel_class or p.category or p.rank or p.arm_service or p.unit
+        or p.vip_category or p.threat_level or p.suspect_reason
+    )
+    if not is_legacy:
+        return True
+
+    # Interns have no unique-number field at all — their PEHCHAAN ID is
+    # derived from Group/Branch instead, so don't gate their completeness on
+    # a number that's never collected.
     is_intern = ptype == 'civilian' and (p.personnel_class or '') == 'Intern'
     if not is_intern and person_number(p) is None:
         return False
