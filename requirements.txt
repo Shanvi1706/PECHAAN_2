@@ -22,4 +22,5 @@ torch
 torchvision
 lapx
 transformers
+mediapipe>=0.10.30
 pytest

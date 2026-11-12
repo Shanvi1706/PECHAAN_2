@@ -161,6 +161,27 @@ def analyze_image(
         except Exception as e:
             logger.warning("analyze_image object_detector stage error: %s", e)
 
+    # MediaPipe Hand / Holistic Landmarker. A missing key follows the global
+    # Settings → Pipeline toggle, so the Settings switch governs images too.
+    from ..services.adapters import mediapipe_landmarkers as mp_landmarks
+    from ..config import get_mp_hand_enabled, get_mp_holistic_enabled
+    mp_hands: List[Dict[str, Any]] = []
+    mp_holistic: Dict[str, Any] = {}
+    run_mp_hand = bool(enabled_stages.get("mp_hand", get_mp_hand_enabled()))
+    run_mp_holistic = bool(enabled_stages.get("mp_holistic", get_mp_holistic_enabled()))
+    if run_mp_holistic and mp_landmarks.holistic_available():
+        try:
+            mp_holistic = mp_landmarks.HolisticLandmarkerAdapter.get().detect(frame_bgr)
+            mp_landmarks.draw_holistic(annotated, mp_holistic)
+        except Exception as e:
+            logger.warning("analyze_image mp_holistic stage error: %s", e)
+    if run_mp_hand and mp_landmarks.hand_available():
+        try:
+            mp_hands = mp_landmarks.HandLandmarkerAdapter.get().detect(frame_bgr)
+            mp_landmarks.draw_hands(annotated, mp_hands)
+        except Exception as e:
+            logger.warning("analyze_image mp_hand stage error: %s", e)
+
     ok, buf = cv2.imencode(".png", annotated)
     annotated_b64 = base64.b64encode(buf.tobytes()).decode("ascii") if ok else None
 
@@ -169,4 +190,6 @@ def analyze_image(
         "pose_detections": pose_detections,
         "hand_object_detections": hand_object_detections,
         "object_detections": object_detections,
+        "mp_hands": mp_hands,
+        "mp_holistic": mp_landmarks.summarize_holistic(mp_holistic) if mp_holistic else None,
     }

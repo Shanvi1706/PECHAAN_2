@@ -45,6 +45,11 @@ lapx
 # in Settings > Detection Models.
 transformers
 
+# MediaPipe Hand / Holistic Landmarker (backend/services/adapters/
+# mediapipe_landmarkers.py). The .task model files are on-demand downloads
+# (Settings → Models), not bundled.
+mediapipe>=0.10.30
+
 # Packaging toolchain
 pyinstaller>=6.6
 Cython

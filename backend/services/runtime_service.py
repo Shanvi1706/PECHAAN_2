@@ -294,6 +294,12 @@ class RuntimeManager:
             pe.reset_pose_models()
         except Exception:
             pass
+        # MediaPipe landmarkers pick GPU vs CPU delegate from the mode at build time.
+        try:
+            from .adapters import mediapipe_landmarkers as mpl
+            mpl.reset_all()
+        except Exception:
+            pass
 
 
 def get_runtime_manager() -> RuntimeManager:

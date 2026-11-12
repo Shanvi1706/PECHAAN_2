@@ -55,6 +55,9 @@ function formatTrackName(id) {
 // detection) — there used to be a per-stage checkbox row exposed to the
 // user; removed in favor of one upload that just does everything, same as
 // this constant reproduces the old all-true default exactly.
+// MediaPipe hand/holistic landmarks (mp_hand / mp_holistic) are deliberately
+// NOT listed: the backend falls back to the global Settings → Pipeline toggle
+// for any stage key that's absent, so that switch governs uploads too.
 const ALL_STAGES = { pose: true, hand_object: true, object_detector: true }
 
 // Phase H: a row of toggle-able chips for picking which open-vocabulary
@@ -1102,6 +1105,26 @@ export default function VideoAnalyze() {
                   {d.side} hand · {d.contact_state}{d.object_bbox ? ' (holding object)' : ''}
                 </div>
               ))}
+              {(imageResult.mp_hands || []).length > 0 && (
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', margin: '8px 0 2px' }}>
+                  Hand Landmarks ({imageResult.mp_hands.length})
+                </div>
+              )}
+              {(imageResult.mp_hands || []).map((h, i) => (
+                <div key={`mh-${i}`} style={{ fontSize: '0.78rem', color: 'var(--text-subtle)' }}>
+                  {h.handedness} hand · 21 landmarks · conf {Math.round((h.score || 0) * 100)}%
+                </div>
+              ))}
+              {imageResult.mp_holistic?.present && (
+                <>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', margin: '8px 0 2px' }}>
+                    Holistic Landmarks
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-subtle)' }}>
+                    {[imageResult.mp_holistic.pose && 'body', imageResult.mp_holistic.face && 'face', imageResult.mp_holistic.left_hand && 'left hand', imageResult.mp_holistic.right_hand && 'right hand'].filter(Boolean).join(', ')}
+                  </div>
+                </>
+              )}
               {(imageResult.object_detections || []).length > 0 && (
                 <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', margin: '8px 0 2px' }}>
                   Object Detections ({imageResult.object_detections.length})
@@ -1120,7 +1143,7 @@ export default function VideoAnalyze() {
                   </div>
                 )
               })}
-              {!(imageResult.pose_detections || []).length && !(imageResult.hand_object_detections || []).length && !(imageResult.object_detections || []).length && (
+              {!(imageResult.pose_detections || []).length && !(imageResult.hand_object_detections || []).length && !(imageResult.object_detections || []).length && !(imageResult.mp_hands || []).length && !imageResult.mp_holistic?.present && (
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-subtle)' }}>
                   No detections for the enabled stage(s). If you expected a tool, check Settings →
                   Custom Detection Prompts includes it. If you expected a general object (phone, chair,
@@ -1191,6 +1214,33 @@ export default function VideoAnalyze() {
                 {analysisDetails.summary?.frames_total} frames @ {analysisDetails.summary?.source_fps} fps
               </div>
             </CardRaised>
+
+            {(analysisDetails.summary?.mp_landmarks?.hand_enabled || analysisDetails.summary?.mp_landmarks?.holistic_enabled) && (() => {
+              const m = analysisDetails.summary.mp_landmarks
+              return (
+                <CardRaised style={{ padding: '14px 16px' }}>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', textTransform: 'uppercase', fontWeight: 700 }}>
+                    Hand Landmarks
+                  </div>
+                  {m.hand_enabled ? (
+                    <>
+                      <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--text)', marginTop: '4px' }}>
+                        {m.max_simultaneous_hands}
+                        <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', marginLeft: '6px' }}>max hands</span>
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                        {m.hand_available === false ? 'Model not downloaded (Settings → Models)' : `Hands in ${m.frames_with_hands}/${m.hand_samples} samples · L ${m.left_hand_detections} · R ${m.right_hand_detections}`}
+                      </div>
+                    </>
+                  ) : null}
+                  {m.holistic_enabled && (
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                      {m.holistic_available === false ? 'Holistic: model not downloaded' : `Holistic: person tracked in ${m.holistic_frames_with_person} samples`}
+                    </div>
+                  )}
+                </CardRaised>
+              )
+            })()}
           </div>
 
           {/* Video full-width, then everything else below in equal bounded cards */}

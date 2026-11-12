@@ -82,6 +82,22 @@ _CATALOG = [
         'dest': DOWNLOADABLE_MODEL_DIR / 'reid' / 'osnet_x0_25_msmt17.pth',
         'approx_size_mb': 8.9, 'source': 'url', 'url': _REID_CHECKPOINT_URL,
     },
+    {
+        'id': 'mp-hand-landmarker', 'category': 'mediapipe',
+        'label': 'MediaPipe Hand Landmarker',
+        'description': '21 3D hand landmarks + left/right handedness per hand. Toggle in Settings → Pipeline.',
+        'dest': DOWNLOADABLE_MODEL_DIR / 'mediapipe' / 'hand_landmarker.task',
+        'approx_size_mb': 7.8, 'source': 'url',
+        'url': 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+    },
+    {
+        'id': 'mp-holistic-landmarker', 'category': 'mediapipe',
+        'label': 'MediaPipe Holistic Landmarker',
+        'description': 'Body pose, face mesh and both hands in one model (single person). Toggle in Settings → Pipeline.',
+        'dest': DOWNLOADABLE_MODEL_DIR / 'mediapipe' / 'holistic_landmarker.task',
+        'approx_size_mb': 14, 'source': 'url',
+        'url': 'https://storage.googleapis.com/mediapipe-models/holistic_landmarker/holistic_landmarker/float16/latest/holistic_landmarker.task',
+    },
 ]
 _BY_ID = {m['id']: m for m in _CATALOG}
 

@@ -194,6 +194,32 @@ HAND_OBJECT_ENABLED  = os.getenv('HAND_OBJECT_ENABLED', 'false').lower() == 'tru
 # already in contact gets checked far more often than 1-in-N.
 HAND_OBJECT_INTERVAL = float(os.getenv('HAND_OBJECT_INTERVAL', '1.0'))
 
+# ── MediaPipe Hand / Holistic Landmarker ──────────────────────────────────────
+# Fully offline (.task bundles run locally; no API key). Off by default like
+# every other detector; the .task files are on-demand downloads from
+# Settings → Models into DOWNLOADABLE_MODEL_DIR/mediapipe/. Hand Landmarker =
+# 21 3D points + left/right per hand; Holistic = pose + face mesh + both
+# hands for a single person. See services/adapters/mediapipe_landmarkers.py.
+MP_HAND_LANDMARKER_ENABLED     = os.getenv('MP_HAND_LANDMARKER_ENABLED', 'false').lower() == 'true'
+MP_HOLISTIC_LANDMARKER_ENABLED = os.getenv('MP_HOLISTIC_LANDMARKER_ENABLED', 'false').lower() == 'true'
+MP_HAND_LANDMARKER_PATH     = os.getenv('MP_HAND_LANDMARKER_PATH', str(DOWNLOADABLE_MODEL_DIR / 'mediapipe' / 'hand_landmarker.task'))
+MP_HOLISTIC_LANDMARKER_PATH = os.getenv('MP_HOLISTIC_LANDMARKER_PATH', str(DOWNLOADABLE_MODEL_DIR / 'mediapipe' / 'holistic_landmarker.task'))
+MP_HAND_MAX_HANDS = int(os.getenv('MP_HAND_MAX_HANDS', '4'))
+# GPU delegate is opt-in: measured on Apple Silicon (mediapipe 1.2.3) the
+# Metal delegate dropped detections (1 of 2 hands; holistic found nothing)
+# vs. the CPU/XNNPACK delegate, which is already ~5 ms/frame.
+MP_USE_GPU = os.getenv('MP_USE_GPU', 'false').lower() == 'true'
+# Seconds between MediaPipe calls per camera (both models are ~5 ms on GPU,
+# so this can be fast; landmarks are reused/drawn between calls).
+MP_LANDMARK_INTERVAL = float(os.getenv('MP_LANDMARK_INTERVAL', '0.1'))
+# Landmarks older than this are dropped rather than drawn over a newer frame.
+MP_LANDMARK_MAX_AGE = float(os.getenv('MP_LANDMARK_MAX_AGE', '0.5'))
+# After this many failed calls in a row a landmarker is rebuilt (self-healing).
+MP_MAX_CONSECUTIVE_ERRORS = int(os.getenv('MP_MAX_CONSECUTIVE_ERRORS', '3'))
+# A USB/built-in camera that delivers no new frame for this long is treated
+# as stalled: 'signal lost' frame shown, capture reopened with backoff.
+USB_STALL_SECONDS = float(os.getenv('USB_STALL_SECONDS', '3.0'))
+
 # ── Contact event debounce (PECHAAN 2.0, LEVEL 5) ─────────────────────────────
 # A closed contact interval shorter than this is noise, not a real
 # interaction — filtered out of both live exposure and the offline job's
@@ -482,6 +508,20 @@ def get_hand_object_enabled() -> bool:
 
 def set_hand_object_enabled(v: bool) -> None:
     _runtime['hand_object_enabled'] = bool(v)
+    _save_runtime()
+
+def get_mp_hand_enabled() -> bool:
+    return bool(_runtime.get('mp_hand_enabled', MP_HAND_LANDMARKER_ENABLED))
+
+def set_mp_hand_enabled(v: bool) -> None:
+    _runtime['mp_hand_enabled'] = bool(v)
+    _save_runtime()
+
+def get_mp_holistic_enabled() -> bool:
+    return bool(_runtime.get('mp_holistic_enabled', MP_HOLISTIC_LANDMARKER_ENABLED))
+
+def set_mp_holistic_enabled(v: bool) -> None:
+    _runtime['mp_holistic_enabled'] = bool(v)
     _save_runtime()
 
 def get_object_detector_enabled() -> bool:

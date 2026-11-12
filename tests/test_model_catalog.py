@@ -43,6 +43,7 @@ def test_list_models_shape():
         'pose-yolov8n', 'pose-yolov8m', 'object-yolov8n',
         'object-yolov8s-world', 'object-yoloe-11s-seg',
         'vehicle-yolo11n', 'reid-osnet',
+        'mp-hand-landmarker', 'mp-holistic-landmarker',
     }
     for m in out:
         for key in ('id', 'category', 'label', 'description', 'approx_size_mb',
@@ -163,7 +164,7 @@ def test_models_list_endpoint(client):
     r = client.get('/api/system/models')
     assert r.status_code == 200
     body = r.json()
-    assert isinstance(body, list) and len(body) == 7
+    assert isinstance(body, list) and len(body) == 9
 
 
 def test_download_endpoint_unknown_id_404s(client):

@@ -392,6 +392,9 @@ export default function Settings() {
       if (r.ok) setPipelineSettings(await r.json())
     } catch {}
   }, [])
+  // Re-read MediaPipe model availability once a download/delete finishes.
+  const mpModelsPresent = models.filter(m => m.category === 'mediapipe').map(m => `${m.id}:${m.present}`).join(',')
+  useEffect(() => { if (mpModelsPresent) loadPipelineSettings() }, [mpModelsPresent, loadPipelineSettings])
   const postPipelineSettings = async (body) => {
     try {
       const r = await fetch('/api/system/pipeline-settings', {
@@ -1089,10 +1092,10 @@ export default function Settings() {
               Face recognition and the default pose engine ship with the app. Everything below is optional —
               download only what your deployment actually uses, to keep the install small.
             </div>
-            {['pose', 'object', 'vehicle', 'reid'].map(cat => {
+            {['pose', 'object', 'mediapipe', 'vehicle', 'reid'].map(cat => {
               const items = models.filter(m => m.category === cat)
               if (!items.length) return null
-              const catLabel = { pose: 'Pose Detection', object: 'Object Detection', vehicle: 'Vehicle Intelligence', reid: 'Cross-Camera Re-ID' }[cat]
+              const catLabel = { pose: 'Pose Detection', object: 'Object Detection', mediapipe: 'Hand & Holistic Landmarks (MediaPipe)', vehicle: 'Vehicle Intelligence', reid: 'Cross-Camera Re-ID' }[cat]
               return (
                 <div key={cat} style={{ marginBottom: '16px' }}>
                   <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-subtle)', marginBottom: '6px' }}>
@@ -1340,6 +1343,12 @@ export default function Settings() {
             <>
               <Row label="Hand/Object Detection (100DOH)" description="Detects hand-to-object contact. Takes effect immediately.">
                 <Toggle value={pipelineSettings.hand_object_enabled} onChange={v => postPipelineSettings({ hand_object_enabled: v })} />
+              </Row>
+              <Row label="Hand Landmarks (MediaPipe)" description={`21-point hand tracking with left/right labels, in Live Feed and Analyse Video. Runs offline.${pipelineSettings.mp_hand_available === false ? ' Download the model under Models above first.' : ''}`}>
+                <Toggle value={!!pipelineSettings.mp_hand_enabled} onChange={v => postPipelineSettings({ mp_hand_enabled: v })} />
+              </Row>
+              <Row label="Holistic Landmarks (MediaPipe)" description={`Body pose, face mesh and both hands for one person, in Live Feed and Analyse Video. Runs offline.${pipelineSettings.mp_holistic_available === false ? ' Download the model under Models above first.' : ''}`}>
+                <Toggle value={!!pipelineSettings.mp_holistic_enabled} onChange={v => postPipelineSettings({ mp_holistic_enabled: v })} />
               </Row>
               <Row label="Industrial Object Detection" description="Full-frame object detector (tools, workpieces, etc). Takes effect immediately.">
                 <Toggle value={pipelineSettings.object_detector_enabled} onChange={v => postPipelineSettings({ object_detector_enabled: v })} />

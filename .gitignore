@@ -129,3 +129,5 @@ hand_object_detector_pytorch/
 # HuggingFace / Torch caches if placed in-repo
 .cache/
 *.hf_cache/
+# MediaPipe model bundles (on-demand download into models/mediapipe/)
+*.task

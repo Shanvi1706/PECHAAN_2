@@ -42,6 +42,8 @@ from ..config import (
     get_factory_state_min_segment_seconds, get_factory_state_unknown_grace_seconds,
     get_factory_state_min_confidence,
     get_object_naming_enabled, get_object_naming_interval,
+    get_mp_hand_enabled, get_mp_holistic_enabled, MP_LANDMARK_INTERVAL, MP_LANDMARK_MAX_AGE,
+    MP_MAX_CONSECUTIVE_ERRORS, USB_STALL_SECONDS,
 )
 from . import named_object_registry
 from . import telemetry
@@ -86,6 +88,7 @@ from .camera_registry import get_overlaps as get_camera_overlaps
 from .adapters.reid_extractor import ReIDExtractorAdapter, is_available as reid_available
 from . import worker_identity_link
 from . import resource_scheduler
+from .adapters import mediapipe_landmarkers as mp_landmarks
 
 # PECHAAN 2.0: Pose estimation imports
 # Note: We check get_pose_enabled() at runtime in _loop, not at import time,
@@ -854,12 +857,23 @@ class _FrameReader:
     when it stops; no one else touches it.
     """
 
-    __slots__ = ('_cap', '_latest', '_ready', '_running', '_done', 'frames_produced', '_camera_id', '_crashed')
+    __slots__ = ('_cap', '_latest', '_ready', '_new', '_running', '_done', 'frames_produced',
+                 '_camera_id', '_crashed', 'last_frame_ts')
 
     def __init__(self, cap: cv2.VideoCapture, camera_id=None):
         self._cap     = cap
         self._latest  = None          # latest frame ref; GIL makes assignment atomic
         self._ready   = threading.Event()
+        # Set by the reader on every NEW frame, cleared by read() when it
+        # consumes one. read() waits on this (not _ready, which stays set
+        # forever) so the inference loop never re-processes the same frame:
+        # previously it spun at 300-400 "fps" on a 30 fps camera, running
+        # every detector + a JPEG encode ~10x per real frame, and a stalled
+        # camera was indistinguishable from a healthy one.
+        self._new     = threading.Event()
+        # time.time() of the last frame actually delivered by the camera —
+        # CameraSource._loop uses it to detect a stalled device.
+        self.last_frame_ts = time.time()
         self._done    = threading.Event()   # set once the read loop has fully exited
         self._running = True
         self._camera_id = camera_id   # for log lines only — see _run's except clause
@@ -886,7 +900,9 @@ class _FrameReader:
                         continue
                     self._latest = frame  # atomic ref swap — old frame GC'd automatically
                     self.frames_produced += 1
+                    self.last_frame_ts = time.time()
                     self._ready.set()
+                    self._new.set()
                 except Exception as e:
                     # Previously this exception propagated straight out of
                     # the loop with no application-level log line — the
@@ -918,7 +934,10 @@ class _FrameReader:
         already does — no separate recovery path needed."""
         if self._crashed:
             return False, None
-        if not self._ready.wait(timeout):
+        if not self._new.wait(timeout):
+            return False, None
+        self._new.clear()
+        if not self._running:
             return False, None
         frame = self._latest
         if frame is None:
@@ -931,6 +950,7 @@ class _FrameReader:
         before the caller opens a new one."""
         self._running = False
         self._ready.set()            # unblock any waiting read() call
+        self._new.set()
         # Wait for the loop to leave cap.read() and release. Bounded by the
         # capture's own read timeout (~5 s for RTSP), so this returns promptly.
         self._done.wait(join_timeout)
@@ -1179,6 +1199,84 @@ class AsyncDetector:
 
 # ── CameraSource ──────────────────────────────────────────────────────────────
 
+class _MPLandmarkWorker:
+    """Per-camera background thread for the MediaPipe Hand / Holistic
+    Landmarkers — same newest-frame-only shape as AsyncDetector /
+    PoseEstimator. Results are stamped with the submitting frame's time so
+    the camera loop can tell how old they are.
+
+    Self-healing: after MP_MAX_CONSECUTIVE_ERRORS failed calls in a row the
+    shared adapter is reset and rebuilt on the next call. A MediaPipe graph
+    that has errored once can keep failing every later call ("Graph has
+    errors") — previously that left hand/face landmarks dead until the
+    backend was restarted, no matter how often the toggle was flipped."""
+
+    def __init__(self, camera_id):
+        self._camera_id = camera_id
+        self._pending = None            # (frame, ts, hand_on, holo_on) — newest only
+        self._event = threading.Event()
+        self._lock = threading.Lock()
+        self._running = True
+        self._hands: list = []
+        self._hands_ts = 0.0
+        self._holo: dict = {}
+        self._holo_ts = 0.0
+        self._errors = {'hand': 0, 'holistic': 0}
+        threading.Thread(target=self._run, daemon=True, name=f'mp-landmarks-{camera_id}').start()
+
+    def submit(self, frame, ts, hand_on, holo_on) -> None:
+        self._pending = (frame, ts, hand_on, holo_on)   # GIL-atomic swap; older pending dropped
+        self._event.set()
+
+    def results(self):
+        with self._lock:
+            return self._hands, self._hands_ts, self._holo, self._holo_ts
+
+    def stop(self) -> None:
+        self._running = False
+        self._event.set()
+
+    def _call(self, kind, adapter_cls, frame):
+        t0 = time.time()
+        try:
+            out = adapter_cls.get().detect(frame)
+            telemetry.record_latency(f'mp_{kind}_landmarker', time.time() - t0)
+            self._errors[kind] = 0
+            return True, out
+        except Exception as e:
+            self._errors[kind] += 1
+            telemetry.record_error(f'mp_{kind}_landmarker', str(e))
+            if self._errors[kind] == 1 or self._errors[kind] % 50 == 0:
+                logger.warning(f'[cam-{self._camera_id}] {kind} landmark error '
+                               f'(#{self._errors[kind]}): {e!r}')
+            if self._errors[kind] >= MP_MAX_CONSECUTIVE_ERRORS:
+                logger.warning(f'[cam-{self._camera_id}] resetting {kind} landmarker '
+                               f'after {self._errors[kind]} consecutive errors')
+                adapter_cls.reset()
+                self._errors[kind] = 0
+            return False, None
+
+    def _run(self) -> None:
+        while self._running:
+            if not self._event.wait(0.5):
+                continue
+            self._event.clear()
+            job, self._pending = self._pending, None
+            if job is None or not self._running:
+                continue
+            frame, ts, hand_on, holo_on = job
+            if hand_on:
+                ok, hands = self._call('hand', mp_landmarks.HandLandmarkerAdapter, frame)
+                if ok:
+                    with self._lock:
+                        self._hands, self._hands_ts = hands, ts
+            if holo_on:
+                ok, holo = self._call('holistic', mp_landmarks.HolisticLandmarkerAdapter, frame)
+                if ok:
+                    with self._lock:
+                        self._holo, self._holo_ts = holo, ts
+
+
 class CameraSource:
     """One camera feed + inference in a background thread."""
 
@@ -1214,6 +1312,16 @@ class CameraSource:
         # Off unless HAND_OBJECT_ENABLED — see the hand/object block in _loop.
         self.live_hand_object: list = []
         self._hand_object_last_run = 0.0
+        # MediaPipe Hand / Holistic Landmarker — full results kept for drawing
+        # every tick, compact summaries exposed via /stream/status.
+        self._mp_hands: list = []
+        self._mp_holistic: dict = {}
+        self._mp_last_run = 0.0
+        self._mp_worker: '_MPLandmarkWorker | None' = None
+        self._mp_hands_ts = 0.0      # when self._mp_hands was produced
+        self._mp_holistic_ts = 0.0   # when self._mp_holistic was produced
+        self.live_hands: list = []
+        self.live_holistic: dict = {}
         self._hand_object_worker_cursor = 0
         # LEVEL 5: hot/cold scheduling (alternate a worker currently mid-contact
         # with the plain round-robin) + the temporal contact-event tracker.
@@ -1446,6 +1554,76 @@ class CameraSource:
         except Exception as e:
             logger.warning(f'[cam-{self.source_id}] hand/object cycle error: {e!r}')
             telemetry.record_error('hand_object', str(e))
+
+    def _run_mp_landmark_cycle(self, frame, now_t) -> None:
+        """MediaPipe Hand / Holistic Landmarker. Inference runs on this
+        camera's own _MPLandmarkWorker thread, so model loading (~1 s on
+        first use) and inference never stall the video loop; this method
+        only hands the worker the newest frame (at most once per
+        MP_LANDMARK_INTERVAL) and picks up its latest results. Toggles are
+        read fresh every tick (no restart). Results older than
+        MP_LANDMARK_MAX_AGE are dropped instead of drawn over a newer frame
+        (a frozen skeleton in the wrong place is worse than none)."""
+        hand_on = get_mp_hand_enabled() and mp_landmarks.hand_available()
+        holo_on = get_mp_holistic_enabled() and mp_landmarks.holistic_available()
+        worker = self._mp_worker
+        if worker is not None:
+            hands, hands_ts, holo, holo_ts = worker.results()
+            if hands_ts > self._mp_hands_ts:
+                self._mp_hands, self._mp_hands_ts = hands, hands_ts
+                self.live_hands = mp_landmarks.summarize_hands(hands)
+            if holo_ts > self._mp_holistic_ts:
+                self._mp_holistic, self._mp_holistic_ts = holo, holo_ts
+                self.live_holistic = mp_landmarks.summarize_holistic(holo) if holo else {}
+        if not hand_on or (self._mp_hands and now_t - self._mp_hands_ts > MP_LANDMARK_MAX_AGE):
+            self._mp_hands, self.live_hands = [], []
+        if not holo_on or (self._mp_holistic and now_t - self._mp_holistic_ts > MP_LANDMARK_MAX_AGE):
+            self._mp_holistic, self.live_holistic = {}, {}
+        if not (hand_on or holo_on):
+            return
+        if now_t - self._mp_last_run < MP_LANDMARK_INTERVAL:
+            return
+        # 'important' (like 100DOH), not 'optional': ~10-15 ms per call and
+        # explicitly switched on — 'optional' is shed at merely 'elevated'
+        # CPU/RAM, which with several detectors on is nearly always.
+        if not resource_scheduler.should_run('important', now_t):
+            return
+        if worker is None:
+            worker = self._mp_worker = _MPLandmarkWorker(self.source_id)
+        self._mp_last_run = now_t
+        worker.submit(frame, now_t, hand_on, holo_on)
+
+    def _stop_mp_worker(self) -> None:
+        worker, self._mp_worker = self._mp_worker, None
+        if worker is not None:
+            worker.stop()
+
+    def _on_signal_lost(self) -> None:
+        """Camera stopped delivering frames: replace the frozen picture with
+        a "signal lost" frame and drop every live detection derived from it,
+        so the UI never shows stale faces/hands as if they were current."""
+        self.fps = 0.0
+        self.faces_detected = 0
+        self.live_faces = []
+        self.live_activity = []
+        self._mp_hands, self.live_hands = [], []
+        self._mp_holistic, self.live_holistic = {}, {}
+        h, w = 720, 1280
+        with self._lock:
+            raw = self._raw_frame
+            self._raw_frame = None
+        if raw is not None:
+            h, w = raw.shape[:2]
+        img = np.zeros((h, w, 3), np.uint8)
+        msg = 'Camera signal lost - reconnecting...'
+        scale = max(0.6, w / 1280 * 1.1)
+        (tw, th), _ = cv2.getTextSize(msg, cv2.FONT_HERSHEY_SIMPLEX, scale, 2)
+        cv2.putText(img, msg, ((w - tw) // 2, (h + th) // 2), cv2.FONT_HERSHEY_SIMPLEX,
+                    scale, (200, 200, 200), 2, cv2.LINE_AA)
+        ok, buf = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 70])
+        if ok:
+            with self._lock:
+                self._annotated.append(buf.tobytes())
 
     def _run_object_detector_cycle(self, frame, activity_results, now_t) -> None:
         """LEVEL 6 / Phase C: at most one object-detector PASS per
@@ -2131,10 +2309,18 @@ class CameraSource:
 
         tracker   = ByteTrackFaceTracker(camera_id=self.source_id)
         reconnect_fails = 0
-        _usb_fail_count = 0
+        # USB/built-in camera stall recovery (time-based, not read-count
+        # based): a camera that stops delivering frames — macOS interrupting
+        # the capture session when a display is (dis)connected, the lid
+        # closing in clamshell mode, another app grabbing the device, a USB
+        # hiccup — is reopened after USB_STALL_SECONDS with a short capped
+        # backoff, instead of after ~2 minutes as before.
+        _usb_reopen_attempts = 0
+        _next_usb_reopen = 0.0
+        _signal_lost = False
 
         while self.running:
-            ret, frame = reader.read(timeout=3.0)
+            ret, frame = reader.read(timeout=3.0 if is_network else 1.0)
 
             if not ret:
                 # Network stream dropped — tear down and reconnect
@@ -2167,35 +2353,49 @@ class CameraSource:
                     if not cap.isOpened():
                         logger.error(f'[cam-{self.source_id}] Reconnect failed')
                     continue
-                # USB cam — count consecutive failures. After ~2 s reopen the
-                # capture itself, not just retry cap.read(). This handles the
-                # common Windows post-restart race where the OS hasn't fully
-                # released the previous process's camera handle yet, causing
-                # cap.isOpened() == False forever if we never reopen.
-                _usb_fail_count += 1
-                if _usb_fail_count >= 40:
-                    _usb_fail_count = 0
-                    logger.debug(
-                        f'[cam-{self.source_id}] USB read failing, reopening capture')
-                    reader.stop(join_timeout=3.0)
-                    cap = self._open_cap()
-                    reader = _FrameReader(cap, camera_id=self.source_id)
-                    self._reader = reader
-                    self.source_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
-                    self._last_reader_produced = 0
-                    self.total_reconnects += 1
-                    _log_reconnect_event(self.source_id, self.label, 'usb_read_failing', self.total_reconnects)
-                    if not cap.isOpened():
-                        logger.warning(
-                            f'[cam-{self.source_id}] USB camera unavailable — will retry')
-                        time.sleep(2.0)
-                else:
-                    time.sleep(0.05)
+                # USB / built-in cam. No new frame for USB_STALL_SECONDS →
+                # the device has stalled: show a "signal lost" frame (not a
+                # frozen picture with stale detections on it), then reopen
+                # the capture itself with capped backoff (1, 2, 4, 8, 10 s).
+                # Reopening also covers the Windows post-restart race where
+                # the OS hasn't released the previous handle yet.
+                now_s = time.time()
+                stalled_for = now_s - reader.last_frame_ts
+                if stalled_for < USB_STALL_SECONDS:
+                    continue
+                if not _signal_lost:
+                    _signal_lost = True
+                    logger.warning(
+                        f'[cam-{self.source_id}] no frames for {stalled_for:.1f}s — '
+                        f'camera stalled, reconnecting')
+                    self._on_signal_lost()
+                if now_s < _next_usb_reopen:
+                    continue
+                _usb_reopen_attempts += 1
+                reader.stop(join_timeout=2.0)
+                if not self.running:
+                    break
+                cap = self._open_cap(resolve_by_name=True)
+                reader = _FrameReader(cap, camera_id=self.source_id)
+                self._reader = reader
+                self.source_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+                self._last_reader_produced = 0
+                self.total_reconnects += 1
+                _log_reconnect_event(self.source_id, self.label, 'usb_stalled', _usb_reopen_attempts)
+                _next_usb_reopen = time.time() + min(2.0 ** (_usb_reopen_attempts - 1), 10.0)
+                if not cap.isOpened():
+                    logger.warning(
+                        f'[cam-{self.source_id}] USB camera unavailable — retry '
+                        f'{_usb_reopen_attempts} in {_next_usb_reopen - time.time():.0f}s')
                 continue
 
             # A decodable frame arrived → the stream is healthy again.
             reconnect_fails = 0
-            _usb_fail_count = 0
+            if _signal_lost:
+                logger.info(f'[cam-{self.source_id}] camera signal restored')
+            _signal_lost = False
+            _usb_reopen_attempts = 0
+            _next_usb_reopen = 0.0
 
             # Mirror for front-facing USB webcams; not needed for phone/RTSP
             if not is_network:
@@ -2550,6 +2750,17 @@ class CameraSource:
             except Exception as ode:
                 logger.debug(f'[cam-{self.source_id}] object detection cycle error: {ode!r}')
 
+            # MediaPipe Hand / Holistic Landmarker (Settings → Pipeline).
+            # Full-frame, independent of face/pose health like object detection.
+            try:
+                self._run_mp_landmark_cycle(frame, now_t)
+                if self._mp_holistic:
+                    mp_landmarks.draw_holistic(annotated, self._mp_holistic)
+                if self._mp_hands:
+                    mp_landmarks.draw_hands(annotated, self._mp_hands)
+            except Exception as mpe:
+                logger.debug(f'[cam-{self.source_id}] mediapipe landmark cycle error: {mpe!r}')
+
             # Phase 3: runs after object detection so it sees this tick's
             # freshest live_object_detections (see _run_interaction_cycle's
             # own docstring for the accepted one-tick staleness on the
@@ -2578,6 +2789,10 @@ class CameraSource:
         # The reader owns and releases its capture — single-threaded, crash-free.
         reader.stop()
         self._reader = None
+        # Previously leaked: each Stop/Start left this camera's face-detection
+        # thread polling forever.
+        async_detector.stop()
+        self._stop_mp_worker()
         # Tear down this camera's pose worker so its thread dies with the camera.
         self._cleanup_pose()
         with self._lock:
@@ -2592,7 +2807,28 @@ class CameraSource:
             time.sleep(min(0.25, end - time.time()))
         return self.running
 
-    def _open_cap(self) -> cv2.VideoCapture:
+    def _resolve_usb_index(self) -> None:
+        """macOS renumbers AVFoundation devices when cameras appear or
+        disappear (an iPhone via Continuity Camera, a display with a built-in
+        camera, a USB webcam) — index 0 may no longer be the camera this
+        source was added as. If this source's label matches exactly one
+        currently listed device, re-point self.url at that device's index."""
+        if sys.platform != 'darwin' or not isinstance(self.url, int):
+            return
+        try:
+            names = _macos_camera_names()
+        except Exception:
+            return
+        wanted = _clean_device_name((self.label or '').strip())
+        matches = [i for i, n in enumerate(names) if n == wanted]
+        if len(matches) == 1 and matches[0] != self.url:
+            logger.info(f'[cam-{self.source_id}] "{self.label}" moved from device '
+                        f'{self.url} to {matches[0]} — following it')
+            self.url = matches[0]
+
+    def _open_cap(self, resolve_by_name: bool = False) -> cv2.VideoCapture:
+        if resolve_by_name:
+            self._resolve_usb_index()
         cap = _open_capture(self.url)
         if not cap.isOpened():
             logger.error(f'[cam-{self.source_id}] Cannot open: {self.url}')
@@ -3010,6 +3246,8 @@ class CameraManager:
         live_faces  = []
         live_activity = []
         live_objects = []
+        live_hands = []
+        live_holistic = []
         # Phase L: which station(s) currently have at least one worker
         # inside them, right now — derived from live_station_context (LEVEL
         # 7, already computed every tick by _run_station_context_cycle, but
@@ -3050,6 +3288,11 @@ class CameraManager:
                 if o.get('class_label') == 'person':
                     continue
                 live_objects.append({**o, 'camera': src.label, 'camera_id': sid})
+            for hd in getattr(src, 'live_hands', []) or []:
+                live_hands.append({**hd, 'camera': src.label, 'camera_id': sid})
+            holo = getattr(src, 'live_holistic', None)
+            if holo and holo.get('present'):
+                live_holistic.append({**holo, 'camera': src.label, 'camera_id': sid})
 
             activity_by_track = {
                 a.get('track_id'): a for a in getattr(src, 'live_activity', []) if a.get('track_id') is not None
@@ -3102,6 +3345,10 @@ class CameraManager:
             'live_objects':   live_objects,
             'pose_enabled':   get_pose_enabled(),
             'object_detector_enabled': get_object_detector_enabled(),
+            'live_hands':     live_hands,
+            'live_holistic':  live_holistic,
+            'mp_hand_enabled': get_mp_hand_enabled(),
+            'mp_holistic_enabled': get_mp_holistic_enabled(),
             'occupied_station_ids': sorted(occupied_station_ids),
             'zones': list(zones_by_id.values()),
         }

@@ -30,6 +30,7 @@ from ..services.factory_state_engine import classify as classify_factory_state, 
 from ..services.factory_state_smoother import FactoryStateSmoother
 from ..services.factory_analytics import compute_analytics_snapshot
 from ..services import named_object_registry
+from ..services.adapters import mediapipe_landmarkers as mp_landmarks
 from ..config import (
     get_object_naming_enabled, get_object_naming_interval, get_object_detector_confidence,
     get_effective_detection_prompts,
@@ -173,6 +174,14 @@ class VideoAnalysisPipeline:
         self._factory_state_interval_history: deque = deque(maxlen=500)
         self._station_visit_history: deque = deque(maxlen=500)
         self.latest_analytics: Dict[str, Any] = {}
+        # MediaPipe Hand / Holistic Landmarker — per-sample records written
+        # to mp_hands.json / mp_holistic.json; latest kept for overlay.
+        self._mp_hand_records: List[Dict[str, Any]] = []
+        self._mp_holistic_records: List[Dict[str, Any]] = []
+        self._mp_hand_last_run = -1e9
+        self._mp_holistic_last_run = -1e9
+        self._latest_mp_hands: List[Dict[str, Any]] = []
+        self._latest_mp_holistic: Dict[str, Any] = {}
 
     def run(
         self,
@@ -353,6 +362,7 @@ class VideoAnalysisPipeline:
                         )
 
                     self._run_hand_object_cycle(frame, detections, current_time_s)
+                    self._run_mp_landmark_cycle(frame, frame_idx, current_time_s)
                     self._run_object_detector_cycle(frame, detections, current_time_s)
                     self._run_station_context_cycle(detections, current_time_s)
                     self._run_interaction_cycle(current_time_s)
@@ -375,6 +385,10 @@ class VideoAnalysisPipeline:
                         source_filename=self.video_input_path.name,
                         total_unique_persons=total_unique,
                     )
+                    if self._latest_mp_holistic:
+                        mp_landmarks.draw_holistic(annotated_frame, self._latest_mp_holistic)
+                    if self._latest_mp_hands:
+                        mp_landmarks.draw_hands(annotated_frame, self._latest_mp_hands)
                     writer_obj.write(annotated_frame)
 
                 for key, writer in self._objects_writers.items():
@@ -433,6 +447,12 @@ class VideoAnalysisPipeline:
             events_list=events_list,
         )
 
+        # Only when a MediaPipe stage ran — a job with both off keeps exactly
+        # the same summary.json shape as before (regression baseline).
+        mp_summary = self._mp_landmark_summary()
+        if mp_summary["hand_enabled"] or mp_summary["holistic_enabled"]:
+            summary["mp_landmarks"] = mp_summary
+
         # Write all artifacts to disk
         primary_key = self._active_detector_pairs[0][0] if self._active_detector_pairs else None
         self.writer.write_all(
@@ -447,6 +467,8 @@ class VideoAnalysisPipeline:
             object_detections_by_backend={
                 k: v for k, v in self._object_detection_records_by_backend.items() if k != primary_key
             },
+            mp_hands=self._mp_hand_records,
+            mp_holistic=self._mp_holistic_records,
         )
 
         if progress_callback:
@@ -466,6 +488,77 @@ class VideoAnalysisPipeline:
         if name in self.enabled_stages:
             return bool(self.enabled_stages[name])
         return default
+
+    def _mp_stage_on(self, name: str, cfg_enabled: Optional[bool]) -> bool:
+        if cfg_enabled is None:
+            from ..config import get_mp_hand_enabled, get_mp_holistic_enabled
+            cfg_enabled = get_mp_hand_enabled() if name == "mp_hand" else get_mp_holistic_enabled()
+        return self._stage_enabled(name, cfg_enabled)
+
+    def _run_mp_landmark_cycle(self, frame: np.ndarray, frame_idx: int, timestamp: float) -> None:
+        """MediaPipe Hand / Holistic Landmarker on the full frame, each at
+        most once per its interval_seconds. Never aborts the job on failure."""
+        if self._mp_stage_on("mp_hand", self.config.mp_hand.enabled) and mp_landmarks.hand_available():
+            if timestamp - self._mp_hand_last_run >= self.config.mp_hand.interval_seconds:
+                self._mp_hand_last_run = timestamp
+                try:
+                    hands = mp_landmarks.HandLandmarkerAdapter.get().detect(frame)
+                    self._latest_mp_hands = hands
+                    self._mp_hand_records.append({
+                        "frame_idx": frame_idx,
+                        "timestamp": round(timestamp, 3),
+                        "hands": hands,
+                    })
+                except Exception as e:
+                    logger.warning("Hand landmark cycle failed at %.2fs: %r", timestamp, e)
+        if self._mp_stage_on("mp_holistic", self.config.mp_holistic.enabled) and mp_landmarks.holistic_available():
+            if timestamp - self._mp_holistic_last_run >= self.config.mp_holistic.interval_seconds:
+                self._mp_holistic_last_run = timestamp
+                try:
+                    res = mp_landmarks.HolisticLandmarkerAdapter.get().detect(frame)
+                    self._latest_mp_holistic = res
+                    if res.get("present"):
+                        # Face mesh (478 pts) omitted from the JSON to keep it small;
+                        # it is still drawn on the annotated video.
+                        self._mp_holistic_records.append({
+                            "frame_idx": frame_idx,
+                            "timestamp": round(timestamp, 3),
+                            "pose": res["pose"],
+                            "left_hand": res["left_hand"],
+                            "right_hand": res["right_hand"],
+                            "face_detected": bool(res["face"]),
+                            "bbox": res["bbox"],
+                        })
+                except Exception as e:
+                    logger.warning("Holistic landmark cycle failed at %.2fs: %r", timestamp, e)
+
+    def _mp_landmark_summary(self) -> Dict[str, Any]:
+        hand_on = self._mp_stage_on("mp_hand", self.config.mp_hand.enabled)
+        holo_on = self._mp_stage_on("mp_holistic", self.config.mp_holistic.enabled)
+        left = right = 0
+        max_hands = 0
+        frames_with_hands = 0
+        for r in self._mp_hand_records:
+            n = len(r["hands"])
+            max_hands = max(max_hands, n)
+            frames_with_hands += 1 if n else 0
+            for h in r["hands"]:
+                if h["handedness"] == "Left":
+                    left += 1
+                elif h["handedness"] == "Right":
+                    right += 1
+        return {
+            "hand_enabled": hand_on,
+            "hand_available": mp_landmarks.hand_available(),
+            "hand_samples": len(self._mp_hand_records),
+            "frames_with_hands": frames_with_hands,
+            "max_simultaneous_hands": max_hands,
+            "left_hand_detections": left,
+            "right_hand_detections": right,
+            "holistic_enabled": holo_on,
+            "holistic_available": mp_landmarks.holistic_available(),
+            "holistic_frames_with_person": len(self._mp_holistic_records),
+        }
 
     def _pick_hand_object_worker(self, detections: List[Dict[str, Any]]) -> Dict[str, Any]:
         """LEVEL 5: alternate hot/cold rather than plain round-robin — see

@@ -4,6 +4,7 @@ import LoadingSplash from '../components/LoadingSplash.jsx'
 import { CardRaised, SunkenTray, Button3D, BtnTxt, PulseDot, Text3D, NeuBadge } from '../components/Neumorph.jsx'
 import SuspectAlertModal from '../components/SuspectAlertModal.jsx'
 import { FACTORY_ROLES } from './Register.jsx'
+import LiveStream from '../components/LiveStream.jsx'
 
 // Relative (same-origin) so it works wherever the app is served — directly by
 // the backend (port 8000) or via the Vite dev proxy. A hardcoded absolute URL
@@ -531,9 +532,9 @@ function GridTile({ cam, onFullscreen, allStations = [], occupiedIds = [] }) {
       display: 'flex', alignItems: 'center', justifyContent: 'center',
     }}>
       {!stopped && !error && (
-        <img
+        <LiveStream
           key={`g-${cam.id}-${retry}`}
-          src={`${API}/stream/${cam.id}`}
+          cameraId={cam.id}
           alt={cam.label}
           onLoad={(e) => { setLoaded(true); setNaturalSize({ w: e.target.naturalWidth, h: e.target.naturalHeight }) }}
           onError={() => { setError(true); setLoaded(false); setTimeout(() => { setError(false); setRetry(n => n + 1) }, 4000) }}
@@ -712,9 +713,9 @@ function FullscreenCamera({ cam, cameras, onNavigate, onClose, allStations = [],
 
       {/* Feed area */}
       <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
-        <img
+        <LiveStream
           key={`fs-${cam?.id}-${retry}`}
-          src={`${API}/stream/${cam?.id}`}
+          cameraId={cam?.id}
           alt={cam?.label}
           onLoad={(e) => { setLoaded(true); setNaturalSize({ w: e.target.naturalWidth, h: e.target.naturalHeight }) }}
           onError={() => { setLoaded(false); setTimeout(() => setRetry(n => n + 1), 3000) }}
@@ -1661,9 +1662,9 @@ export default function LiveFeed({ role = 'public' }) {
 
             {/* MJPEG stream */}
             {!isStopped && !streamError && (
-              <img
+              <LiveStream
                 key={imgKey}
-                src={`${API}/stream/${selectedCam}`}
+                cameraId={selectedCam}
                 alt="Live camera feed"
                 onLoad={(e) => {
                   setStreamLoaded(true)
@@ -2369,6 +2370,57 @@ export default function LiveFeed({ role = 'public' }) {
                 <p style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', margin: 0 }}>
                   No objects detected right now — detection uses a configurable, swappable open-vocabulary model (see backend settings for the active tool/PPE vocabulary), not a fixed class list.
                 </p>
+              )}
+            </div>
+          )}
+
+          {/* MediaPipe Hand / Holistic Landmarks — shown while either toggle is on */}
+          {(status?.mp_hand_enabled || status?.mp_holistic_enabled) && (
+            <div style={{
+              padding: '10px 14px', flexShrink: 0,
+              background: 'linear-gradient(135deg, rgba(245,158,11,0.12) 0%, var(--surface-2) 100%)',
+              borderBottom: '1.5px solid var(--warning)',
+            }}>
+              <div style={{
+                fontSize: '0.6rem', fontWeight: 800, color: 'var(--warning)',
+                letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '8px',
+                display: 'flex', alignItems: 'center', gap: '6px',
+              }}>
+                <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--warning)', animation: 'live-pulse 1.4s ease-in-out infinite' }} />
+                Hand Landmarks
+              </div>
+              {status.mp_hand_enabled && ((status.live_hands?.length > 0) ? status.live_hands.map((h, i, arr) => (
+                <div key={`h-${h.camera_id}-${i}`} style={{
+                  display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                  marginBottom: i < arr.length - 1 ? '6px' : 0,
+                }}>
+                  <span style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--text)' }}>
+                    {h.handedness} hand
+                    <span style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--text-subtle)', marginLeft: '6px' }}>{h.camera}</span>
+                  </span>
+                  <span style={{
+                    fontSize: '0.68rem', fontWeight: 800, color: 'var(--text-subtle)',
+                    background: 'var(--surface)', borderRadius: '5px', padding: '2px 7px',
+                  }}>
+                    {Math.round((h.score || 0) * 100)}%
+                  </span>
+                </div>
+              )) : (
+                <p style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', margin: 0 }}>No hands in view.</p>
+              ))}
+              {status.mp_holistic_enabled && (
+                <div style={{ marginTop: status.mp_hand_enabled ? '8px' : 0 }}>
+                  {(status.live_holistic?.length > 0) ? status.live_holistic.map((p, i) => (
+                    <div key={`ho-${p.camera_id}-${i}`} style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text)' }}>
+                      Holistic · {p.camera}:{' '}
+                      <span style={{ color: 'var(--text-subtle)' }}>
+                        {[p.pose && 'body', p.face && 'face', p.left_hand && 'left hand', p.right_hand && 'right hand'].filter(Boolean).join(', ') || '—'}
+                      </span>
+                    </div>
+                  )) : (
+                    <p style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', margin: 0 }}>Holistic: no person tracked.</p>
+                  )}
+                </div>
               )}
             </div>
           )}

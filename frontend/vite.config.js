@@ -35,6 +35,8 @@ export default defineConfig({
         timeout: 0,
         proxyTimeout: 0,
       },
+      // Live camera frames over WebSocket (see components/LiveStream.jsx)
+      '/ws': { target: 'ws://localhost:8000', ws: true, changeOrigin: true },
       // MJPEG stream — disable response buffering so frames arrive in real-time
       '/stream': {
         target: 'http://localhost:8000',

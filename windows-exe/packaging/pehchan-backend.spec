@@ -79,7 +79,7 @@ hiddenimports = []
 # much larger CUDA-enabled build.
 for pkg in ('insightface', 'onnxruntime', 'cv2', 'sklearn', 'skimage',
             'numpy', 'PIL', 'pillow_heif', 'torch', 'torchvision', 'ultralytics',
-            'matplotlib'):
+            'matplotlib', 'mediapipe'):
     try:
         d, b, h = collect_all(pkg)
         datas += d

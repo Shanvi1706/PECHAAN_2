@@ -55,6 +55,8 @@ from ..config import (
     POSE_ENGINES, get_pose_engine, set_pose_engine,
     # LEVEL 16
     get_hand_object_enabled, set_hand_object_enabled,
+    get_mp_hand_enabled, set_mp_hand_enabled,
+    get_mp_holistic_enabled, set_mp_holistic_enabled,
     get_object_detector_enabled, set_object_detector_enabled,
     get_reid_enabled, set_reid_enabled,
     get_hand_object_interval, set_hand_object_interval,
@@ -359,6 +361,20 @@ def _active_models_info() -> list:
         'version': 'mobilenet_v3_small (ImageNet-pretrained)',
     })
 
+    from ..services.adapters import mediapipe_landmarkers as _mpl
+    for cls, name, label, path_fn in (
+        (_mpl.HandLandmarkerAdapter, 'mp_hand_landmarker', 'Hand Landmarks (MediaPipe)', _mpl.hand_model_path),
+        (_mpl.HolisticLandmarkerAdapter, 'mp_holistic_landmarker', 'Holistic Landmarks (MediaPipe)', _mpl.holistic_model_path),
+    ):
+        inst = cls._instance
+        models.append({
+            'name': name,
+            'label': label,
+            'loaded': inst is not None,
+            'device': inst.device if inst is not None else None,
+            'version': path_fn().name,
+        })
+
     return models
 
 
@@ -392,6 +408,8 @@ def _pipeline_stages() -> list:
         {'name': 'face', 'label': 'Face', 'enabled': True},
         {'name': 'pose', 'label': 'Pose', 'enabled': get_pose_enabled()},
         {'name': 'hand_object', 'label': 'Hand/Object', 'enabled': get_hand_object_enabled()},
+        {'name': 'mp_hand', 'label': 'Hand Landmarks (MediaPipe)', 'enabled': get_mp_hand_enabled()},
+        {'name': 'mp_holistic', 'label': 'Holistic Landmarks (MediaPipe)', 'enabled': get_mp_holistic_enabled()},
         {'name': 'object_detector', 'label': 'Object Detection', 'enabled': get_object_detector_enabled()},
         {'name': 'feature_fusion', 'label': 'Feature Fusion', 'enabled': True},
         {'name': 'temporal_model', 'label': 'Temporal Model (smoothing)', 'enabled': True},
@@ -481,8 +499,16 @@ async def set_pose_settings(body: dict = Body({})):
 async def get_pipeline_settings():
     from ..config import OBJECT_DETECTOR_VOCAB
 
+    from ..services.adapters import mediapipe_landmarkers as _mpl
+
     return {
         'hand_object_enabled': get_hand_object_enabled(),
+        'mp_hand_enabled': get_mp_hand_enabled(),
+        'mp_holistic_enabled': get_mp_holistic_enabled(),
+        # Whether each .task bundle is downloaded (Settings → Models) and
+        # mediapipe is installed — the toggle is a no-op until it is.
+        'mp_hand_available': _mpl.hand_available(),
+        'mp_holistic_available': _mpl.holistic_available(),
         'object_detector_enabled': get_object_detector_enabled(),
         'reid_enabled': get_reid_enabled(),
         'object_naming_enabled': get_object_naming_enabled(),
@@ -507,6 +533,10 @@ async def set_pipeline_settings(body: dict = Body({})):
     """Update at runtime — no restart needed, read fresh every tick."""
     if body.get('hand_object_enabled') is not None:
         set_hand_object_enabled(bool(body['hand_object_enabled']))
+    if body.get('mp_hand_enabled') is not None:
+        set_mp_hand_enabled(bool(body['mp_hand_enabled']))
+    if body.get('mp_holistic_enabled') is not None:
+        set_mp_holistic_enabled(bool(body['mp_holistic_enabled']))
     if body.get('object_detector_enabled') is not None:
         set_object_detector_enabled(bool(body['object_detector_enabled']))
     if body.get('reid_enabled') is not None:

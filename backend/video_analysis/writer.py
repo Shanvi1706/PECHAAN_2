@@ -103,6 +103,8 @@ class ArtifactWriter:
         interaction_events: Optional[List[Dict[str, Any]]] = None,
         work_zone_states: Optional[List[Dict[str, Any]]] = None,
         object_detections_by_backend: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        mp_hands: Optional[List[Dict[str, Any]]] = None,
+        mp_holistic: Optional[List[Dict[str, Any]]] = None,
     ):
         """Saves summary.json, tracks.json, events.json, hand_object.json
         (LEVEL 4), contact_events.json (LEVEL 5), object_detections.json
@@ -170,6 +172,13 @@ class ArtifactWriter:
                 path = self.data_dir / f"object_detections_{key}.json"
                 with open(path, "w", encoding="utf-8") as f:
                     json.dump(records, f, indent=2)
+
+        # 10. mp_hands.json / mp_holistic.json (MediaPipe landmarkers) —
+        # same only-when-non-empty rule.
+        for name, records in (("mp_hands.json", mp_hands), ("mp_holistic.json", mp_holistic)):
+            if records:
+                with open(self.data_dir / name, "w", encoding="utf-8") as f:
+                    json.dump(records, f)
 
         # 9. report/report.md
         report_path = self.report_dir / "report.md"

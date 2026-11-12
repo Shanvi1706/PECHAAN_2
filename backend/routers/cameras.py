@@ -15,12 +15,13 @@ Detection log:
 """
 
 import asyncio
+import time
 import datetime
 import json
 import queue as _queue
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import func, desc
 from sqlalchemy.orm import Session
@@ -49,16 +50,23 @@ def _mjpeg(camera_id: int):
     manager = get_camera_manager()
 
     async def _gen():
+        # Only send a frame when the camera produced a new one (or once a
+        # second as a keep-alive) — re-sending the same JPEG every 33 ms
+        # wasted bandwidth and browser decode time for every open viewer.
+        last = None
+        last_sent = 0.0
         while True:
             frame = manager.get_annotated(camera_id)
-            if frame:
+            now = time.monotonic()
+            if frame and (frame is not last or now - last_sent >= 1.0):
+                last, last_sent = frame, now
                 yield (
                     b'--frame\r\n'
                     b'Content-Type: image/jpeg\r\n\r\n'
                     + frame
                     + b'\r\n'
                 )
-            await asyncio.sleep(0.033)
+            await asyncio.sleep(0.015)
 
     return StreamingResponse(
         _gen(),
@@ -69,6 +77,36 @@ def _mjpeg(camera_id: int):
             'Access-Control-Allow-Origin':'*',
         },
     )
+
+
+@router.websocket('/ws/stream/{camera_id}')
+async def stream_camera_ws(websocket: WebSocket, camera_id: int):
+    """Live camera feed over a WebSocket — one binary message per new
+    annotated JPEG frame. Preferred over the MJPEG /stream/{id} endpoints by
+    the Live Feed page: browsers cap plain HTTP/1.1 at 6 open connections
+    per host, and every MJPEG <img> holds one open forever. Two cameras plus
+    the /cameras/events stream in two tabs/windows (e.g. a second window on
+    an external display) used up all six, after which every status/health/
+    detection poll queued and timed out — the hand/face panels froze and
+    the app showed "Offline" while the video kept playing. WebSockets don't
+    count toward that limit."""
+    await websocket.accept()
+    manager = get_camera_manager()
+    last = None
+    try:
+        while True:
+            frame = manager.get_annotated(camera_id)
+            if frame is not None and frame is not last:
+                last = frame
+                await websocket.send_bytes(frame)
+            await asyncio.sleep(0.015)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    except Exception:
+        try:
+            await websocket.close()
+        except Exception:
+            pass
 
 
 @router.get('/stream/status')

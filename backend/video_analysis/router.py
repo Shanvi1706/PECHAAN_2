@@ -197,7 +197,10 @@ async def analyze_image_endpoint(
         raise HTTPException(status_code=400, detail="Invalid image: cannot decode file")
 
     stages = _parse_enabled_stages(enabled_stages) or {}
-    if not any(stages.values()):
+    from ..config import get_mp_hand_enabled, get_mp_holistic_enabled
+    # MediaPipe stages fall back to the global Settings toggles when absent.
+    mp_on = stages.get("mp_hand", get_mp_hand_enabled()) or stages.get("mp_holistic", get_mp_holistic_enabled())
+    if not any(stages.values()) and not mp_on:
         raise HTTPException(status_code=400, detail="Select at least one pipeline stage to run")
 
     backend_keys = _parse_backend_keys(backends)
@@ -504,6 +507,19 @@ async def get_analysis_hand_object(analysis_id: str):
     """Per-job hand/object detections (LEVEL 4) — normalized
     HandObjectRecord dicts, one 100DOH call's worth per entry."""
     return {"items": _read_job_json_artifact(analysis_id, "hand_object.json", "Hand/object")}
+
+
+@router.get("/{analysis_id}/mp-landmarks")
+async def get_analysis_mp_landmarks(analysis_id: str):
+    """Per-job MediaPipe Hand / Holistic Landmarker samples. Either list is
+    empty when that stage was off or found nothing."""
+    service = get_analysis_service()
+    data_dir = service.job_store.get_analysis_dir(analysis_id) / "data"
+    out = {}
+    for key, name in (("hands", "mp_hands.json"), ("holistic", "mp_holistic.json")):
+        p = data_dir / name
+        out[key] = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else []
+    return out
 
 
 @router.get("/{analysis_id}/contact-events")

@@ -155,6 +155,17 @@ class ObjectDetectorConfig:
 
 
 @dataclass
+class MediaPipeLandmarkConfig:
+    """MediaPipe Hand / Holistic Landmarker for uploaded videos.
+    enabled=None (default) means "follow the global Settings → Pipeline
+    toggle" (get_mp_hand_enabled / get_mp_holistic_enabled); a per-job
+    enabled_stages['mp_hand'/'mp_holistic'] override still wins over both.
+    Model paths come from backend/config.py (DOWNLOADABLE_MODEL_DIR)."""
+    enabled: Optional[bool] = None
+    interval_seconds: float = 0.2
+
+
+@dataclass
 class OutputConfig:
     root: str = "storage/analyses"
     write_annotated_video: bool = True
@@ -179,6 +190,8 @@ class VideoAnalysisConfig:
     output: OutputConfig = field(default_factory=OutputConfig)
     hand_object: HandObjectConfig = field(default_factory=HandObjectConfig)
     object_detector: ObjectDetectorConfig = field(default_factory=ObjectDetectorConfig)
+    mp_hand: MediaPipeLandmarkConfig = field(default_factory=MediaPipeLandmarkConfig)
+    mp_holistic: MediaPipeLandmarkConfig = field(default_factory=MediaPipeLandmarkConfig)
     config_sha1: str = ""
     config_path: str = ""
 
@@ -224,6 +237,8 @@ def load_config(config_path: Optional[str] = None) -> VideoAnalysisConfig:
     output_dict = raw.get("output", {})
     hand_object_dict = raw.get("hand_object", {})
     object_detector_dict = raw.get("object_detector", {})
+    mp_hand_dict = raw.get("mp_hand", {}) or {}
+    mp_holistic_dict = raw.get("mp_holistic", {}) or {}
 
     return VideoAnalysisConfig(
         model=ModelConfig(**{k: v for k, v in model_dict.items() if hasattr(ModelConfig, k)}),
@@ -238,6 +253,8 @@ def load_config(config_path: Optional[str] = None) -> VideoAnalysisConfig:
         output=OutputConfig(**{k: v for k, v in output_dict.items() if hasattr(OutputConfig, k)}),
         hand_object=HandObjectConfig(**{k: v for k, v in hand_object_dict.items() if hasattr(HandObjectConfig, k)}),
         object_detector=ObjectDetectorConfig(**{k: v for k, v in object_detector_dict.items() if k in ObjectDetectorConfig.__dataclass_fields__}),
+        mp_hand=MediaPipeLandmarkConfig(**{k: v for k, v in mp_hand_dict.items() if k in MediaPipeLandmarkConfig.__dataclass_fields__}),
+        mp_holistic=MediaPipeLandmarkConfig(**{k: v for k, v in mp_holistic_dict.items() if k in MediaPipeLandmarkConfig.__dataclass_fields__}),
         config_sha1=config_sha1,
         config_path=str(target),
     )
