@@ -1,0 +1,7 @@
+PECHAAN 2.0 — Offline Desktop Edition
+Version:      1.2.6
+Edition:      Desktop (macOS, Apple Silicon arm64, offline)
+Engine:       FastAPI + InsightFace (SCRFD + ArcFace), RTMPose, MediaPipe, ONNX Runtime (CPU / CoreML)
+Models:       buffalo_sc (+ buffalo_l if staged), RTMPose + YOLOX pose (bundled); optional models via Settings → Models
+Build date:   <set-at-build-time>
+Vendor:       CyberJoar AI

@@ -131,3 +131,14 @@ hand_object_detector_pytorch/
 *.hf_cache/
 # MediaPipe model bundles (on-demand download into models/mediapipe/)
 *.task
+
+# macOS application build outputs
+mac-dmg/build/
+mac-dmg/release/
+*.dmg
+
+# Private licensing metadata
+mac-dmg/dist-extras/license.json
+
+# Private macOS environment configuration
+mac-dmg/resources/default.env

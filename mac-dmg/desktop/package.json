@@ -1,0 +1,77 @@
+{
+  "name": "pehchan-desktop",
+  "productName": "PECHAAN",
+  "version": "1.2.6",
+  "description": "PECHAAN 2.0 — CyberJoar AI Worker & Factory Intelligence (offline desktop edition)",
+  "author": "CyberJoar AI Pvt Ltd <support@cyberjoar.ai>",
+  "homepage": "https://cyberjoar.ai",
+  "license": "SEE LICENSE.txt",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --mac dmg --arm64"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^42.4.0",
+    "electron-builder": "^26.15.3"
+  },
+  "build": {
+    "appId": "com.cyberjoar.pechaan",
+    "productName": "PECHAAN",
+    "copyright": "Copyright © CyberJoar AI Pvt Ltd",
+    "directories": {
+      "output": "../release",
+      "buildResources": "icons"
+    },
+    "files": [
+      "main.js",
+      "main.src.js",
+      "preload.js",
+      "loading.html",
+      "icons/logo.png"
+    ],
+    "extraResources": [
+      {
+        "from": "../build/dist/pehchan-backend",
+        "to": "backend"
+      },
+      {
+        "from": "../dist-extras",
+        "to": "../",
+        "filter": [
+          "LICENSE.txt",
+          "PRIVACY_POLICY.txt",
+          "README.txt",
+          "version.txt",
+          "logo.png",
+          "license.json"
+        ]
+      }
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg"
+        }
+      ],
+      "icon": "icons/logo.icns",
+      "category": "public.app-category.business",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "PECHAAN-${version}-${arch}.dmg",
+      "extendInfo": {
+        "NSCameraUsageDescription": "PECHAAN uses the camera to recognise registered workers and analyse activity. Video is processed on this Mac and never leaves it.",
+        "NSMicrophoneUsageDescription": "PECHAAN does not record audio; macOS may ask because camera devices also expose a microphone."
+      }
+    },
+    "dmg": {
+      "title": "PECHAAN ${version}",
+      "icon": "icons/logo.icns",
+      "contents": [
+        { "x": 130, "y": 220, "type": "file" },
+        { "x": 410, "y": 220, "type": "link", "path": "/Applications" }
+      ]
+    }
+  }
+}

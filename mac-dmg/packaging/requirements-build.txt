@@ -1,0 +1,48 @@
+# ── Build-only requirements for the macOS offline .dmg (Apple Silicon) ─────────
+# Mirrors the project's root requirements.txt, pinned to the exact versions of
+# the development venv the test suite passes against (Python 3.14), so the
+# frozen app behaves like the tested dev build. Differences from root:
+#   - onnxruntime (CPU + CoreML) — there is no CUDA on macOS
+#   - torch/torchvision default macOS wheels (CPU + MPS) — no CUDA index
+#   - no pygrabber / comtypes (Windows-only camera enumeration), no pytest
+#   - + pyinstaller / Cython for freezing
+#
+# Install into the build venv (build_mac.sh does this):
+#   pip install -r packaging/requirements-build.txt
+
+fastapi==0.141.1
+uvicorn[standard]==0.52.3
+sqlalchemy==2.0.52
+alembic==1.19.1
+pydantic==2.13.4
+opencv-python==5.0.0.93
+onnxruntime==1.29.0
+insightface==1.0.1
+python-multipart==0.0.32
+pillow==12.3.0
+numpy==2.5.2
+python-dotenv==1.2.3
+psutil==7.2.2
+pyyaml==6.0.3
+
+# Export / reporting
+openpyxl==3.1.5
+reportlab==5.0.0
+matplotlib==3.11.1
+
+# Pose (offline), live face re-ID tracking, vehicle intelligence, object
+# detection — ultralytics needs torch.
+torch==2.13.0
+torchvision==0.28.0
+ultralytics==8.4.132
+lapx==0.9.4
+
+# Grounding DINO object-detector backend
+transformers==5.17.0
+
+# MediaPipe Hand / Holistic Landmarker (.task models are on-demand downloads)
+mediapipe==1.2.3
+
+# Packaging toolchain
+pyinstaller>=6.6
+Cython
