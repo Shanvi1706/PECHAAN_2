@@ -423,31 +423,8 @@ This repo ships packaging pipelines that bundle backend + models + frontend into
 |---|---|
 | Windows | `windows-exe/packaging/build_windows.ps1` |
 | Linux | `linux-deb/packaging/build_linux.sh` |
-| macOS (Apple Silicon) | `mac-dmg/packaging/build_mac.sh` (also run by the GitHub Actions workflow `.github/workflows/build-desktop.yml`) |
 
 Each installer must be built on its own OS — PyInstaller cannot cross-compile.
-
-#### 🍎 Building the macOS `.dmg`
-
-Needs Python 3.14 (override with `PYTHON=/path/to/python`), Node.js 18+, Xcode or the Command Line Tools, and the `models/buffalo_sc` + `models/pose` folders. Run it from the project root; the output also goes to `mac-dmg/build.log`:
-
-```bash
-cd "/Users/kinshuk/Downloads/CYBERJOAR PROJECTS/PECHAAN_2" && mac-dmg/packaging/build_mac.sh 2>&1 | tee mac-dmg/build.log
-```
-
-Watch the progress from another terminal:
-
-```bash
-tail -f "/Users/kinshuk/Downloads/CYBERJOAR PROJECTS/PECHAAN_2/mac-dmg/build.log"
-```
-
-The build runs 7 steps (prepare → overrides → Python deps → frontend → PyInstaller → version stamp → `.dmg`) and takes about 5 minutes when packages are cached. Output: `mac-dmg/release/PECHAAN-<version>-arm64.dmg`.
-
-**Installing:** open the `.dmg`, drag **PECHAAN** into Applications, and allow camera access on first launch. The app is not signed with an Apple Developer ID, so on another Mac the first launch needs right-click → **Open**. If macOS says the app "is damaged and can't be opened", remove the download quarantine flag:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/PECHAAN.app
-```
 
 ---
 
