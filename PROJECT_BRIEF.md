@@ -6,6 +6,7 @@
 
 ## 1. In one paragraph
 
+
 **PECHAAN 2.0** is an offline, AI-powered **worker attendance, activity and productivity platform** for factories, workshops and warehouses (built by CyberJoar). It watches existing cameras (USB webcams or RTSP/CCTV/NVR streams), recognises registered workers by face, logs attendance automatically, tracks body pose, hands, tools and machine zones, and classifies what each worker is doing (working / idle / waiting / smoking-gesture estimate). It produces live dashboards, shift timelines, daily reviews and CSV/Excel/PDF reports. Recorded footage can be analysed offline the same way. **Everything runs locally**: no cloud, no subscriptions, no video leaves the machine.
 
 ---
