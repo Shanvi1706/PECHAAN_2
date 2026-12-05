@@ -348,30 +348,6 @@ The Settings UI shows a preview (new / existing / conflicting workers, embedding
 
 ---
 
-### 🍎 macOS (incl. Apple Silicon M1–M5)
-
-```bash
-# 0. One-time prerequisites (skip anything already installed)
-xcode-select --install             # build deps for opencv/insightface
-brew install python node           # https://brew.sh
-
-# 1. Enter the project
-cd ~/Downloads/"CYBERJOAR PROJECTS"/PECHAAN_2
-
-# 2. Create & activate a virtualenv
-python3 -m venv venv
-source venv/bin/activate
-
-# 3. Install dependencies
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-cd frontend; npm install; cd ..
-
-# 4. Create your .env (REQUIRED — the backend won't start without login credentials)
-Copy-Item .env.example .env
-notepad .env    # set SUPERADMIN_USERNAME/PASSWORD and ADMIN_USERNAME/PASSWORD
-```
-
 > Windows PowerShell 5.x doesn't support `&&` — chain with `;` (or run commands on separate lines).
 
 > If `pip install` can't find a wheel for `onnxruntime`/`insightface` on a brand-new Python, install `python@3.12` via Homebrew and recreate the venv with `python3.12 -m venv venv`.
